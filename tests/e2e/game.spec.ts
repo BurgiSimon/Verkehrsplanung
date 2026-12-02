@@ -143,8 +143,6 @@ test('Escape opens the menu, Enter founds a village', async ({ page, isMobile })
   await page.locator('#cv').focus();
   await page.keyboard.press('Escape');
   await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
-  // a fresh village without hearts yet (the open menu stops the clock); with progress Enter only asks first
-  await page.evaluate(() => { (window as any).__kg.hasProgress = false; });
   await page.getByRole('button', { name: 'Neues Dorf' }).click();
   await page.locator('#nv-name').fill('Enterwil');
   await page.locator('#nv-name').press('Enter');

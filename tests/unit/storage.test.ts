@@ -1,18 +1,22 @@
 import { describe, expect, it } from 'vitest';
+import { ROAD } from '../../src/core/constants';
 import { createGame } from '../../src/core/game';
 import { deserialize, serialize } from '../../src/core/save';
 import { applySettings, type Settings } from '../../src/settings';
 import {
-  BADGES_KEY, OWNER_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, storeBadges, write, type Store,
+  BADGES_KEY, OWNER_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, storeBadges, tryWrite, worthKeeping, write,
+  type Store,
 } from '../../src/storage';
 
-/** In-memory localStorage that can be made full. */
+/** In-memory localStorage that can be made full or blocked. */
 class MemStore implements Store {
   m = new Map<string, string>();
   full = false;
+  blocked = false;
   getItem(k: string): string | null { return this.m.get(k) ?? null; }
   setItem(k: string, v: string): void {
-    if (this.full) throw new Error('QuotaExceededError');
+    if (this.blocked) throw Object.assign(new Error('blocked'), { name: 'SecurityError' });
+    if (this.full) throw Object.assign(new Error('full'), { name: 'QuotaExceededError' });
     this.m.set(k, String(v));
   }
   removeItem(k: string): void { this.m.delete(k); }
@@ -33,6 +37,17 @@ describe('storage helpers', () => {
     expect(canStore(null)).toBe(false);
     expect(write('a', '1', null)).toBe(false);
     expect(read('a', null)).toBeNull();
+  });
+
+  it('tell a full storage from a blocked one', () => {
+    const s = new MemStore();
+    expect(tryWrite('a', '1', s)).toBe('ok');
+    s.full = true;
+    expect(tryWrite('a', '1', s)).toBe('full');
+    s.full = false;
+    s.blocked = true;
+    expect(tryWrite('a', '1', s)).toBe('blocked');
+    expect(tryWrite('a', '1', null)).toBe('blocked');
   });
 });
 
@@ -120,24 +135,101 @@ describe('one tab saves', () => {
     expect(c.check()).toBe(true);
   });
 
+  it('tabs that start together: only the one whose claim was stored last keeps saving', () => {
+    const s = new MemStore(), evA = new EventTarget(), evB = new EventTarget();
+    const a = new TabLock(() => undefined, { store: s, events: evA, channel: false });
+    const b = new TabLock(() => undefined, { store: s, events: evB, channel: false });
+    // B hears A's claim before it has claimed itself: B claims next anyway, so it stays
+    a.claim();
+    evB.dispatchEvent(storageEvent(OWNER_KEY, a.id));
+    expect(b.lost).toBe(false);
+    b.claim();
+    evA.dispatchEvent(storageEvent(OWNER_KEY, b.id));
+    expect(a.lost).toBe(true);
+    // a late echo of A's claim does not make B step back as well
+    evB.dispatchEvent(storageEvent(OWNER_KEY, a.id));
+    expect(b.lost).toBe(false);
+    expect(b.check()).toBe(true);
+    expect(a.check()).toBe(false);
+  });
+
+  it('claims that cross each other leave exactly one tab saving', () => {
+    const s = new MemStore(), evA = new EventTarget(), evB = new EventTarget();
+    const a = new TabLock(() => undefined, { store: s, events: evA, channel: false });
+    const b = new TabLock(() => undefined, { store: s, events: evB, channel: false });
+    a.claim();
+    b.claim();
+    // both events arrive after both claims
+    evB.dispatchEvent(storageEvent(OWNER_KEY, a.id));
+    evA.dispatchEvent(storageEvent(OWNER_KEY, b.id));
+    expect([a.lost, b.lost]).toEqual([true, false]);
+  });
+
+  it('a newer tab that cannot write the owner still takes over', () => {
+    const s = new MemStore(), ev = new EventTarget();
+    const a = new TabLock(() => undefined, { store: s, events: ev, channel: false });
+    const b = new TabLock(() => undefined, { store: s, events: null, channel: false });
+    a.claim();
+    s.full = true;
+    b.claim();
+    ev.dispatchEvent(storageEvent(OWNER_KEY, null));
+    expect(a.lost).toBe(true);
+    expect(b.check()).toBe(true);
+  });
+
   it('hears other tabs over a BroadcastChannel', async () => {
     if (typeof BroadcastChannel !== 'function') return;
-    const s1 = new MemStore(), s2 = new MemStore();
+    const s = new MemStore();
     let lost = 0;
-    const a = new TabLock(() => lost++, { store: s1, events: null });
-    const b = new TabLock(() => undefined, { store: s2, events: null });
+    const a = new TabLock(() => lost++, { store: s, events: null });
+    const b = new TabLock(() => undefined, { store: s, events: null });
     try {
       a.claim();
-      await tick();
-      expect(b.lost).toBe(true);
-      b.lost = false;
+      // B claims before A's message arrives; the stored owner (B) decides
       b.claim();
       await tick();
       expect(lost).toBe(1);
+      expect(b.lost).toBe(false);
     } finally {
       a.close();
       b.close();
     }
+  });
+});
+
+describe('previous village', () => {
+  const fresh = (sandbox: boolean, seed = 11) => createGame({ seed, mapType: 'river', size: 'S', sandbox, portrait: false });
+
+  it('a village that was only looked at is not worth keeping', () => {
+    for (const sandbox of [false, true]) {
+      const g = fresh(sandbox);
+      // watching: a few trips and hearts, no level yet
+      for (let k = 0; k < 25 * 60; k++) g.tick(1 / 25);
+      expect(g.s.level).toBe(1);
+      expect(worthKeeping(g.s)).toBe(false);
+      // also after a save and reload
+      expect(worthKeeping(deserialize(JSON.parse(JSON.stringify(serialize(g.s)))))).toBe(false);
+    }
+    const p = createGame({ seed: 4, mapType: 'alps', size: 'M', sandbox: false, portrait: true });
+    expect(worthKeeping(p.s)).toBe(false);
+  });
+
+  it('a level, money spent or anything built is', () => {
+    const lvl = fresh(false);
+    lvl.s.level = 2;
+    expect(worthKeeping(lvl.s)).toBe(true);
+    const spent = fresh(false);
+    spent.s.money -= 10;
+    expect(worthKeeping(spent.s)).toBe(true);
+    const tree = fresh(true);
+    tree.s.stats.trees = 1;
+    expect(worthKeeping(tree.s)).toBe(true);
+    // a plain road in free building (no money involved), also after a reload
+    const road = fresh(true);
+    const i = road.s.road.findIndex((x, k) => x === 0 && road.s.ter[k] === road.s.ter[road.s.road.findIndex((y) => y > 0)]);
+    road.s.road[i] = ROAD.LOCAL;
+    expect(worthKeeping(road.s)).toBe(true);
+    expect(worthKeeping(deserialize(JSON.parse(JSON.stringify(serialize(road.s)))))).toBe(true);
   });
 });
 

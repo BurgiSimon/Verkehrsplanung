@@ -176,6 +176,8 @@ const de: Dict = {
   'ach.sandboxKept': 'Im freien Bauen kommen keine neuen Abzeichen dazu. Deine bisherigen bleiben dir: {a} von {b}.',
   'err.textUnsaved': 'Leider konnte dein Dorf hier nicht gespeichert werden. Kopiere diesen Spielstand, bevor du die Seite neu lädst. Unter Menü → Spielstand kannst du ihn dann wieder laden.',
   'err.textNoSave': 'Leider konnte dein Dorf hier nicht gespeichert werden. Lade die Seite neu, dann beginnt ein neues Dorf.',
+  'save.fullNotice': 'Der Speicher deines Browsers ist voll, darum kann dein Dorf hier nicht gespeichert werden. Sichere es unter «Spielstand» als Text, wenn du es behalten möchtest.',
+  'save.prevDrops': 'Unter «Vorheriges Dorf» wartet noch «{town}» ({line}). Es wird dabei überschrieben. Hol es vorher zurück, wenn du es behalten möchtest.',
 };
 
 const en: Dict = {
@@ -327,7 +329,7 @@ const en: Dict = {
   'tab.text': 'So nothing gets lost, only one tab saves at a time. If you continue here, Kreiselglück loads the latest save and the other tab takes a break.',
   'tab.here': 'Continue here',
   'save.troubleTitle': 'Saving isn’t working right now',
-  'save.troubleText': 'Your browser won’t take any more saves; its storage is probably full. So your village isn’t lost, copy it as text and keep it somewhere safe.',
+  'save.troubleText': 'Your browser won’t take any more saves; its storage is probably full. To keep your village safe, copy it as text and store it somewhere.',
   'save.troubleExport': 'Back up village',
   'save.resumed': 'Your village is being saved again.',
   'save.fix': 'Open save file',
@@ -353,6 +355,8 @@ const en: Dict = {
   'ach.sandboxKept': 'Free building earns no new badges. You keep the ones you have: {a} of {b}.',
   'err.textUnsaved': 'Sadly your village could not be saved here. Copy this save before you reload the page. You can load it again under Menu → Save file.',
   'err.textNoSave': 'Sadly your village could not be saved here. Reload the page to start a new one.',
+  'save.fullNotice': 'Your browser’s storage is full, so your village can’t be saved here. Back it up as text under “Save file” if you want to keep it.',
+  'save.prevDrops': '“{town}” ({line}) is still waiting under “Previous village”. It will be replaced. Bring it back first if you want to keep it.',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };

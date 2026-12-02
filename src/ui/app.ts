@@ -12,7 +12,10 @@ import { Camera } from '../render/camera';
 import { Renderer, type Selection } from '../render/renderer';
 import { icon as drawIcon } from '../render/sprites';
 import { saveSettings, type Settings } from '../settings';
-import { PREV_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, remove, storeBadges, write, type Badges } from '../storage';
+import {
+  PREV_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, remove, storeBadges, tryWrite, worthKeeping as villageWorthKeeping, write,
+  type Badges,
+} from '../storage';
 import { ICON, badge, face } from './icons';
 import { esc, getLang, money, setLang, t, tt, type Lang } from './i18n';
 import { Input } from './input';
@@ -36,6 +39,7 @@ export class App {
   paused = false;
   speed = 1;
   dialogOpen = false;
+  /** The menu offers "continue" rather than "let's go". */
   hasProgress = false;
   private unsub: (() => void) | null = null;
   private acc = 0;
@@ -57,6 +61,8 @@ export class App {
   private booted = false;
   /** The last write to localStorage worked. */
   private storeOk = true;
+  /** The last write failed because storage is full (not blocked). */
+  private storeFull = false;
   private everSaved = false;
   /** The embedding host keeps snapshots, so the village is safe without localStorage. */
   private hostSaves = false;
@@ -134,7 +140,8 @@ export class App {
       const g = new Game(state);
       g.addGateIfMissing();
       this.setGame(g, true);
-      this.hasProgress = g.s.trips > 0 || g.s.road.some((x) => x > 0);
+      // a loaded village is continued
+      this.hasProgress = true;
     } else {
       this.setGame(createGame({ mapType: 'river', size: 'S', sandbox: false, portrait: this.portrait() }), false);
       this.hasProgress = false;
@@ -216,9 +223,10 @@ export class App {
       this.brokenRaw = null;
       this.brokenNotice = true;
     }
-    const ok = write(SAVE_KEY, JSON.stringify(serialize(this.g.s)));
-    this.noteSave(ok);
-    return ok;
+    const r = tryWrite(SAVE_KEY, JSON.stringify(serialize(this.g.s)));
+    this.storeFull = r === 'full';
+    this.noteSave(r === 'ok');
+    return r === 'ok';
   }
 
   /** The village survives a reload. */
@@ -708,10 +716,10 @@ export class App {
     d.innerHTML = `<form class="dlg" novalidate><button class="x" type="button" aria-label="${t('btn.close')}">${ICON.close}</button>${html}</form>`;
     const form = d.querySelector('form')!;
     form.addEventListener('submit', (e) => e.preventDefault());
-    // Enter triggers the dialog's main action (no real form submission: sandboxed frames block those)
+    // Enter in a field triggers the dialog's main action (no real form submission: sandboxed frames block those)
     form.addEventListener('keydown', (e) => {
       const tgt = e.target as HTMLElement;
-      if (e.key !== 'Enter' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'BUTTON' || tgt.tagName === 'SUMMARY') return;
+      if (e.key !== 'Enter' || tgt.tagName !== 'INPUT') return;
       const primary = form.querySelector<HTMLButtonElement>('[data-primary]');
       if (primary) { e.preventDefault(); primary.click(); }
     });
@@ -760,13 +768,19 @@ export class App {
     const box = (k: string) => `<div class="warnbox" role="status" style="display:grid;gap:8px;justify-items:start"><p>${t(k)}</p><button class="btn" type="button" data-a="save-fix">${t('save.fix')}</button></div>`;
     if (this.brokenRaw !== null) return box('save.heldNotice');
     let out = this.brokenNotice ? box('toast.saveBroken') : '';
-    if (!this.savingWorks()) out += box(this.everSaved ? 'save.failNotice' : 'save.blockedNotice');
+    if (!this.savingWorks()) out += box(this.everSaved ? 'save.failNotice' : this.storeFull ? 'save.fullNotice' : 'save.blockedNotice');
     return out;
   }
 
-  /** The current village holds work worth keeping when something replaces it (hearts, levels or building). */
+  /** The current village holds work worth keeping when something replaces it (a level, or anything built). */
   private worthKeeping(): boolean {
-    return this.hasProgress || this.g.canUndo();
+    return this.g.canUndo() || villageWorthKeeping(this.g.s);
+  }
+
+  /** Under a "replace?" question: names the village that would drop out of the "previous village" slot. */
+  private prevDropsHtml(): string {
+    const prev = this.previous();
+    return prev ? `<p class="small">${t('save.prevDrops', { town: prev.state.town, line: this.villageLine(prev.state) })}</p>` : '';
   }
 
   /** "Level 5 · 120 trips" (plain text) for confirmations. */
@@ -827,7 +841,7 @@ export class App {
       <fieldset><legend>${t('new.mode')}</legend><div class="cards">${radio('mode', 'cozy', t('mode.cozy'), t('mode.cozy.d'), !S.sandbox)}${radio('mode', 'sandbox', t('mode.sandbox'), t('mode.sandbox.d'), S.sandbox)}</div></fieldset>
       <label class="field" for="nv-seed">${t('new.seed')}<input class="input" id="nv-seed" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off"></label>
       <div class="btns" id="nv-btns"><button class="btn primary" type="button" data-primary data-a="go">${t('new.go')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>
-      ${keep ? `<div class="warnbox" id="nv-confirm" hidden style="display:grid;gap:10px"><p tabindex="-1" style="outline:none"><b>${t('new.replaceQ', { town: S.town })}</b> ${esc(this.villageLine(S))}</p><div class="btns"><button class="btn primary" type="button" data-a="yes">${t('new.replaceYes')}</button><button class="btn" type="button" data-a="no">${t('new.cancel')}</button></div></div>` : ''}`, (root) => {
+      ${keep ? `<div class="warnbox" id="nv-confirm" hidden style="display:grid;gap:10px;scroll-margin-bottom:32px"><p tabindex="-1" style="outline:none"><b>${t('new.replaceQ', { town: S.town })}</b> ${esc(this.villageLine(S))}</p>${this.prevDropsHtml()}<div class="btns"><button class="btn primary" type="button" data-a="yes">${t('new.replaceYes')}</button><button class="btn" type="button" data-a="no">${t('new.cancel')}</button></div></div>` : ''}`, (root) => {
       const val = (n: string) => (root.querySelector(`input[name=${n}]:checked`) as HTMLInputElement).value;
       const btns = root.querySelector('#nv-btns') as HTMLElement, confirm = root.querySelector<HTMLElement>('#nv-confirm');
       const found = () => {
@@ -999,7 +1013,7 @@ export class App {
       <p class="small">${t('save.importD')}</p>
       <textarea class="input" id="sv-in" aria-label="${t('save.import')}" spellcheck="false"></textarea>
       <p class="err" id="sv-err" hidden>${t('save.invalid')}</p>
-      <div class="warnbox" id="sv-confirm" hidden style="display:grid;gap:10px"><p tabindex="-1" style="outline:none"></p><div class="btns"><button class="btn primary" type="button" data-a="yes">${t('save.replaceYes')}</button><button class="btn" type="button" data-a="no">${t('new.cancel')}</button></div></div>
+      <div class="warnbox" id="sv-confirm" hidden style="display:grid;gap:10px;scroll-margin-bottom:32px"><p tabindex="-1" style="outline:none"></p>${this.prevDropsHtml()}<div class="btns"><button class="btn primary" type="button" data-a="yes">${t('save.replaceYes')}</button><button class="btn" type="button" data-a="no">${t('new.cancel')}</button></div></div>
       ${held === null ? backupHtml : ''}
       <div class="btns" id="sv-btns"><button class="btn primary" type="button" data-primary data-a="load">${t('save.load')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       const $r = <E extends HTMLElement = HTMLElement>(sel: string) => root.querySelector(sel) as E;

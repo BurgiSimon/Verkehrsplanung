@@ -3,6 +3,9 @@
  * badges kept across villages, and "only one tab saves" ownership.
  */
 import { ACHIEVEMENTS } from './core/achievements';
+import { START_MONEY } from './core/constants';
+import { createGame } from './core/game';
+import type { GameState } from './core/types';
 
 /** The village that was replaced last (new village, import), so it can be restored. */
 export const PREV_KEY = 'kreiselglueck:save:prev';
@@ -30,10 +33,23 @@ export function read(key: string, s: Store | null = getStore()): string | null {
   try { return s ? s.getItem(key) : null; } catch { return null; }
 }
 
+/** Why a write failed: storage is full, or the browser does not allow it at all. */
+export type WriteResult = 'ok' | 'full' | 'blocked';
+
+function isQuotaError(e: unknown): boolean {
+  const x = e as { name?: unknown; code?: unknown } | null;
+  return !!x && (x.name === 'QuotaExceededError' || x.name === 'NS_ERROR_DOM_QUOTA_REACHED' || x.code === 22 || x.code === 1014);
+}
+
+/** Writes a value and says why it failed, if it did. */
+export function tryWrite(key: string, value: string, s: Store | null = getStore()): WriteResult {
+  if (!s) return 'blocked';
+  try { s.setItem(key, value); return 'ok'; } catch (e) { return isQuotaError(e) ? 'full' : 'blocked'; }
+}
+
 /** Writes a value. False when storage is full or blocked. */
 export function write(key: string, value: string, s: Store | null = getStore()): boolean {
-  if (!s) return false;
-  try { s.setItem(key, value); return true; } catch { return false; }
+  return tryWrite(key, value, s) === 'ok';
 }
 
 export function remove(key: string, s: Store | null = getStore()): void {
@@ -93,10 +109,12 @@ export interface TabLockOptions {
 /**
  * Only one tab writes the village. The newest tab claims it; older tabs hear about that
  * (storage event or BroadcastChannel) or notice it before their next save, and stop saving.
+ * Tabs that start together: whichever claim the storage keeps last wins, the other tab steps back.
  */
 export class TabLock {
   readonly id = newTabId();
   lost = false;
+  private claimed = false;
   private readonly s: Store | null;
   private bc: BroadcastChannel | null = null;
 
@@ -104,22 +122,32 @@ export class TabLock {
     this.s = o.store !== undefined ? o.store : getStore();
     const events = o.events !== undefined ? o.events : typeof window !== 'undefined' ? window : null;
     events?.addEventListener('storage', (e) => {
-      const se = e as StorageEvent;
-      if (se.key === OWNER_KEY && se.newValue !== this.id) this.lose();
+      if ((e as StorageEvent).key === OWNER_KEY) this.heard();
     });
     if (o.channel !== false && typeof BroadcastChannel === 'function') {
       try {
         this.bc = new BroadcastChannel(CHANNEL);
         this.bc.onmessage = (e: MessageEvent) => {
           const c = (e.data as { claim?: unknown } | null)?.claim;
-          if (typeof c === 'string' && c !== this.id) this.lose();
+          if (typeof c === 'string' && c !== this.id) this.heard();
         };
       } catch { this.bc = null; }
     }
   }
 
+  /**
+   * Another tab claimed. Before this tab's own claim that does not matter: this tab claims
+   * next and is then the newest. After it, the stored owner decides, so a late or
+   * crossing message cannot make both tabs step back.
+   */
+  private heard(): void {
+    if (!this.claimed || this.lost) return;
+    if (read(OWNER_KEY, this.s) !== this.id) this.lose();
+  }
+
   /** Makes this tab the one that saves; other tabs stop. */
   claim(): void {
+    this.claimed = true;
     if (!this.s) return;
     // if even this tiny write fails, clear the old owner so this tab does not lock itself out
     if (!write(OWNER_KEY, this.id, this.s)) remove(OWNER_KEY, this.s);
@@ -141,5 +169,28 @@ export class TabLock {
     if (this.lost) return;
     this.lost = true;
     this.onLost();
+  }
+}
+
+// ------------------------------------------------------------------ previous village
+const BUILD_STATS = ['roundabouts', 'mainRoads', 'trees', 'bridges', 'lightTweaks'] as const;
+
+/**
+ * True when a village holds work worth keeping when something replaces it: a level reached,
+ * money spent, or anything built or removed. A village that was only looked at is not,
+ * so it never pushes a real one out of the "previous village" slot.
+ */
+export function worthKeeping(S: GameState): boolean {
+  if (S.level > 1) return true;
+  if (!S.sandbox && S.money !== START_MONEY + S.earned) return true;
+  if (BUILD_STATS.some((k) => (S.stats?.[k] ?? 0) > 0)) return true;
+  // plain roads leave no other trace: compare with the map as it was founded
+  try {
+    const fresh = createGame({ seed: S.seed, mapType: S.mapType, size: S.size, sandbox: S.sandbox, town: S.town, portrait: S.rows > S.cols }).s;
+    if (fresh.cols !== S.cols || fresh.rows !== S.rows) return true;
+    for (let i = 0; i < S.road.length; i++) if (S.road[i] !== fresh.road[i] || S.conn[i] !== fresh.conn[i]) return true;
+    return false;
+  } catch {
+    return true;
   }
 }

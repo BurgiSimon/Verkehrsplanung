@@ -15,6 +15,12 @@ async function open(page: Page): Promise<void> {
   await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
 }
 
+/** Town in the "previous village" slot. */
+const prevTown = (p: Page) => p.evaluate(() => {
+  const raw = localStorage.getItem('kreiselglueck:save:prev');
+  return raw ? (JSON.parse(raw).town as string) : null;
+});
+
 /** Makes localStorage refuse writes while window.__full or sessionStorage 'kg-full' is set. */
 const fillableStorage = () => {
   const orig = Storage.prototype.setItem;
@@ -51,9 +57,34 @@ test('a second tab takes over; the first one stops saving until the player conti
   expect(await b.evaluate(() => (window as any).__kg.save())).toBe(false);
 });
 
+test('two tabs that open together: exactly one keeps saving', async ({ context }) => {
+  const state = (p: Page) => p.evaluate(() => {
+    const k = (window as any).__kg;
+    return { lost: k.lock.lost as boolean, owner: localStorage.getItem('kreiselglueck:owner') === k.lock.id };
+  });
+  for (let run = 0; run < 3; run++) {
+    const [a, b] = await Promise.all([context.newPage(), context.newPage()]);
+    await Promise.all([a.goto('/#e2e'), b.goto('/#e2e')]);
+    await Promise.all([a.locator('dialog[open] h2').waitFor(), b.locator('dialog[open] h2').waitFor()]);
+    await expect.poll(async () => [(await state(a)).lost, (await state(b)).lost].filter(Boolean).length).toBe(1);
+    // late messages do not make the other tab step back too
+    await a.waitForTimeout(500);
+    const sa = await state(a), sb = await state(b);
+    expect(sa.lost !== sb.lost).toBe(true);
+    const [keep, stale, ks] = sa.lost ? [b, a, sb] : [a, b, sa];
+    expect(ks.owner).toBe(true);
+    await expect(stale.locator('dialog[open] h2')).toHaveText(TAB_TITLE);
+    await expect(keep.locator('dialog[open] h2')).toHaveText('Kreiselglück');
+    expect(await keep.evaluate(() => (window as any).__kg.save())).toBe(true);
+    await a.close();
+    await b.close();
+  }
+});
+
 test('a new village over progress asks first, and the old one can be brought back', async ({ page }) => {
   await open(page);
-  const old = await page.evaluate(() => { const k = (window as any).__kg; k.hasProgress = true; k.g.s.trips = 42; k.save(); return k.g.s.town as string; });
+  // some money spent: the village holds work
+  const old = await page.evaluate(() => { const k = (window as any).__kg; k.g.s.trips = 42; k.g.s.money -= 50; k.save(); return k.g.s.town as string; });
   await page.getByRole('button', { name: 'Neues Dorf', exact: true }).click();
   await expect(page.locator('dialog[open] .warnbox').first()).toContainText(`Dein aktuelles Dorf ${old} wird dabei ersetzt`);
   await page.locator('#nv-name').fill('Neuwil');
@@ -74,13 +105,49 @@ test('a new village over progress asks first, and the old one can be brought bac
   await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
   await page.getByRole('button', { name: 'Spielstand', exact: true }).click();
   await expect(page.locator('dialog[open]')).toContainText(`${old} · Stufe 1 · 42 Fahrten`);
+  await page.evaluate(() => { (window as any).__kg.g.s.money -= 10; });
   await page.getByRole('button', { name: `«${old}» zurückholen` }).click();
   await expect(page.locator('#town')).toHaveText(old);
   expect((await kg(page)).trips).toBeGreaterThanOrEqual(42);
-  // restoring swaps: Neuwil now waits in the slot
+  // restoring swaps: Neuwil (with some work) now waits in the slot
   await page.locator('#b-menu').click();
   await page.getByRole('button', { name: 'Spielstand', exact: true }).click();
   await expect(page.getByRole('button', { name: '«Neuwil» zurückholen' })).toBeVisible();
+});
+
+test('a village that was only looked at never pushes a real one out of the slot', async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => { const k = (window as any).__kg; k.g.s.town = 'Alpha'; k.g.s.level = 8; k.g.s.trips = 999; k.save(); });
+  await page.getByRole('button', { name: 'Neues Dorf', exact: true }).click();
+  await page.locator('#nv-name').fill('Beta');
+  await page.getByRole('button', { name: 'Dorf gründen', exact: true }).click();
+  await page.getByRole('button', { name: 'Ja, neues Dorf gründen' }).click();
+  await expect(page.locator('#town')).toHaveText('Beta');
+  expect(await prevTown(page)).toBe('Alpha');
+  // after a reload, Beta (only looked at) is replaced without asking, and Alpha stays
+  await page.reload();
+  await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
+  await page.getByRole('button', { name: 'Neues Dorf', exact: true }).click();
+  await expect(page.locator('dialog[open] .warnbox')).toHaveCount(0);
+  await page.locator('#nv-name').fill('Gamma');
+  await page.getByRole('button', { name: 'Dorf gründen', exact: true }).click();
+  await expect(page.locator('#town')).toHaveText('Gamma');
+  expect(await prevTown(page)).toBe('Alpha');
+  // once Gamma holds work, the question names the village that would drop out of the slot
+  await page.evaluate(() => { (window as any).__kg.g.s.money -= 40; });
+  await page.locator('#b-menu').click();
+  await page.getByRole('button', { name: 'Neues Dorf', exact: true }).click();
+  await page.getByRole('button', { name: 'Dorf gründen', exact: true }).click();
+  await expect(page.locator('#nv-confirm')).toContainText('Unter «Vorheriges Dorf» wartet noch «Alpha» (Stufe 8 · 999 Fahrten). Es wird dabei überschrieben.');
+  // the confirmation sits fully in view, with the dialog's padding below it
+  const gap = await page.evaluate(() => document.querySelector('dialog')!.getBoundingClientRect().bottom - document.getElementById('nv-confirm')!.getBoundingClientRect().bottom);
+  expect(gap).toBeGreaterThanOrEqual(12);
+  await page.getByRole('button', { name: 'Abbrechen' }).click();
+  await page.locator('dialog[open] [data-a=back]').click();
+  await page.getByRole('button', { name: 'Spielstand', exact: true }).click();
+  await page.locator('#sv-in').fill(await page.locator('#sv-out').inputValue());
+  await page.getByRole('button', { name: 'Laden', exact: true }).click();
+  await expect(page.locator('#sv-confirm')).toContainText('wartet noch «Alpha»');
 });
 
 test('importing over progress asks first and keeps the replaced village', async ({ page }) => {
@@ -88,7 +155,7 @@ test('importing over progress asks first and keeps the replaced village', async 
   const town = (await kg(page)).town;
   await page.getByRole('button', { name: 'Spielstand', exact: true }).click();
   const code = await page.locator('#sv-out').inputValue();
-  await page.evaluate(() => { const k = (window as any).__kg; k.hasProgress = true; k.g.s.town = 'Altwil'; });
+  await page.evaluate(() => { const k = (window as any).__kg; k.g.s.stats.trees = 2; k.g.s.town = 'Altwil'; });
   await page.locator('#sv-in').fill(code);
   await page.getByRole('button', { name: 'Laden', exact: true }).click();
   await expect(page.locator('#sv-confirm')).toContainText(`«Altwil» durch «${town}» ersetzen?`);
@@ -108,7 +175,7 @@ test('importing over progress asks first and keeps the replaced village', async 
 test('badges stay with the player across villages', async ({ page }) => {
   await open(page);
   await page.getByRole('button', { name: 'Los geht’s' }).click();
-  await page.evaluate(() => { const k = (window as any).__kg; k.g.s.trips = Math.max(1, k.g.s.trips); k.hasProgress = true; });
+  await page.evaluate(() => { const k = (window as any).__kg; k.g.s.trips = Math.max(1, k.g.s.trips); k.g.s.money -= 20; });
   const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('kreiselglueck:badges') || '{}'));
   await expect.poll(async () => (await stored()).firstTrip > 0).toBe(true);
   // a new village keeps them
@@ -130,11 +197,10 @@ test('badges stay with the player across villages', async ({ page }) => {
   await page.reload();
   await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
   expect(Object.keys(await stored())).toEqual(['kreisel']);
-  // free building earns none, but shows the ones the player has
+  // free building earns none, but shows the ones the player has (the untouched village is replaced without asking)
   await page.getByRole('button', { name: 'Neues Dorf', exact: true }).click();
   await page.locator('label.card', { hasText: 'Freies Bauen' }).click();
   await page.getByRole('button', { name: 'Dorf gründen', exact: true }).click();
-  await page.getByRole('button', { name: 'Ja, neues Dorf gründen' }).click();
   await page.locator('#b-menu').click();
   await page.getByRole('button', { name: 'Abzeichen' }).click();
   await expect(page.locator('dialog[open]')).toContainText('Deine bisherigen bleiben dir: 1 von 16');
@@ -203,6 +269,41 @@ test('an unreadable save with no room for a backup is kept until the player lets
   await page.getByRole('button', { name: 'Verwerfen und wieder speichern' }).click();
   await expect(page.locator('#sv-note')).toHaveText('Dein Dorf wird wieder gespeichert.');
   expect(JSON.parse((await raw())!).town).toBe((await kg(page)).town);
+  // Enter on the note does not try to load an empty import
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#sv-err')).toBeHidden();
+});
+
+test('storage that is already full on the first visit is called full', async ({ page }) => {
+  await page.addInitScript(fillableStorage);
+  await page.addInitScript(() => { (window as any).__full = true; });
+  await open(page);
+  await expect(page.locator('dialog[open] .warnbox')).toContainText('Der Speicher deines Browsers ist voll');
+  await expect(page.locator('dialog[open]')).not.toContainText('lässt hier kein Speichern zu');
+});
+
+test('the error screen keeps its reload button reachable on a phone held sideways', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } });
+  });
+  const crash = async () => {
+    await page.goto('about:blank');
+    await open(page);
+    await page.locator('dialog[open] [data-a=go]').click();
+    await page.evaluate(() => { setTimeout(() => { throw new Error('test crash'); }, 0); });
+    // saving does not work here, so the screen also holds the save code
+    await expect(page.locator('#fatal textarea')).toBeVisible();
+  };
+  for (const size of [{ width: 844, height: 390 }, { width: 568, height: 320 }]) {
+    await page.setViewportSize(size);
+    await crash();
+    await expect(page.locator('#fatal button')).toBeInViewport({ ratio: 1 });
+  }
+  // with even less room the screen scrolls, so the button can still be reached
+  await page.setViewportSize({ width: 568, height: 230 });
+  await page.locator('#fatal button').click();
+  await expect(page.locator('#fatal')).toBeHidden();
+  await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
 });
 
 test('an unreadable save is backed up as soon as there is room', async ({ page }) => {
