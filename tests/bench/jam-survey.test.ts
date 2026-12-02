@@ -2,7 +2,8 @@
  * Gridlock survey (not part of `npm test`; run with `npm run survey`).
  * Grows 15 villages "like a hurried player" (connect every new building to the nearest road)
  * for 40 game minutes and reports how often the gridlock safety net fired, plus throughput.
- * Fully deterministic for a given code version.
+ * Fully deterministic for a given code version. SURVEY_SEEDS=1,2,3, SURVEY_SIZE=M and
+ * SURVEY_SECONDS=1200 measure other villages.
  */
 import { it } from 'vitest';
 import { OPP, ROAD, TER, type MapType } from '../../src/core/constants';
@@ -10,7 +11,8 @@ import { createGame, type Game } from '../../src/core/game';
 import * as TR from '../../src/core/traffic';
 
 const SECONDS = Number(process.env.SURVEY_SECONDS || 2400);
-const SEEDS = [4711, 17, 2024, 99, 31337];
+const SEEDS = process.env.SURVEY_SEEDS ? process.env.SURVEY_SEEDS.split(',').map(Number) : [4711, 17, 2024, 99, 31337];
+const SIZE = (process.env.SURVEY_SIZE || 'S') as 'S' | 'M' | 'L';
 const MAPS: MapType[] = ['river', 'lake', 'alps'];
 
 function autoConnect(g: Game): void {
@@ -45,7 +47,7 @@ it('gridlock survey', () => {
   const reasons: Record<string, number> = {};
   let ghosts = 0, trips = 0, minLevel = 99, moodSum = 0;
   for (const mapType of MAPS) for (const seed of SEEDS) {
-    const g = createGame({ seed, mapType, size: 'S', sandbox: false, portrait: false });
+    const g = createGame({ seed, mapType, size: SIZE, sandbox: false, portrait: false });
     for (let sec = 0; sec < SECONDS; sec++) {
       for (let k = 0; k < 30; k++) {
         for (const c of g.cars) {

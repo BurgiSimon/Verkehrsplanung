@@ -229,11 +229,10 @@ export class Game {
       if (b.t === 'gate') {
         const d = this.gateDir(b);
         b.door = ok(d) ? d : -1;
-      } else {
-        // Pick the side with the calmest street. Houses move their driveway when a junction grows
-        // around it; shops keep theirs, since moving a busy destination reroutes the whole town.
-        let best = b.door >= 0 && ok(b.door) ? b.door : -1;
-        let bp = best < 0 ? Infinity : b.t === 'house' ? this.doorPenalty(this.I(b.x + DX[best], b.y + DY[best])) : -1;
+      } else if (b.door < 0 || !ok(b.door)) {
+        // A new driveway goes onto the calmest street next to the building. Once placed it stays put:
+        // moving it would reroute the household and could even point it at a road that leads nowhere.
+        let best = -1, bp = Infinity;
         for (let k = 0; k < 4; k++) {
           const d = (b.id + k) % 4;
           if (!ok(d)) continue;
