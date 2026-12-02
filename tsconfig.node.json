@@ -13,6 +13,8 @@
     "vite.config.ts",
     "playwright.config.ts",
     "tests/e2e",
-    "scripts"
+    "scripts",
+    "vitest.survey.config.ts",
+    "tests/bench"
   ]
 }

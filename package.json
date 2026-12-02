@@ -14,7 +14,8 @@
     "e2e": "playwright test",
     "icons": "node scripts/make-icons.mjs",
     "check": "npm run typecheck && npm test && npm run build",
-    "build:single": "npm run build && node scripts/inline-build.mjs"
+    "build:single": "npm run build && node scripts/inline-build.mjs",
+    "survey": "vitest run --config vitest.survey.config.ts --silent=false"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
