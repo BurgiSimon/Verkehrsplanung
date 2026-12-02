@@ -341,12 +341,14 @@ export function step(g: Game, dt: number): void {
       const cx = (c.tile % S.cols) * T + T / 2, cy = Math.floor(c.tile / S.cols) * T + T / 2;
       const ring = (o: Vehicle) => o !== c && o.path.r0 !== undefined && o.path.r1 !== undefined && o.s >= o.path.r0 - 1 && o.s < o.path.r1 + 4;
       const ang = (o: Vehicle) => Math.atan2(o.y - cy, o.x - cx);
-      if (c.s < r0 - 1) {
+      // the stop line before the ring; a vehicle past it is committed to merge (stopping there would leave its nose in the ring)
+      const stop = (r: number) => Math.max(0, r - 6), committed = (o: Vehicle, q0: number) => o.s >= stop(q0) + 0.5 && o.s < q0 - 1;
+      if (c.s < stop(r0) + 0.5) {
         const ti = TH[c.ein] - DEL;
         for (const o of L) {
           if (!ring(o)) continue;
           const d = (((ang(o) - ti) % TAU) + TAU) % TAU;
-          if (d < 0.95 || d > TAU - 0.3) { lim = Math.min(lim, Math.max(0, r0 - 6)); lead = o; }
+          if (d < 0.95 || d > TAU - 0.3) { lim = Math.min(lim, stop(r0)); lead = o; }
         }
       } else if (c.s < r1) {
         const tc = ang(c);
@@ -354,6 +356,20 @@ export function step(g: Game, dt: number): void {
           if (!ring(o)) continue;
           const a = (((tc - ang(o)) % TAU) + TAU) % TAU, l2 = c.s + a * RR - (c.vlen + o.vlen) / 2;
           if (a > 0.02 && a < 1.1 && l2 < lim) { lim = l2; lead = o; }
+        }
+        // the ring gives way to a vehicle that is committed to merge, at its merge point
+        for (const o of L) {
+          if (o === c || o.path.r0 === undefined || !committed(o, o.path.r0)) continue;
+          const a = (((tc - (TH[o.ein] - DEL)) % TAU) + TAU) % TAU, l2 = c.s + a * RR - (c.vlen + o.vlen) / 2 - 1;
+          if (a > 0.02 && a < 1.3 && l2 < lim) { lim = Math.max(c.s, l2); lead = o; }
+        }
+      }
+      if (c.s >= r0 - 1) {
+        // vehicles from other entries already on the exit this one takes are ahead of it in the same lane
+        for (const o of L) {
+          if (o === c || o.ein === c.ein || o.eout !== c.eout || o.path.r1 === undefined || o.s < o.path.r1) continue;
+          const ahead = o.s - o.path.r1 - (c.s - r1);
+          if (ahead > 0 && c.s + ahead - gapOf(c, o) < lim) { lim = c.s + ahead - gapOf(c, o); lead = o; }
         }
       }
     }

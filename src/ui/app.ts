@@ -426,6 +426,8 @@ export class App {
     this.refit = !sized && smooth && !!this.input?.busy;
     if (this.refit) return;
     this.cam.setViewport(r.width, r.height, this.panels(r), smooth && !sized && !this.settings.reducedMotion);
+    // turned with the inspector open: the panel moved (sheet or side panel), keep the selection out from under it
+    if (sized && this.inspected) this.revealSelection();
     // a resized canvas is blank: draw now, before the browser shows it
     if (this.g) this.r.frame(performance.now() / 1000, 0);
   }
@@ -546,7 +548,7 @@ export class App {
       if (live.has(id)) continue;
       this.toastEls.delete(id);
       el.classList.remove('show');
-      setTimeout(() => el.remove(), 260);
+      setTimeout(() => { el.remove(); this.reserveToasts(); }, 260);
     }
     for (const x of q.visible) {
       if (this.toastEls.has(x.id)) continue;
@@ -558,6 +560,7 @@ export class App {
       void el.offsetWidth; // start the fade-in from the hidden state
       el.classList.add('show');
     }
+    this.reserveToasts();
     clearTimeout(this.toastTimer);
     const next = q.nextChange();
     if (next !== null) this.toastTimer = window.setTimeout(() => this.renderToasts(), Math.max(0, next - now) + 10);
@@ -579,6 +582,24 @@ export class App {
   private placeToasts(): void {
     const host = this.dlg.open ? this.dlg : this.stage;
     if (this.toastBox.parentElement !== host) host.append(this.toastBox);
+    this.reserveToasts();
+  }
+
+  /**
+   * Inside a dialog the toasts sit at the bottom of the screen. Where they overlap the dialog, its content
+   * gets that much room below, so the last buttons can scroll clear of them (--toasts, see the CSS).
+   * Called whenever toasts come or go or the dialog changes; never from a ResizeObserver, since it
+   * resizes the dialog (an observer loop error would bring up the error screen).
+   */
+  private reserveToasts(): void {
+    const d = this.dlg, box = this.toastBox, top = d.scrollTop;
+    // measure the dialog without the room it has now (nothing is painted in between)
+    d.style.removeProperty('--toasts');
+    if (!d.open || box.parentElement !== d || !box.offsetHeight) return;
+    const over = d.getBoundingClientRect().bottom - box.getBoundingClientRect().top;
+    if (over <= 0) return;
+    d.style.setProperty('--toasts', `${Math.ceil(over) + 8}px`);
+    d.scrollTop = top;
   }
 
   /** Moves focus only where the embedding frame allows it, without scrolling. */
@@ -870,6 +891,8 @@ export class App {
       case 'kreisel': return S.kind[i] === KIND.ROUNDABOUT ? 0 : COST.kreisel - (S.kind[i] === KIND.LIGHT ? COST.ampel : 0);
       case 'ampel': return S.kind[i] === KIND.LIGHT ? 0 : COST.ampel - (S.kind[i] === KIND.ROUNDABOUT ? COST.kreisel : 0);
       case 'tree': return COST.tree;
+      // the eraser is free, except for clearing a tree
+      case 'erase': return S.ter[i] === TER.TREE && !S.road[i] && g.bld[i] < 0 ? COST.clearTree : 0;
       default: return 0;
     }
   }
@@ -933,21 +956,21 @@ export class App {
     this.placeInspector();
   }
 
-  /** Tells the layout and the camera which part of the map the inspector covers (phones only). */
+  /** Tells the layout and the camera which part of the map the inspector covers. */
   private placeInspector(): void {
     const el = $('inspector'), open = !el.hidden && !!this.inspected;
     this.stage.classList.toggle('insp', open);
     this.stage.style.setProperty('--insp-h', `${open ? el.offsetHeight : 0}px`);
-    if (!open || !phone()) { this.cam.setCover(0, 0); return; }
+    if (!open) { this.cam.setCover(0, 0); return; }
     const st = this.stage.getBoundingClientRect(), r = el.getBoundingClientRect();
     if (r.width > st.width * 0.6) this.cam.setCover(0, st.bottom - r.top);
     else this.cam.setCover(st.right - r.left, 0);
   }
 
-  /** On phones, glides the map so the selected thing is not hidden under the inspector. */
+  /** Glides the map so the selected thing is not hidden under the inspector. */
   private revealSelection(): void {
     const sel = this.inspected, el = $('inspector'), S = this.g.s;
-    if (!sel || el.hidden || !phone()) return;
+    if (!sel || el.hidden) return;
     let wx: number, wy: number;
     if (sel.kind === 'car') { wx = sel.car.x; wy = sel.car.y; } else {
       const b = sel.kind === 'building' ? S.b[sel.id] : null;

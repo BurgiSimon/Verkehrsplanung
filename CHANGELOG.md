@@ -5,13 +5,14 @@
 ### Verkehr
 - Kreuzungen in Reihe verkeilen sich viel seltener. Drei Ursachen sind behoben: Autos, deren Wege sich auf einem Kreuzungsfeld trennen, stehen nicht mehr hintereinander an. Reservierungen wartender Autos halten niemanden mehr auf, der schon in der Kreuzung steht oder ihr gerade Platz macht. Wenden mitten auf einer Kreuzung kostet in der Routensuche etwas, darum fahren Autos lieber um den Block. Über 120 planlos gewachsene Dörfer zu je 40 Spielminuten zwängt sich noch 56 Mal ein Auto durch, ohne diese Korrekturen waren es rund 100. Es gibt dabei etwas mehr Fahrten als vorher, und die Wartezeiten an Einfahrten sind kürzer.
 - Autos, die aus einer Einfahrt kommen, fahren nicht mehr in Autos hinein, die am Ende einer Sackgasse wenden.
+- Im Kreisel fährt kein Auto mehr über ein anderes: Wer die Haltelinie überfahren hat, fährt ein, und der Ring lässt ihn hinein, statt ihn mit der Nase im Kreis stehen zu lassen. Autos aus verschiedenen Einfahrten reihen sich an derselben Ausfahrt hintereinander ein.
 - Wer lange an seiner Einfahrt wartet, kommt fair an die Reihe: Nach 20 Sekunden reserviert das Auto seinen Weg über die nächste Kreuzung wie die Autos, die dort warten. Wartezeiten über eine Minute an Ladeneinfahrten sind seltener geworden.
 
 ### Spiel
 - Lieferwagen werden fair verteilt: Unterwegs befindliche Ware zählt mit, der Laden, der am längsten wartet, kommt zuerst dran, und zwei Wagen fahren nicht mehr zum selben Laden. Leere Läden im späten Spiel sind von rund fünf auf einen halben pro Dorf gesunken. Damit stimmt jetzt auch, was 1.0.1 schon versprochen hatte.
 - Neue Häuser und Läden entstehen nur dort, wo sie eine Strasse zum Ortseingang bekommen können, und der Ortseingang wird nie zugebaut.
 - Die Ziele nennen Läden, die keine Ware bekommen, weil ihre Strasse nicht zum Ortseingang führt.
-- Einen Baum fällen kostet CHF 2, gleich viel wie der Aufpreis, wenn eine Strasse über einen Baum gebaut wird; Abriss und Tooltip zeigen den Preis. Rückgängig nimmt auch Abzeichen-Fortschritt zurück, Abzeichen lassen sich nicht mehr durch Bauen und Abreissen sammeln.
+- Einen Baum fällen kostet CHF 2, gleich viel wie der Aufpreis, wenn eine Strasse über einen Baum gebaut wird; Abriss und Tooltip zeigen den Preis. Fehlt das Geld, färbt sich die Vorschau rot; nach mehreren gefällten Bäumen steht der Gesamtpreis da. Rückgängig nimmt auch Abzeichen-Fortschritt zurück, Abzeichen lassen sich nicht mehr durch Bauen und Abreissen sammeln.
 - Die Tagesstatistik übersteht Speichern und Laden. Das Abzeichen «Vier Jahreszeiten» kommt erst nach einem ganzen Jahr.
 
 ### Speicherstände
@@ -28,11 +29,15 @@
 - Leertaste und Pfeiltasten bedienen Knöpfe und Felder, statt das Spiel zu pausieren oder die Karte zu verschieben. Statusleiste, Werkzeuge und Ampelknöpfe haben vollständige Namen für Screenreader.
 - Ton startet mit der ersten Berührung; die Regler spielen eine Hörprobe.
 - Alle Texte erreichen mindestens 4.5:1 Kontrast. Fehlt Geld, färbt sich die Vorschau rot und der Tooltip sagt es.
+- Ein Klick auf ein fahrendes Auto baut trotzdem, wo das Werkzeug etwas zu tun hat: Kreisel und Ampeln entstehen, Hauptstrassen werden ab dem ersten Feld ausgebaut, und eine Strasse, die bei einem Auto beginnt, ist mit der Strasse verbunden. Das Auto zeigt der Klick nur dort, wo nichts gebaut würde.
+- Auch am Computer rückt die Karte die Auswahl neben das Infopanel, statt sie darunter zu verstecken.
+- Meldungen in einem offenen Dialog verdecken dessen letzten Knopf nicht mehr.
 
 ### Handy und Tablet
 - Statusleiste und Werkzeuge passen ab 320 Pixel Breite, auch im Querformat mit Notch.
-- Das Infopanel ist auf dem Handy eine Tafel unten, im Querformat eine Seitenleiste; die Karte rückt die Auswahl daneben. Die Einführung klappt sich solange zu einer kleinen Pille zusammen.
-- Zoomen mit zwei Fingern klappt auch über Tafeln, die Seite selbst zoomt nicht mehr mit. Autos lassen sich antippen. Knöpfe sind mindestens 44 Pixel gross.
+- Das Infopanel ist auf dem Handy eine Tafel unten, im Querformat eine Seitenleiste; die Karte rückt die Auswahl daneben, auch nach dem Drehen. Die Einführung klappt sich solange zu einer kleinen Pille zusammen.
+- Im niedrigen Querformat bleibt der Hauptknopf des Startmenüs sichtbar. Geöffnete Ziele und eine geöffnete Einführung liegen über den Meldungen. «Schritt 3 von 6» bricht nicht mehr so um, dass die Zahl allein steht.
+- Zoomen mit zwei Fingern klappt auch über Tafeln, die Seite selbst zoomt nicht mehr mit, auch nicht auf dem abgedunkelten Rand um das Startmenü. Autos lassen sich antippen. Knöpfe sind mindestens 44 Pixel gross.
 
 ### Darstellung
 - Scharfes Zoomen auf hochauflösenden Bildschirmen ohne Ruckeln, keine Nähte zwischen Kacheln, kein schwarzes Bild beim Drehen oder Vergrössern des Fensters.
@@ -40,7 +45,7 @@
 
 ### Texte
 - Deutsch und Englisch mit echten Mehrzahlformen, Schweizer Zahlenformat und Artikeln («Die Bäckerei bleibt stehen.»).
-- Anleitung und Hinweise beschreiben die echte Kreuzungsregel (kurz halten, wer zuerst da ist, fährt zuerst) statt Rechtsvortritt.
+- Anleitung und Hinweise beschreiben die echte Kreuzungsregel (kurz halten, wer zuerst da ist, fährt zuerst) statt Rechtsvortritt. Ampeln lassen die Richtungen abwechselnd fahren; dass sie volle Kreuzungen schneller machen, versprechen die Texte nicht mehr.
 - Freies Bauen erwähnt keine Freischaltungen mehr.
 
 ### Technik

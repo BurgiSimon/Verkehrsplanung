@@ -106,3 +106,65 @@ test('a single tap that clears a tree says what it cost', async ({ page, isMobil
   await expect(page.locator('#toast')).toHaveText('Baum gefällt · − CHF 2');
   expect(errors).toEqual([]);
 });
+
+test('the eraser warns before a tree the town cannot pay for', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'hover tooltip is desktop only');
+  const errors = await start(page);
+  await page.keyboard.press('6');
+  await page.evaluate(() => { (window as any).__kg.g.s.money = 1; });
+  const i = await treeNearMiddle(page);
+  const [x, y] = await tileXY(page, i);
+  await page.mouse.move(x - 3, y - 3);
+  await page.mouse.move(x, y, { steps: 3 });
+  await expect(page.locator('#tip')).toHaveText('Baum fällen · CHF 2 · zu wenig Geld');
+  expect(await page.evaluate(() => (window as any).__kg.r.hover?.ok)).toBe(false);
+  // with the fee in the till it is a valid spot again
+  await page.evaluate(() => { (window as any).__kg.g.s.money = 2; });
+  await page.mouse.move(x + 1, y + 1);
+  await expect(page.locator('#tip')).toHaveText('Baum fällen · CHF 2');
+  expect(await page.evaluate(() => (window as any).__kg.r.hover?.ok)).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+test('clearing several trees in one stroke says what they cost together', async ({ page, isMobile }) => {
+  const errors = await start(page);
+  // four trees in a row on open grass, then let their toasts pass
+  const row = await page.evaluate(() => {
+    const app = (window as any).__kg, g = app.g, S = g.s, C = S.cols, el = document.getElementById('cv')!, cv = el.getBoundingClientRect();
+    S.tutorial = -1;
+    (document.getElementById('goals') as HTMLDetailsElement).open = false;
+    const hit = (k: number) => {
+      const [x, y] = app.cam.toScreen((k % C) * 32 + 16, Math.floor(k / C) * 32 + 16);
+      return document.elementFromPoint(cv.left + x, cv.top + y) === el;
+    };
+    for (let i = 0; i < S.road.length; i++) {
+      const tiles = [0, 1, 2, 3].map((k) => i + k);
+      if ((i % C) + 3 >= C || !tiles.every((k) => S.ter[k] === 0 && !S.road[k] && g.bld[k] < 0 && hit(k))) continue;
+      for (const k of tiles) g.plant(k);
+      return tiles;
+    }
+    return [];
+  });
+  expect(row).toHaveLength(4);
+  await expect(page.locator('#toast .toast')).toHaveCount(0, { timeout: 8000 });
+  await page.locator('.tool[data-tool=erase]').click();
+  const spent = () => page.evaluate(() => { const s = (window as any).__kg.g.s; return s.earned - s.money; });
+  const before = await spent();
+  const pts = await Promise.all(row.map((k) => tileXY(page, k)));
+  if (isMobile) {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', [x, y]: number[]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+    await touch('touchStart', pts[0]);
+    for (const p of pts) await touch('touchMove', p);
+    await touch('touchEnd', pts[3]);
+  } else {
+    await page.mouse.move(pts[0][0], pts[0][1]);
+    await page.mouse.down();
+    for (const p of pts) await page.mouse.move(p[0], p[1], { steps: 2 });
+    await page.mouse.up();
+  }
+  await expect.poll(() => page.evaluate((row) => row.map((k) => (window as any).__kg.g.s.ter[k]), row)).toEqual([0, 0, 0, 0]);
+  expect(await spent()).toBe(before + 8);
+  await expect(page.locator('#toast .toast.show')).toHaveText('− CHF 8');
+  expect(errors).toEqual([]);
+});
