@@ -9,7 +9,7 @@
 import { KIND, LIGHT_CLEAR, LIGHT_DEFAULT, MAIN_SPEED, OPP, ROAD, T, TAU, VMAX } from './constants';
 import { CONFS, DEL, PN, PR, RR, TH, posAt, type LanePath } from './geometry';
 import type { Game } from './game';
-import { bestArrival, search, tilesTo } from './routing';
+import { bestArrival, moveOK, search, tilesTo } from './routing';
 import type { Vehicle } from './types';
 
 const gapOf = (a: Vehicle, b: Vehicle): number => (a.vlen + b.vlen) / 2 + 2.5;
@@ -167,6 +167,26 @@ export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number,
   return 0;
 }
 
+/**
+ * A vehicle that has waited a long time at a junction looks for another way out of it
+ * (like a driver giving up on a blocked turn) instead of waiting for the jam to clear.
+ */
+function tryDetour(g: Game, c: Vehicle, n: number, nein: number, neout: number): boolean {
+  const tgt = c.ph === 'out' ? c.dest : c.home;
+  if (tgt.door < 0) return false;
+  let best: number[] | null = null, bestCost = Infinity;
+  for (let d = 0; d < 4; d++) {
+    if (d === neout || !((g.s.conn[n] >> d) & 1) || !moveOK(g, n, nein, d)) continue;
+    if (admit(g, c, n, nein, d, []) !== 0) continue;
+    const m = g.nb(n, d), R = search(g, m, OPP(d)), st = bestArrival(g, R, g.doorT(tgt), OPP(tgt.door));
+    if (st >= 0 && R.dist[st] < bestCost) { bestCost = R.dist[st]; best = tilesTo(R, st); }
+  }
+  if (!best) return false;
+  c.route = [...c.route.slice(0, c.ri + 2), ...best];
+  c.detourT = g.s.time;
+  return true;
+}
+
 interface Req { c: Vehicle; ein: number; eout: number }
 
 export function step(g: Game, dt: number): void {
@@ -216,6 +236,12 @@ export function step(g: Game, dt: number): void {
     if (c.ri < c.route.length - 1) {
       const n = c.route[c.ri + 1], nein = OPP(c.eout), neout = eoutAt(g, c, c.ri + 1);
       const rule = entryRule(g, n, nein, neout), adm = rule === GRANT;
+      if (c.grant === n && c.stuck > 10 && !c.hold && c.s > c.len - 7) {
+        // holding a grant without being able to move blocks others: give it back and queue again
+        c.grant = -1;
+        c.reqT = S.time;
+        c.stuck = 6;
+      }
       c.red = adm && S.kind[n] === KIND.LIGHT && c.grant !== n && phase(g, n) !== (nein & 1);
       if (rule === THROUGH && !(c.ghost > 0)) {
         // street traffic has priority but never drives into a car that is already turning
@@ -237,7 +263,9 @@ export function step(g: Game, dt: number): void {
             c.reqT = Math.min(c.reqT < 0 ? S.time : c.reqT, S.time - 60);
             req(n, c, nein, neout);
           } else if (c.s > c.len - 18 && (!g.mustStop(n) || (c.s > c.len - 8 && c.v < 4))) {
-            req(n, c, nein, neout);
+            if (c.stuck > 8 && !c.hold && S.time - c.detourT > 6 && c.s > c.len - 7 && tryDetour(g, c, n, nein, neout)) {
+              req(n, c, nein, eoutAt(g, c, c.ri + 1));
+            } else req(n, c, nein, neout);
           }
         }
       }

@@ -89,9 +89,9 @@ export const VEHICLES = {
 export type VehicleKind = keyof typeof VEHICLES;
 
 export const MAIN_SPEED = 1.45;
-export const STOCK_MAX = 20;
-export const STOCK_START = 14;
-export const DELIVERY_AMOUNT = 8;
+export const STOCK_MAX = 24;
+export const STOCK_START = 16;
+export const DELIVERY_AMOUNT = 12;
 export const START_MONEY = 450;
 export const LEVEL_BONUS = 150;
 export const MAX_HOUSES: Record<MapSize, number> = { S: 55, M: 95, L: 140 };

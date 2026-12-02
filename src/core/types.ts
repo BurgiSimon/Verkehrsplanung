@@ -124,6 +124,8 @@ export interface Vehicle {
   geout: number;
   ghost: number;
   stuck: number;
+  /** Time of the last detour, to avoid flip-flopping. */
+  detourT: number;
   red: boolean;
   hold: boolean;
   /** Seconds spent driving or waiting to leave (trip time). */

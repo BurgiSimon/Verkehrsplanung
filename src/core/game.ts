@@ -495,7 +495,7 @@ export class Game {
     const c: Vehicle = {
       id: ++this.carId, kind, vlen: def.len, vspd: def.speed, home, dest, serv, st: 'pend', ph: 'out',
       route: p.route, sein: p.sein, fout: p.fout, tile: -1, ri: 0, ein: p.sein, eout: 0, path: PN[0], len: 0,
-      s: 0, v: 0, lim: 0, reqT: -1, pendT: 0, grant: -1, gein: -1, geout: -1, ghost: 0, stuck: 0, red: false,
+      s: 0, v: 0, lim: 0, reqT: -1, pendT: 0, grant: -1, gein: -1, geout: -1, ghost: 0, stuck: 0, detourT: -99, red: false,
       hold: false, tt: 0, ideal: (p.route.length * T) / VMAX + 1, t: 0, paid: false,
       color: kind === 'truck' ? '#f4f1e8' : home.c, x: home.x * T + T / 2, y: home.y * T + T / 2, ang: 0, dead: false,
     };
@@ -698,8 +698,8 @@ export class Game {
     g.dispatchT -= d;
     if (g.dispatchT > 0) return;
     const shops = this.s.b.filter((b) => isShop(b.t) && b.door >= 0);
-    g.dispatchT = Math.max(8, 26 - shops.length * 1.5);
-    if (!shops.length || g.trucks >= 1 + Math.floor(shops.length / 3)) return;
+    g.dispatchT = Math.max(5, 24 - shops.length * 1.5);
+    if (!shops.length || g.trucks >= 1 + Math.ceil(shops.length / 3)) return;
     const cand = shops.filter((b) => b.stock <= STOCK_MAX - DELIVERY_AMOUNT / 2).sort((a, b) => a.stock - b.stock);
     for (const shop of cand) {
       const p = plan(this, g, shop);

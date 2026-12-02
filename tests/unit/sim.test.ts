@@ -146,17 +146,17 @@ describe('organic village growth', () => {
     }
   }
 
-  it('a quickly grown village with driveways everywhere stays free of gridlock for 15 minutes', () => {
+  it('a quickly grown village with driveways everywhere stays free of gridlock for 25 minutes', () => {
     for (const mapType of ['river', 'alps'] as const) {
       const g = createGame({ seed: 4711, mapType, size: 'S', sandbox: false, portrait: false });
-      for (let sec = 0; sec < 900; sec++) {
+      for (let sec = 0; sec < 1500; sec++) {
         for (let k = 0; k < 30; k++) g.tick(1 / 30);
         if (sec % 5 === 0) autoConnect(g);
         g.flush();
       }
-      expect(g.s.level).toBeGreaterThanOrEqual(5);
-      expect(g.houses().length).toBeGreaterThan(35);
-      expect(g.s.stats.ghosts).toBeLessThan(10);
+      expect(g.s.level).toBeGreaterThanOrEqual(8);
+      expect(g.houses().length).toBeGreaterThan(50);
+      expect(g.s.stats.ghosts).toBeLessThan(6);
     }
-  }, 60_000);
+  }, 120_000);
 });
