@@ -145,6 +145,19 @@ const de: Dict = {
   'err.title': 'Hoppla, da ist etwas schiefgelaufen', 'err.text': 'Dein Dorf ist gespeichert. Lade die Seite neu, dann geht es weiter.',
   'err.reload': 'Neu laden', 'err.details': 'Details',
   'a11y.canvas': 'Karte von {town}. Werkzeuge mit den Tasten 1 bis 6 wählen.',
+  // uiB: phones, touch hints and panel polish
+  'cost.lockedShort': 'Stufe {n}',
+  'tut.pill': 'Einführung {a}/{b}',
+  'tut.collapse': 'Einführung einklappen',
+  'tut.2.touch': 'Zieh zwei Finger auseinander, um hineinzuzoomen. Mit zwei Fingern verschiebst du die Karte.',
+  'help.build.touch': '<b>Bauen:</b> Mit dem Finger ziehen. Zum Entfernen wählst du «Abriss». «Zurück» macht Bauschritte rückgängig.',
+  'help.junctions.touch': '<b>Kreuzungen:</b> An normalen Kreuzungen gilt Rechtsvortritt, alle halten kurz an. Kreisel lassen den Verkehr fliessen. Ampeln regeln sehr volle Kreuzungen; tipp eine Ampel an, um die Grünphasen einzustellen.',
+  'help.camera.touch': '<b>Karte:</b> Mit zwei Fingern zoomen und verschieben. Tipp Häuser, Läden, Autos, Kreisel oder Ampeln an, um mehr über sie zu erfahren.',
+  'hint.4.touch': 'Ampeln lohnen sich an sehr vollen Kreuzungen, sonst ist ein Kreisel meist flüssiger. Tipp eine Ampel an, um die Grünphasen einzustellen.',
+  'hint.5.touch': 'Die Verkehrsansicht oben in der Leiste zeigt, wo es staut. Zwei Bäume neben einem Haus machen die Familie zufriedener.',
+  'insp.visiting': '{n} zu Besuch',
+  'stats.pct': '{n}\u00a0%',
+  'ach.levelNow': 'Aktuell: Stufe {n}',
 };
 
 const en: Dict = {
@@ -291,6 +304,19 @@ const en: Dict = {
   'err.title': 'Oops, something went wrong', 'err.text': 'Your village is saved. Reload the page to carry on.',
   'err.reload': 'Reload', 'err.details': 'Details',
   'a11y.canvas': 'Map of {town}. Choose tools with keys 1 to 6.',
+  // uiB: phones, touch hints and panel polish
+  'cost.lockedShort': 'Level {n}',
+  'tut.pill': 'Tutorial {a}/{b}',
+  'tut.collapse': 'Collapse the tutorial',
+  'tut.2.touch': 'Spread two fingers to zoom in. Drag with two fingers to move the map.',
+  'help.build.touch': '<b>Building:</b> Drag with your finger. To take something away, pick Remove. Undo reverts building steps.',
+  'help.junctions.touch': '<b>Junctions:</b> At plain junctions everyone yields to the right and stops briefly. Roundabouts keep traffic flowing. Traffic lights handle very busy junctions; tap them to set the green phases.',
+  'help.camera.touch': '<b>Map:</b> Zoom and pan with two fingers. Tap homes, shops, cars, roundabouts or lights to learn more about them.',
+  'hint.4.touch': 'Traffic lights pay off at very busy junctions; otherwise a roundabout usually flows better. Tap lights to set green phases.',
+  'hint.5.touch': 'The traffic view button at the top shows where it jams. Two trees next to a home make the family happier.',
+  'insp.visiting': '{n} visiting',
+  'stats.pct': '{n}%',
+  'ach.levelNow': 'Currently level {n}',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };
