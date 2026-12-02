@@ -583,7 +583,7 @@ export class App {
   openNewGame(): void {
     const S = this.g.s;
     const radio = (name: string, v: string, title: string, desc: string, checked: boolean) =>
-      `<label class="card"><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}><b>${title}</b>${desc ? `<span>${desc}</span>` : ''}</label>`;
+      `<label class="card"><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}><span class="cb"><b>${title}</b>${desc ? `<span>${desc}</span>` : ''}</span></label>`;
     this.openDialog(`
       <h2>${t('new.title')}</h2>
       <label class="field" for="nv-name">${t('new.name')}<input class="input" id="nv-name" maxlength="28" autocomplete="off" placeholder="Mattenwil"></label>
@@ -617,7 +617,7 @@ export class App {
     this.openDialog(`
       <h2>${t('set.title')}</h2>
       <div>
-        <div class="setrow"><span>${t('set.lang')}</span><span class="seg" role="radiogroup">${(['de', 'en'] as Lang[]).map((l) => `<label class="card"><input type="radio" name="lang" value="${l}"${s.lang === l ? ' checked' : ''}><b>${l === 'de' ? 'Deutsch' : 'English'}</b></label>`).join('')}</span></div>
+        <div class="setrow"><span>${t('set.lang')}</span><span class="seg" role="radiogroup">${(['de', 'en'] as Lang[]).map((l) => `<label class="card"><input type="radio" name="lang" value="${l}"${s.lang === l ? ' checked' : ''}><span class="cb"><b>${l === 'de' ? 'Deutsch' : 'English'}</b></span></label>`).join('')}</span></div>
         <label class="setrow" for="st-music"><span>${t('set.music')}</span><input type="range" id="st-music" min="0" max="1" step="0.05" value="${s.music}"></label>
         <label class="setrow" for="st-sfx"><span>${t('set.sfx')}</span><input type="range" id="st-sfx" min="0" max="1" step="0.05" value="${s.sfx}"></label>
         <label class="setrow" for="st-motion"><span>${t('set.motion')}</span><input type="checkbox" class="switch" id="st-motion"${s.reducedMotion ? ' checked' : ''}></label>
