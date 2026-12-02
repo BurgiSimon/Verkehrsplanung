@@ -1,6 +1,6 @@
 import { ACHIEVEMENTS } from '../core/achievements';
 import {
-  COST, KIND, LIGHT_DEFAULT, ROAD, SIM_DT, STOCK_MAX, T, TER, UNLOCK, tripsForLevel,
+  COST, KIND, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, ROAD, SIM_DT, STOCK_MAX, T, TER, UNLOCK, tripsForLevel,
   type MapSize, type MapType, type Tool,
 } from '../core/constants';
 import { Game, createGame, isShop } from '../core/game';
@@ -15,6 +15,7 @@ import { saveSettings, type Settings } from '../settings';
 import { ICON, badge, face } from './icons';
 import { esc, getLang, money, setLang, t, tt, type Lang } from './i18n';
 import { Input } from './input';
+import { ToastQueue, type ToastPrio } from './toasts';
 
 const TOOLS: Tool[] = ['road', 'main', 'kreisel', 'ampel', 'tree', 'erase'];
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -24,6 +25,50 @@ declare global {
     claude?: { hot?: { snapshot?: (fn: () => unknown) => void; ready?: (fn: (d: unknown) => void) => void; data?: unknown } };
   }
 }
+
+interface DialogOpts {
+  /** Smaller title (sub pages). */
+  small?: boolean;
+  /** Page holds typed input: a click on the backdrop must not close it. */
+  keep?: boolean;
+  /** Opened by the app itself at start-up: no focus, no showModal(). */
+  boot?: boolean;
+}
+
+let fatalShown = false;
+
+/** Sandboxed frames refuse focus() without a recent user gesture (and log an error), so check first. */
+export function focusAllowed(): boolean {
+  if (window.top === window.self) return true;
+  const ua = navigator.userActivation;
+  return !ua || ua.isActive;
+}
+
+function setPageInert(on: boolean): void {
+  const app = document.getElementById('app'), scrim = document.getElementById('scrim');
+  if (app) app.inert = on;
+  if (scrim) scrim.hidden = !on;
+}
+
+/**
+ * Opens a dialog like a modal but without showModal(), whose focusing steps would move focus.
+ * Used at start-up and whenever focus is not allowed. The page behind is made inert instead.
+ */
+function openNonModal(d: HTMLDialogElement): void {
+  d.classList.add('nm');
+  d.setAttribute('aria-modal', 'true');
+  d.setAttribute('open', '');
+  setPageInert(true);
+}
+
+function closeNonModal(d: HTMLDialogElement): void {
+  if (!d.classList.contains('nm')) return;
+  d.classList.remove('nm');
+  d.removeAttribute('aria-modal');
+  if (!document.querySelector('dialog.nm[open]')) setPageInert(false);
+}
+
+const setAttr = (el: Element, name: string, v: string) => { if (el.getAttribute(name) !== v) el.setAttribute(name, v); };
 
 export class App {
   g!: Game;
@@ -43,6 +88,14 @@ export class App {
   private saveT = 0;
   private inspT = 0;
   private toastTimer = 0;
+  private srTimer = 0;
+  private readonly toastQ = new ToastQueue();
+  private readonly toastEls = new Map<number, HTMLElement>();
+  private readonly toastBox = $('toast');
+  private returnFocus: HTMLElement | null = null;
+  private dlgKeep = false;
+  private bootNotice = '';
+  private tutStep = -1;
   private lastFace = '';
   private lastNight: boolean | null = null;
   private moneyShown = NaN;
@@ -57,10 +110,13 @@ export class App {
     this.r = new Renderer(this.cv, this.placeholderGame(), this.cam);
     this.input = new Input(this, this.cv);
     this.buildChrome();
-    this.dlg.addEventListener('close', () => { this.dialogOpen = false; this.cv.focus({ preventScroll: true }); });
-    this.dlg.addEventListener('click', (e) => { if (e.target === this.dlg) this.dlg.close(); });
+    this.initDialog();
+    // audio may only start after a user gesture: take the first one of any kind
+    const unlock = () => this.audio.unlock();
+    for (const ev of ['pointerdown', 'pointerup', 'keydown', 'click', 'touchend']) addEventListener(ev, unlock, { capture: true, passive: true });
     new ResizeObserver(() => this.resize()).observe(this.stage);
-    $('goals').addEventListener('toggle', () => this.resize());
+    const goals = $<HTMLDetailsElement>('goals');
+    goals.addEventListener('toggle', () => { this.resize(); $('c-level').setAttribute('aria-expanded', String(goals.open)); });
     addEventListener('pagehide', () => this.save());
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); });
     document.fonts?.ready.then(() => this.r.layer.invalidate(null)).catch(() => undefined);
@@ -102,8 +158,9 @@ export class App {
     $<HTMLDetailsElement>('goals').open = this.cam.W >= 900 && this.cam.W > this.cam.H;
     this.resize();
     this.cam.fit();
-    this.openMenu(false);
-    if (broken) this.toast(tt('toast.saveBroken'), 8000);
+    // shown inside the start menu: a toast would be gone before it is read
+    if (broken) this.bootNotice = tt('toast.saveBroken');
+    this.openMenu(true);
     window.claude?.hot?.snapshot?.(() => serialize(this.g.s));
     requestAnimationFrame((ts) => { this.lastTs = ts; this.loop(ts); });
   }
@@ -129,10 +186,12 @@ export class App {
     this.refreshTools();
     this.hud();
     this.goals();
+    this.tutStep = -1;
     this.tutorial();
   }
 
   private loop(ts: number): void {
+    if (fatalShown) return;
     const dt = Math.min(0.1, Math.max(0, (ts - this.lastTs) / 1000));
     this.lastTs = ts;
     try {
@@ -186,7 +245,8 @@ export class App {
       case 'toast': {
         const p = { ...(e.params ?? {}) };
         if (typeof p.shop === 'string') p.shop = tt('svc.' + p.shop);
-        this.toast(tt(e.key, p), e.ms);
+        // these answer something the player just tried (no money, a house in the way, ...)
+        this.toast(tt(e.key, p), e.ms, 'now');
         break;
       }
       case 'sfx': this.audio.sfx(e.name); break;
@@ -206,12 +266,57 @@ export class App {
     }
   }
 
-  toast(msg: string, ms = 3400): void {
-    const el = $('toast');
-    el.textContent = msg;
-    el.classList.add('show');
+  /** Shows a message for `ms`. Game news queues up instead of replacing each other; see ToastPrio. */
+  toast(msg: string, ms = 3400, prio: ToastPrio = 'normal'): void {
+    this.toastQ.push(msg, ms, performance.now(), prio);
+    this.renderToasts();
+  }
+
+  private renderToasts(): void {
+    const q = this.toastQ, now = performance.now();
+    q.update(now);
+    const live = new Set(q.visible.map((x) => x.id));
+    for (const [id, el] of this.toastEls) {
+      if (live.has(id)) continue;
+      this.toastEls.delete(id);
+      el.classList.remove('show');
+      setTimeout(() => el.remove(), 260);
+    }
+    for (const x of q.visible) {
+      if (this.toastEls.has(x.id)) continue;
+      const el = document.createElement('div');
+      el.className = 'toast';
+      el.textContent = x.msg;
+      this.toastBox.append(el);
+      this.toastEls.set(x.id, el);
+      void el.offsetWidth; // start the fade-in from the hidden state
+      el.classList.add('show');
+    }
     clearTimeout(this.toastTimer);
-    this.toastTimer = window.setTimeout(() => el.classList.remove('show'), ms);
+    const next = q.nextChange();
+    if (next !== null) this.toastTimer = window.setTimeout(() => this.renderToasts(), Math.max(0, next - now) + 10);
+  }
+
+  /** Tells screen readers something without showing it (uses the toast live region). */
+  announce(msg: string): void {
+    this.toastBox.querySelector(':scope > .sr')?.remove();
+    const el = document.createElement('div');
+    el.className = 'sr';
+    el.textContent = msg;
+    this.toastBox.append(el);
+    clearTimeout(this.srTimer);
+    this.srTimer = window.setTimeout(() => el.remove(), 7000);
+  }
+
+  /** While a dialog is open the toasts live inside it: the top layer would cover them, and the page behind is inert. */
+  private placeToasts(): void {
+    const host = this.dlg.open ? this.dlg : this.stage;
+    if (this.toastBox.parentElement !== host) host.append(this.toastBox);
+  }
+
+  /** Moves focus only where the embedding frame allows it, without scrolling. */
+  focusEl(el: HTMLElement | null | undefined): void {
+    if (el && focusAllowed()) el.focus({ preventScroll: true });
   }
 
   // ------------------------------------------------------------------ chrome
@@ -266,15 +371,18 @@ export class App {
 
   private applyStaticTexts(): void {
     const set = (id: string, key: string) => { const el = $(id); el.title = tt(key); el.setAttribute('aria-label', tt(key)); };
-    set('b-speed', 'btn.speed');
     set('b-heat', 'btn.heat');
     set('b-menu', 'btn.menu');
     set('b-zin', 'btn.zoomIn');
     set('b-zout', 'btn.zoomOut');
     set('b-fit', 'btn.fit');
-    set('c-time', 'hud.clock');
-    set('c-money', 'hud.money');
-    set('c-level', 'hud.levelTip');
+    // these show values: hud() and setSpeed() put them into the accessible name
+    $('b-speed').title = tt('btn.speed');
+    $('c-time').title = tt('hud.clock');
+    $('c-level').title = tt('hud.levelTip');
+    $('c-money').title = tt('hud.money');
+    $('l-money').textContent = tt('hud.money');
+    this.setSpeed(this.speed);
     $('tools').setAttribute('aria-label', getLang() === 'de' ? 'Werkzeuge' : 'Tools');
     for (const b of document.querySelectorAll<HTMLButtonElement>('.tool[data-tool]')) b.title = tt(`tool.${b.dataset.tool}.tip`);
     $('b-undo').title = tt('tool.undo.tip');
@@ -282,7 +390,7 @@ export class App {
 
   setTool(k: Tool): void {
     if (!this.g.unlocked(k)) {
-      this.toast(tt('toast.toolLocked', { tool: tt('tool.' + k), n: UNLOCK[k] }));
+      this.toast(tt('toast.toolLocked', { tool: tt('tool.' + k), n: UNLOCK[k] }), undefined, 'now');
       this.audio.sfx('error');
       return;
     }
@@ -293,13 +401,19 @@ export class App {
 
   refreshTools(): void {
     if (!this.g) return;
+    const S = this.g.s;
     for (const b of document.querySelectorAll<HTMLButtonElement>('.tool[data-tool]')) {
       const k = b.dataset.tool as Tool, ok = this.g.unlocked(k);
+      const cost = k === 'erase' ? 0 : COST[k];
+      const poor = ok && !S.sandbox && cost > S.money;
       b.classList.toggle('lock', !ok);
       b.classList.toggle('on', k === this.tool);
-      b.setAttribute('aria-pressed', String(k === this.tool));
+      b.classList.toggle('poor', poor);
+      setAttr(b, 'aria-pressed', String(k === this.tool));
       const sm = b.querySelector('small')!;
-      sm.textContent = !ok ? tt('cost.locked', { n: UNLOCK[k] }) : k === 'erase' || this.g.s.sandbox ? tt('cost.free') : tt('cost', { n: COST[k === 'road' ? 'road' : k] });
+      const txt = !ok ? tt('cost.locked', { n: UNLOCK[k] }) : k === 'erase' || S.sandbox ? tt('cost.free') : tt('cost', { n: cost });
+      const html = esc(txt) + (poor ? `<span class="sr"> · ${esc(tt('tip.poor'))}</span>` : '');
+      if (sm.innerHTML !== html) sm.innerHTML = html;
     }
   }
 
@@ -307,14 +421,17 @@ export class App {
     this.paused = p;
     const b = $('b-pause');
     b.innerHTML = p ? ICON.play : ICON.pause;
-    b.title = tt(p ? 'btn.play' : 'btn.pause');
-    b.setAttribute('aria-label', b.title);
+    // a toggle keeps one name; aria-pressed tells whether the game is paused
+    b.title = tt('btn.pauseTip');
+    b.setAttribute('aria-label', tt('btn.pause'));
     b.setAttribute('aria-pressed', String(p));
   }
 
   setSpeed(s: number): void {
     this.speed = s;
-    $('b-speed').textContent = `${s}×`;
+    const b = $('b-speed');
+    b.textContent = `${s}×`;
+    b.setAttribute('aria-label', `${tt('btn.speed')} ${s}×`);
   }
 
   toggleHeat(): void {
@@ -333,8 +450,10 @@ export class App {
 
   private hud(): void {
     const g = this.g, S = g.s, h = g.hour(), hh = Math.floor(h), mm = Math.floor((h - hh) * 6) * 10;
-    $('t-clock').textContent = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-    $('t-day').textContent = tt('hud.day', { n: g.dayN(), season: tt('season.' + g.season()) });
+    const clock = `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`, season = tt('season.' + g.season());
+    $('t-clock').textContent = clock;
+    $('t-day').textContent = tt('hud.day', { n: g.dayN(), season });
+    setAttr($('c-time'), 'aria-label', tt('hud.timeAria', { clock, n: g.dayN(), season }));
     const night = g.dark() > 0.25;
     if (night !== this.lastNight) { this.lastNight = night; $('i-clock').innerHTML = night ? ICON.moon : ICON.sun; }
     const cm = $('c-money');
@@ -343,15 +462,18 @@ export class App {
       this.moneyShown = S.money;
       $('t-money').textContent = S.sandbox ? tt('hud.unlimited') : `CHF ${money(S.money)}`;
       cm.classList.toggle('money-low', !S.sandbox && S.money < COST.road);
+      this.refreshTools();
     }
     const m = Math.round(S.mood), mb = $('m-mood');
     mb.style.width = `${Math.max(4, m)}%`;
     mb.style.background = m >= 60 ? 'var(--leaf)' : m >= 40 ? 'var(--warn)' : 'var(--red)';
     const f = m >= 60 ? 'h' : m >= 40 ? 'n' : 's';
     if (f !== this.lastFace) { this.lastFace = f; $('i-face').innerHTML = face(f); }
-    $('c-mood').title = tt('hud.mood', { n: m });
+    const cmood = $('c-mood'), moodTxt = tt('hud.mood', { n: m });
+    if (cmood.title !== moodTxt) { cmood.title = moodTxt; cmood.setAttribute('aria-label', moodTxt); }
     const a = tripsForLevel(S.level), b = tripsForLevel(S.level + 1);
     $('t-level').textContent = tt('hud.level', { n: S.level });
+    setAttr($('c-level'), 'aria-label', tt('hud.levelAria', { n: S.level, a: Math.max(0, S.trips - a), b: b - a }));
     $('m-level').style.width = `${Math.max(0, Math.min(100, ((S.trips - a) / (b - a)) * 100))}%`;
     $('t-trips').textContent = `${Math.max(0, S.trips - a)}/${b - a}`;
     $<HTMLButtonElement>('b-undo').disabled = !g.canUndo();
@@ -381,7 +503,7 @@ export class App {
   // ------------------------------------------------------------------ tutorial
   private tutorial(): void {
     const g = this.g, S = g.s, el = $('tutorial');
-    if (S.tutorial < 0 || S.sandbox) { el.hidden = true; return; }
+    if (S.tutorial < 0 || S.sandbox) { this.hideTutorial(el); return; }
     const done = [
       () => g.houses().every((b) => b.door >= 0 && planTrip(g, b, 'bakery') !== null),
       () => S.trips >= 5,
@@ -391,16 +513,27 @@ export class App {
       () => { const gt = g.gate(); return !gt || gt.door >= 0; },
     ];
     while (S.tutorial >= 0 && S.tutorial < done.length && done[S.tutorial]()) S.tutorial++;
-    if (S.tutorial >= done.length) { S.tutorial = -1; el.hidden = true; return; }
+    if (S.tutorial >= done.length) { S.tutorial = -1; this.hideTutorial(el); return; }
     const step = S.tutorial, nextable = step === 2 || step === 4 || step === 5;
     const html = `<p>${t('tut.' + step, { town: S.town })}</p><div class="tb"><span>${t('tut.step', { a: step + 1, b: done.length })}</span><div><button class="btn" type="button" data-t="skip">${t('tut.skip')}</button>${nextable ? `<button class="btn primary" type="button" data-t="next">${t('tut.next')}</button>` : ''}</div></div>`;
     if (el.dataset.html !== html) {
+      const hadFocus = el.contains(document.activeElement);
       el.dataset.html = html;
       el.innerHTML = html;
       el.querySelector('[data-t=skip]')?.addEventListener('click', () => { S.tutorial = -1; this.tutorial(); });
       el.querySelector('[data-t=next]')?.addEventListener('click', () => { S.tutorial++; this.tutorial(); });
+      if (hadFocus) this.focusEl(el.querySelector<HTMLElement>('[data-t=next]') ?? el.querySelector<HTMLElement>('[data-t=skip]'));
     }
+    // a new step is read out once (the panel itself is not a live region)
+    if (this.tutStep >= 0 && step !== this.tutStep) this.announce(tt('tut.' + step, { town: S.town }));
+    this.tutStep = step;
     el.hidden = this.dialogOpen;
+  }
+
+  private hideTutorial(el: HTMLElement): void {
+    if (!el.hidden && el.contains(document.activeElement)) this.focusEl(this.cv);
+    el.hidden = true;
+    this.tutStep = -1;
   }
 
   // ------------------------------------------------------------------ tooltip text
@@ -414,6 +547,8 @@ export class App {
     if (S.kind[i] === KIND.LIGHT) return tt('tip.light', { a: S.lightA[i] || LIGHT_DEFAULT, b: S.lightB[i] || LIGHT_DEFAULT });
     const tool = this.tool, free = S.sandbox;
     const c = (n: number) => (free ? 0 : n);
+    // say so before the click when the town cannot pay
+    const poor = this.affordable(i) ? '' : ` · ${tt('tip.poor')}`;
     switch (tool) {
       case 'road':
       case 'main': {
@@ -421,21 +556,41 @@ export class App {
         if (S.ter[i] === TER.WATER && !g.unlocked('bridge')) return tt('tip.bridgeLocked', { n: UNLOCK.bridge });
         if (p < 0) return tt('tip.blocked');
         if (p === 0) return S.kind[i] === KIND.ROUNDABOUT ? tt('tip.kreiselTile') : '';
-        if (S.road[i]) return tt('tip.upgrade', { n: c(p) });
-        if (S.ter[i] === TER.WATER) return tt('tip.bridge', { n: c(p) });
-        return tt(tool === 'main' ? 'tip.main' : 'tip.road', { n: c(p) });
+        if (S.road[i]) return tt('tip.upgrade', { n: c(p) }) + poor;
+        if (S.ter[i] === TER.WATER) return tt('tip.bridge', { n: c(p) }) + poor;
+        return tt(tool === 'main' ? 'tip.main' : 'tip.road', { n: c(p) }) + poor;
       }
       case 'kreisel':
         if (S.kind[i] === KIND.ROUNDABOUT) return tt('tip.kreiselTile');
-        return S.road[i] && g.deg(i) >= 3 ? tt('tip.kreisel', { n: c(COST.kreisel) }) : tt('tip.needs3');
+        return S.road[i] && g.deg(i) >= 3 ? tt('tip.kreisel', { n: c(COST.kreisel) }) + poor : tt('tip.needs3');
       case 'ampel':
-        return S.road[i] && g.deg(i) >= 3 ? tt('tip.ampel', { n: c(COST.ampel) }) : tt('tip.needs3');
+        return S.road[i] && g.deg(i) >= 3 ? tt('tip.ampel', { n: c(COST.ampel) }) + poor : tt('tip.needs3');
       case 'tree':
-        return S.ter[i] === TER.GRASS && !S.road[i] ? tt('tip.tree', { n: c(COST.tree) }) : '';
+        return S.ter[i] === TER.GRASS && !S.road[i] ? tt('tip.tree', { n: c(COST.tree) }) + poor : '';
       case 'erase':
         return S.road[i] || S.ter[i] === TER.TREE ? tt('tip.erase') : '';
     }
     return '';
+  }
+
+  /** What the current tool would cost on tile i (0 if nothing would be bought). */
+  private priceAt(i: number): number {
+    const g = this.g, S = g.s;
+    switch (this.tool) {
+      case 'road': return Math.max(0, g.roadPrice(i, ROAD.LOCAL));
+      case 'main': return Math.max(0, g.roadPrice(i, ROAD.MAIN));
+      // swapping lights for a roundabout (or back) refunds the old one
+      case 'kreisel': return S.kind[i] === KIND.ROUNDABOUT ? 0 : COST.kreisel - (S.kind[i] === KIND.LIGHT ? COST.ampel : 0);
+      case 'ampel': return S.kind[i] === KIND.LIGHT ? 0 : COST.ampel - (S.kind[i] === KIND.ROUNDABOUT ? COST.kreisel : 0);
+      case 'tree': return COST.tree;
+      default: return 0;
+    }
+  }
+
+  /** False when the current tool would cost more than the town has. */
+  affordable(i: number): boolean {
+    const S = this.g.s;
+    return S.sandbox || i < 0 || this.priceAt(i) <= S.money;
   }
 
   private buildingLine(b: Building): string {
@@ -461,16 +616,23 @@ export class App {
 
   // ------------------------------------------------------------------ inspector
   inspect(sel: Selection): void {
+    const el = $('inspector'), before = el.hidden ? '' : el.dataset.key;
     this.inspected = sel;
     this.r.selection = sel;
     this.inspT = 0;
     this.renderInspector(true);
+    // the panel is not a live region (its numbers tick); a new selection is read out once
+    if (!el.hidden && el.dataset.key !== before) {
+      const title = el.querySelector('h2')?.textContent ?? '', sub = el.querySelector('.sub')?.textContent ?? '';
+      this.announce(sub ? `${title}. ${sub}` : title);
+    }
   }
 
   closeInspector(): void {
     this.inspected = null;
     this.r.selection = null;
     const el = $('inspector');
+    if (el.contains(document.activeElement)) this.focusEl(this.cv);
     el.hidden = true;
     el.innerHTML = '';
     el.dataset.key = '';
@@ -510,8 +672,16 @@ export class App {
     const i = sel.i, k = S.kind[i];
     const waiting = (g.occ.get(i) ?? []).filter((c) => c.v < 2).length;
     if (k === KIND.LIGHT) {
-      const stepper = (axis: number, v: number, label: string) => `<div class="row2"><span>${label}</span><span class="stepper"><button type="button" data-ax="${axis}" data-d="-1" aria-label="${t('insp.less')}">−</button><output>${V('ax' + axis, `${v} s`)}</output><button type="button" data-ax="${axis}" data-d="1" aria-label="${t('insp.more')}">+</button></span></div>`;
-      return { key: `t:${i}:light`, icon: null, vals, html: `<h2>${t('insp.light')}</h2><p class="sub">${t('insp.lightD')}</p>${stepper(0, S.lightA[i] || LIGHT_DEFAULT, t('insp.lightNS'))}${stepper(1, S.lightB[i] || LIGHT_DEFAULT, t('insp.lightEW'))}<div class="row2"><span>${t('insp.waiting')}</span>${V('wait', waiting, 'b')}</div><p><button class="btn" type="button" data-rm="1">${t('insp.remove')}</button></p>` };
+      // each button names its direction and reports when it is at its limit (it stays focusable)
+      const stepper = (axis: number, v: number, label: string) => {
+        const btn = (d: -1 | 1, key: string, sym: string, lim: boolean) => {
+          const id = `${axis}${d < 0 ? '-' : '+'}`;
+          vals[id] = String(lim);
+          return `<button type="button" data-ax="${axis}" data-d="${d}" data-dis="${id}" aria-disabled="${lim}" aria-label="${esc(tt(key, { dir: tt(label) }))}">${sym}</button>`;
+        };
+        return `<div class="row2"><span>${t(label)}</span><span class="stepper">${btn(-1, 'insp.lessAria', '−', v <= LIGHT_MIN)}<output aria-live="polite">${V('ax' + axis, `${v} s`)}</output>${btn(1, 'insp.moreAria', '+', v >= LIGHT_MAX)}</span></div>`;
+      };
+      return { key: `t:${i}:light`, icon: null, vals, html: `<h2>${t('insp.light')}</h2><p class="sub">${t('insp.lightD')}</p>${stepper(0, S.lightA[i] || LIGHT_DEFAULT, 'insp.lightNS')}${stepper(1, S.lightB[i] || LIGHT_DEFAULT, 'insp.lightEW')}<div class="row2"><span>${t('insp.waiting')}</span>${V('wait', waiting, 'b')}</div><p><button class="btn" type="button" data-rm="1">${t('insp.remove')}</button></p>` };
     }
     if (k === KIND.ROUNDABOUT) {
       return { key: `t:${i}:kreisel`, icon: null, vals, html: `<h2>${t('insp.kreisel')}</h2><p class="sub">${t('insp.kreiselD')}</p><div class="row2"><span>${t('insp.waiting')}</span>${V('wait', waiting, 'b')}</div><p><button class="btn" type="button" data-rm="1">${t('insp.remove')}</button></p>` };
@@ -534,11 +704,20 @@ export class App {
         const v = view.vals[n.dataset.w!];
         if (v !== undefined) n.style.width = v;
       }
+      for (const n of el.querySelectorAll<HTMLElement>('[data-dis]')) {
+        const v = view.vals[n.dataset.dis!];
+        if (v !== undefined) setAttr(n, 'aria-disabled', v);
+      }
       return;
     }
+    // keep keyboard focus on the same control when the panel is rebuilt
+    const ae = document.activeElement as HTMLElement | null;
+    const refocus = ae && el.contains(ae) ? (ae.dataset.ax ? `[data-ax="${ae.dataset.ax}"][data-d="${ae.dataset.d}"]` : ae.dataset.rm ? '[data-rm]' : '[data-close]') : '';
     el.dataset.key = view.key;
     el.innerHTML = `<button class="x" type="button" data-close="1" aria-label="${t('insp.close')}">${ICON.close}</button>${view.html}`;
+    el.querySelector('h2')?.setAttribute('id', 'insp-title');
     el.hidden = false;
+    if (refocus) this.focusEl(el.querySelector<HTMLElement>(refocus));
     if (view.icon) {
       const cvs = document.createElement('canvas');
       cvs.className = 'ico';
@@ -556,8 +735,9 @@ export class App {
     for (const btn of el.querySelectorAll<HTMLButtonElement>('[data-ax]')) {
       btn.addEventListener('click', () => {
         if (sel.kind !== 'tile') return;
-        g.setLightTime(sel.i, Number(btn.dataset.ax) as 0 | 1, Number(btn.dataset.d));
-        this.audio.sfx('click');
+        const ax = Number(btn.dataset.ax) as 0 | 1, arr = ax === 0 ? S.lightA : S.lightB, before = arr[sel.i];
+        g.setLightTime(sel.i, ax, Number(btn.dataset.d));
+        this.audio.sfx(arr[sel.i] === before ? 'error' : 'click');
         this.renderInspector();
       });
     }
@@ -570,10 +750,61 @@ export class App {
   }
 
   // ------------------------------------------------------------------ dialogs
-  private openDialog(html: string, mount?: (root: HTMLElement) => void, small = false): void {
-    const d = this.dlg;
-    d.innerHTML = `<form class="dlg" novalidate><button class="x" type="button" aria-label="${t('btn.close')}">${ICON.close}</button>${html}</form>`;
-    const form = d.querySelector('form')!;
+  private initDialog(): void {
+    const d = this.dlg, scrim = $('scrim');
+    d.addEventListener('close', () => this.onDialogClose());
+    // Backdrop: only a press that starts and ends outside the box closes, so a text selection
+    // that ends outside does not. Pages with typed input never close this way.
+    const outside = (e: MouseEvent) => {
+      if (e.target === scrim) return true;
+      if (e.target !== d) return false;
+      const r = d.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let downOutside = false;
+    for (const el of [d, scrim]) {
+      el.addEventListener('pointerdown', (e) => { downOutside = outside(e); });
+      el.addEventListener('click', (e) => {
+        if (downOutside && outside(e) && !this.dlgKeep) this.closeDialog();
+        downOutside = false;
+      });
+    }
+    // the start-up dialog is not a real modal and holds no focus: handle Escape, and Enter for its main action
+    document.addEventListener('keydown', (e) => {
+      if (!d.open || !d.classList.contains('nm')) return;
+      if (e.key === 'Escape') { e.preventDefault(); this.closeDialog(); }
+      else if (e.key === 'Enter' && (!document.activeElement || document.activeElement === document.body)) {
+        const primary = d.querySelector<HTMLButtonElement>('[data-primary]');
+        if (primary) { e.preventDefault(); primary.click(); }
+      }
+    });
+    // the title bar is sticky; give it a soft edge once the page scrolls under it
+    d.addEventListener('scroll', () => d.querySelector('.dh')?.classList.toggle('stuck', d.scrollTop > 2), { passive: true });
+  }
+
+  private onDialogClose(): void {
+    if (this.dlg.open) return; // opened again before this event arrived
+    this.dialogOpen = false;
+    this.bootNotice = '';
+    closeNonModal(this.dlg);
+    this.placeToasts();
+    if (fatalShown) return;
+    // back to where the player was (the button that opened it), else the map
+    const r = this.returnFocus;
+    this.returnFocus = null;
+    this.focusEl(r && r.isConnected && r.getClientRects().length && !r.closest('[inert]') ? r : this.cv);
+  }
+
+  private openDialog(html: string, mount?: (root: HTMLElement) => void, opts: DialogOpts = {}): void {
+    const d = this.dlg, wasOpen = d.open;
+    if (!wasOpen) {
+      const ae = document.activeElement;
+      this.returnFocus = ae instanceof HTMLElement && ae !== document.body && !d.contains(ae) ? ae : null;
+    }
+    const form = document.createElement('form');
+    form.className = 'dlg';
+    form.noValidate = true;
+    form.innerHTML = `<div class="dh"><button class="x" type="button" aria-label="${t('btn.close')}">${ICON.close}</button></div>${html}`;
     form.addEventListener('submit', (e) => e.preventDefault());
     // Enter triggers the dialog's main action (no real form submission: sandboxed frames block those)
     form.addEventListener('keydown', (e) => {
@@ -583,51 +814,68 @@ export class App {
       if (primary) { e.preventDefault(); primary.click(); }
     });
     form.querySelector('.x')!.addEventListener('click', () => this.closeDialog());
-    const h = d.querySelector('h2');
-    if (h) { h.id = 'dlg-title'; if (small) h.classList.add('sm'); }
-    mount?.(d.querySelector('.dlg') as HTMLElement);
-    if (!d.open) d.showModal();
+    // title and × share a sticky header, so they stay in view on long pages
+    const h = form.querySelector('h2');
+    if (h) {
+      h.id = 'dlg-title';
+      h.tabIndex = -1;
+      if (opts.small) h.classList.add('sm');
+      form.querySelector('.dh')!.prepend(h);
+    }
+    d.replaceChildren(form);
+    this.dlgKeep = !!opts.keep;
+    mount?.(form);
+    if (!wasOpen) {
+      if (!opts.boot && focusAllowed()) d.showModal();
+      else openNonModal(d);
+    }
+    d.scrollTop = 0; // a new page starts at its top
     this.dialogOpen = true;
+    this.placeToasts();
     $('tutorial').hidden = true;
     $('tip').style.display = 'none';
+    // focus the page's first meaningful control (the title on read-only pages); never at start-up
+    if (!opts.boot) this.focusEl(form.querySelector<HTMLElement>('[data-focus]') ?? h ?? form.querySelector<HTMLElement>('.x'));
   }
 
   closeDialog(): void { if (this.dlg.open) this.dlg.close(); }
 
-  openMenu(focusPrimary = true): void {
+  openMenu(boot = false): void {
     const g = this.g, primary = this.hasProgress ? t('menu.continue') : t('menu.start');
     const items: [string, string][] = [['new', 'menu.new'], ['settings', 'menu.settings'], ['stats', 'menu.stats'], ['ach', 'menu.achievements'], ['help', 'menu.help'], ['save', 'menu.save']];
     this.openDialog(`
       <h2>Kreiselglück</h2>
       <p class="lead">${t('menu.lead', { town: g.s.town })}</p>
+      ${this.bootNotice ? `<p class="warnbox" role="alert">${esc(this.bootNotice)}</p>` : ''}
       <ul class="how">
         <li><svg viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="2" width="30" height="30" rx="9" fill="#5a616c"/><path d="M17 5v5M17 14.5v5M17 24v5" stroke="#f6f1e4" stroke-width="2.4" stroke-linecap="round"/></svg><span>${t('menu.how1')}</span></li>
         <li>${ICON.heart}<span>${t('menu.how2')}</span></li>
         <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="#22305e"/><path d="M21 8.5a9 9 0 1 0 4.5 13.2A7.2 7.2 0 0 1 21 8.5z" fill="#ffd77a"/></svg><span>${t('menu.how3')}</span></li>
       </ul>
-      <button class="btn primary" type="button" data-primary data-a="go" style="min-height:50px;font-size:18px">${primary}</button>
+      <button class="btn primary" type="button" data-primary data-focus data-a="go" style="min-height:50px;font-size:18px">${primary}</button>
       <div class="grid2">${items.map(([a, k]) => `<button class="btn" type="button" data-a="${a}">${t(k)}</button>`).join('')}</div>
       <p class="small">${t('menu.foot')}</p>`, (root) => {
-      root.querySelector('[data-a=go]')!.addEventListener('click', () => { this.audio.unlock(); this.closeDialog(); });
-      const on = (a: string, f: () => void) => root.querySelector(`[data-a=${a}]`)!.addEventListener('click', () => { this.audio.unlock(); f(); });
+      root.querySelector('[data-a=go]')!.addEventListener('click', () => this.closeDialog());
+      const on = (a: string, f: () => void) => root.querySelector(`[data-a=${a}]`)!.addEventListener('click', f);
       on('new', () => this.openNewGame());
       on('settings', () => this.openSettings());
       on('stats', () => this.openStats());
       on('ach', () => this.openAchievements());
       on('help', () => this.openHelp());
       on('save', () => this.openSave());
-      if (focusPrimary) setTimeout(() => (root.querySelector('[data-a=go]') as HTMLButtonElement).focus(), 0);
-    });
+    }, { boot });
   }
 
   openNewGame(): void {
     const S = this.g.s;
-    const radio = (name: string, v: string, title: string, desc: string, checked: boolean) =>
-      `<label class="card"><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}><span class="cb"><b>${title}</b>${desc ? `<span>${desc}</span>` : ''}</span></label>`;
+    // with a mouse the name field gets focus; on touch screens that would pop up the keyboard
+    const typeFirst = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
+    const radio = (name: string, v: string, title: string, desc: string, checked: boolean, focus = false) =>
+      `<label class="card"><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}${focus ? ' data-focus' : ''}><span class="cb"><b>${title}</b>${desc ? `<span>${desc}</span>` : ''}</span></label>`;
     this.openDialog(`
       <h2>${t('new.title')}</h2>
-      <label class="field" for="nv-name">${t('new.name')}<input class="input" id="nv-name" maxlength="28" autocomplete="off" placeholder="Mattenwil"></label>
-      <fieldset><legend>${t('new.map')}</legend><div class="cards">${(['river', 'lake', 'alps'] as MapType[]).map((m) => radio('map', m, t('map.' + m), t(`map.${m}.d`), m === S.mapType)).join('')}</div></fieldset>
+      <label class="field" for="nv-name">${t('new.name')}<input class="input" id="nv-name" maxlength="28" autocomplete="off" placeholder="Mattenwil"${typeFirst ? ' data-focus' : ''}></label>
+      <fieldset><legend>${t('new.map')}</legend><div class="cards">${(['river', 'lake', 'alps'] as MapType[]).map((m) => radio('map', m, t('map.' + m), t(`map.${m}.d`), m === S.mapType, m === S.mapType && !typeFirst)).join('')}</div></fieldset>
       <fieldset><legend>${t('new.size')}</legend><div class="seg">${(['S', 'M', 'L'] as MapSize[]).map((z) => radio('size', z, t('size.' + z), '', z === (S.size ?? 'S'))).join('')}</div></fieldset>
       <fieldset><legend>${t('new.mode')}</legend><div class="cards">${radio('mode', 'cozy', t('mode.cozy'), t('mode.cozy.d'), !S.sandbox)}${radio('mode', 'sandbox', t('mode.sandbox'), t('mode.sandbox.d'), S.sandbox)}</div></fieldset>
       <label class="field" for="nv-seed">${t('new.seed')}<input class="input" id="nv-seed" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off"></label>
@@ -647,19 +895,21 @@ export class App {
         this.hasProgress = false;
         this.save();
         this.closeDialog();
-        this.toast(tt(g.s.sandbox ? 'toast.sandbox' : 'toast.welcome', { town: g.s.town }));
+        this.toast(tt(g.s.sandbox ? 'toast.sandbox' : 'toast.welcome', { town: g.s.town }), undefined, 'now');
       });
-    });
+    }, { keep: true });
   }
 
   openSettings(): void {
     const s = this.settings;
+    const pct = (v: number) => tt('set.pct', { n: Math.round(v * 100) });
     this.openDialog(`
       <h2>${t('set.title')}</h2>
       <div>
-        <div class="setrow"><span>${t('set.lang')}</span><span class="seg" role="radiogroup">${(['de', 'en'] as Lang[]).map((l) => `<label class="card"><input type="radio" name="lang" value="${l}"${s.lang === l ? ' checked' : ''}><span class="cb"><b>${l === 'de' ? 'Deutsch' : 'English'}</b></span></label>`).join('')}</span></div>
-        <label class="setrow" for="st-music"><span>${t('set.music')}</span><input type="range" id="st-music" min="0" max="1" step="0.05" value="${s.music}"></label>
-        <label class="setrow" for="st-sfx"><span>${t('set.sfx')}</span><input type="range" id="st-sfx" min="0" max="1" step="0.05" value="${s.sfx}"></label>
+        <div class="setrow"><span id="st-lang-l">${t('set.lang')}</span><span class="seg" role="radiogroup" aria-labelledby="st-lang-l">${(['de', 'en'] as Lang[]).map((l) => `<label class="card"><input type="radio" name="lang" value="${l}"${s.lang === l ? ' checked data-focus' : ''}><span class="cb"><b>${l === 'de' ? 'Deutsch' : 'English'}</b></span></label>`).join('')}</span></div>
+        <p class="mutehint" id="st-mute"${s.muted ? '' : ' hidden'}><span>${t('set.mutedHint')}</span><button class="btn" type="button" data-a="unmute">${t('set.unmute')}</button></p>
+        <label class="setrow" for="st-music"><span>${t('set.music')}</span><input type="range" id="st-music" min="0" max="1" step="0.05" value="${s.music}" aria-valuetext="${pct(s.music)}"></label>
+        <label class="setrow" for="st-sfx"><span>${t('set.sfx')}</span><input type="range" id="st-sfx" min="0" max="1" step="0.05" value="${s.sfx}" aria-valuetext="${pct(s.sfx)}"></label>
         <label class="setrow" for="st-motion"><span>${t('set.motion')}</span><input type="checkbox" class="switch" id="st-motion"${s.reducedMotion ? ' checked' : ''}></label>
         <label class="setrow" for="st-grid"><span>${t('set.grid')}</span><input type="checkbox" class="switch" id="st-grid"${s.grid ? ' checked' : ''}></label>
       </div>
@@ -685,12 +935,32 @@ export class App {
           this.openSettings();
         });
       }
-      (root.querySelector('#st-music') as HTMLInputElement).addEventListener('input', (e) => { s.music = Number((e.target as HTMLInputElement).value); this.audio.unlock(); this.applyAudio(); persist(); });
-      (root.querySelector('#st-sfx') as HTMLInputElement).addEventListener('input', (e) => { s.sfx = Number((e.target as HTMLInputElement).value); this.audio.unlock(); this.applyAudio(); this.audio.sfx('trip'); persist(); });
+      const hint = root.querySelector<HTMLElement>('#st-mute')!;
+      const unmute = () => { s.muted = false; hint.hidden = true; this.applyAudio(); };
+      // a slider plays a short sample at its new volume; moving it while muted turns sound back on
+      const slider = (id: string, set: (v: number) => void, sample: () => void) => {
+        const el = root.querySelector<HTMLInputElement>('#' + id)!;
+        el.addEventListener('input', () => {
+          const v = Number(el.value);
+          set(v);
+          el.setAttribute('aria-valuetext', pct(v));
+          this.audio.unlock();
+          if (s.muted) unmute(); else this.applyAudio();
+          sample();
+          persist();
+        });
+      };
+      slider('st-music', (v) => { s.music = v; }, () => this.audio.previewMusic());
+      slider('st-sfx', (v) => { s.sfx = v; }, () => this.audio.sfx('trip'));
+      root.querySelector('[data-a=unmute]')!.addEventListener('click', () => {
+        unmute();
+        persist();
+        this.focusEl(root.querySelector<HTMLElement>('#st-music'));
+      });
       (root.querySelector('#st-motion') as HTMLInputElement).addEventListener('change', (e) => { s.reducedMotion = (e.target as HTMLInputElement).checked; this.applyMotion(); persist(); });
       (root.querySelector('#st-grid') as HTMLInputElement).addEventListener('change', (e) => { s.grid = (e.target as HTMLInputElement).checked; this.r.opts.showGrid = s.grid; persist(); });
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
-    }, true);
+    }, { small: true, keep: true });
   }
 
   openStats(): void {
@@ -711,7 +981,7 @@ export class App {
     const avg = tripsR ? Math.round(timeR / tripsR) : 0;
     const kpi = (v: string | number, k: string) => `<div class="kpi"><b>${esc(String(v))}</b><span>${t(k)}</span></div>`;
     const chart = days.length > 1 || days[0].trips > 0
-      ? `<div class="chart" style="--n:${days.length}" role="img" aria-label="${t('stats.days')}">${days.map((d) => `<div><em>${d.trips}</em><i class="${d.today ? 'today' : ''}" style="height:${(d.trips / max) * 100}%"></i></div>`).join('')}</div>
+      ? `<div class="chart" style="--n:${days.length}" role="img" aria-label="${esc(`${tt('stats.days')}: ${days.map((d) => `${d.today ? tt('stats.today') : tt('stats.dayN', { n: d.day })} ${d.trips}`).join(', ')}`)}">${days.map((d) => `<div><em>${d.trips}</em><i class="${d.today ? 'today' : ''}" style="height:${(d.trips / max) * 100}%"></i></div>`).join('')}</div>
          <div class="chart-x" style="--n:${days.length}">${days.map((d) => `<span>${d.today ? t('stats.today') : d.day}</span>`).join('')}</div>`
       : `<p class="small">${t('stats.empty')}</p>`;
     this.openDialog(`
@@ -723,7 +993,7 @@ export class App {
       <p class="small">${esc(S.town)} · ${t('map.' + S.mapType)} · ${t('size.' + S.size)} · ${t('stats.seed', { seed: S.seed })}</p>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
-    }, true);
+    }, { small: true });
   }
 
   openAchievements(): void {
@@ -739,7 +1009,7 @@ export class App {
       }).join('')}</div>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
-    }, true);
+    }, { small: true });
   }
 
   openHelp(): void {
@@ -748,7 +1018,7 @@ export class App {
       <div class="help">${['goal', 'build', 'junctions', 'driveways', 'goods', 'mood', 'camera', 'keys'].map((k) => `<p>${t('help.' + k)}</p>`).join('')}</div>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
-    }, true);
+    }, { small: true });
   }
 
   openSave(): void {
@@ -760,22 +1030,39 @@ export class App {
       <h3 style="margin:0;font:600 17px Fredoka,Nunito,sans-serif">${t('save.export')}</h3>
       <p class="small">${t('save.exportD')}</p>
       <textarea class="input" id="sv-out" readonly aria-label="${t('save.export')}">${esc(code)}</textarea>
-      <div class="btns"><button class="btn" type="button" data-a="copy">${t('save.copy')}</button></div>
+      <div class="btns"><button class="btn" type="button" data-a="copy" data-focus>${t('save.copy')}</button></div>
       <h3 style="margin:0;font:600 17px Fredoka,Nunito,sans-serif">${t('save.import')}</h3>
       <p class="small">${t('save.importD')}</p>
       <textarea class="input" id="sv-in" aria-label="${t('save.import')}" spellcheck="false"></textarea>
-      <p class="err" id="sv-err" hidden>${t('save.invalid')}</p>
+      <p class="err" id="sv-err" role="alert" hidden></p>
       ${backup ? `<details><summary>${t('save.backup')}</summary><p class="small">${t('save.backupD')}</p><textarea class="input" readonly aria-label="${t('save.backup')}">${esc(backup)}</textarea></details>` : ''}
       <div class="btns"><button class="btn primary" type="button" data-primary data-a="load">${t('save.load')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       const out = root.querySelector('#sv-out') as HTMLTextAreaElement;
-      root.querySelector('[data-a=copy]')!.addEventListener('click', async () => {
+      const copyBtn = root.querySelector<HTMLButtonElement>('[data-a=copy]')!;
+      let copyT = 0;
+      const copied = () => {
+        this.toast(tt('toast.copied'), undefined, 'now');
+        copyBtn.textContent = tt('save.copied');
+        clearTimeout(copyT);
+        copyT = window.setTimeout(() => { copyBtn.textContent = tt('save.copy'); }, 2000);
+      };
+      copyBtn.addEventListener('click', async () => {
         out.select();
-        try { await navigator.clipboard.writeText(code); this.toast(tt('toast.copied')); } catch {
-          try { document.execCommand('copy'); this.toast(tt('toast.copied')); } catch { this.toast(tt('toast.copyFailed')); }
+        try { await navigator.clipboard.writeText(code); copied(); } catch {
+          try { if (!document.execCommand('copy')) throw new Error('copy'); copied(); } catch { this.toast(tt('toast.copyFailed'), 6000, 'now'); }
         }
       });
+      const input = root.querySelector('#sv-in') as HTMLTextAreaElement, err = root.querySelector('#sv-err') as HTMLElement;
+      // the error is announced, tied to the field, and goes away once the text changes
+      const clearErr = () => {
+        err.hidden = true;
+        err.textContent = '';
+        input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-describedby');
+      };
+      input.addEventListener('input', clearErr);
       root.querySelector('[data-a=load]')!.addEventListener('click', () => {
-        const txt = (root.querySelector('#sv-in') as HTMLTextAreaElement).value;
+        const txt = input.value;
         try {
           const g = new Game(importString(txt));
           g.addGateIfMissing();
@@ -783,24 +1070,40 @@ export class App {
           this.hasProgress = true;
           this.save();
           this.closeDialog();
-          this.toast(tt('toast.imported', { town: g.s.town }));
+          this.toast(tt('toast.imported', { town: g.s.town }), undefined, 'now');
         } catch {
-          (root.querySelector('#sv-err') as HTMLElement).hidden = false;
+          err.hidden = false;
+          err.textContent = tt('save.invalid');
+          input.setAttribute('aria-invalid', 'true');
+          input.setAttribute('aria-describedby', 'sv-err');
         }
       });
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
-    }, true);
+    }, { small: true, keep: true });
   }
 }
 
-/** Shows a friendly error screen; the game state is already in localStorage. */
+/** Shows a friendly error screen above everything and stops the game loop; the game state is already in localStorage. */
 export function showFatal(err: unknown): void {
-  const el = document.getElementById('fatal');
-  if (!el || !el.hidden) return;
+  const el = document.getElementById('fatal') as HTMLDialogElement | null;
+  if (!el || fatalShown) return;
+  fatalShown = true;
+  // an open menu would sit on top and keep the page inert: close it first
+  for (const d of document.querySelectorAll<HTMLDialogElement>('dialog[open]')) {
+    if (d === el) continue;
+    d.close();
+    closeNonModal(d);
+  }
   const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-  el.innerHTML = `<div class="box" role="alertdialog" aria-labelledby="fatal-t"><h2 id="fatal-t">${t('err.title')}</h2><p>${t('err.text')}</p><details><summary>${t('err.details')}</summary><pre>${esc(msg)}</pre></details><button class="btn primary" type="button">${t('err.reload')}</button></div>`;
-  el.hidden = false;
-  el.querySelector('button')!.addEventListener('click', () => location.reload());
+  el.innerHTML = `<h2 id="fatal-t">${t('err.title')}</h2><p id="fatal-d">${t('err.text')}</p><details><summary>${t('err.details')}</summary><pre>${esc(msg)}</pre></details><button class="btn primary" type="button">${t('err.reload')}</button>`;
+  const btn = el.querySelector('button')!;
+  btn.addEventListener('click', () => location.reload());
+  el.addEventListener('cancel', (e) => e.preventDefault());
+  try {
+    if (focusAllowed()) { el.showModal(); btn.focus(); } else openNonModal(el);
+  } catch {
+    openNonModal(el);
+  }
   console.error(err);
 }
 

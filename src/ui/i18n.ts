@@ -12,7 +12,7 @@ const de: Dict = {
   'hud.level': 'Stufe {n}',
   'hud.levelTip': 'Fahrten bis zur nächsten Stufe',
   'btn.pause': 'Pause', 'btn.play': 'Weiter', 'btn.speed': 'Tempo', 'btn.heat': 'Verkehrsansicht',
-  'btn.soundOn': 'Ton aus', 'btn.soundOff': 'Ton an', 'btn.menu': 'Menü', 'btn.zoomIn': 'Hineinzoomen',
+  'btn.soundOn': 'Ton ausschalten', 'btn.soundOff': 'Ton einschalten', 'btn.menu': 'Menü', 'btn.zoomIn': 'Hineinzoomen',
   'btn.zoomOut': 'Herauszoomen', 'btn.fit': 'Ganze Karte', 'btn.close': 'Schliessen', 'btn.back': 'Zurück',
   'tool.road': 'Strasse', 'tool.road.s': 'Strasse', 'tool.road.tip': 'Strassen ziehen (1). Über Wasser entstehen Brücken.',
   'tool.main': 'Hauptstrasse', 'tool.main.s': 'Haupt', 'tool.main.tip': 'Hauptstrassen bauen oder ausbauen (2): schneller unterwegs.',
@@ -145,6 +145,17 @@ const de: Dict = {
   'err.title': 'Hoppla, da ist etwas schiefgelaufen', 'err.text': 'Dein Dorf ist gespeichert. Lade die Seite neu, dann geht es weiter.',
   'err.reload': 'Neu laden', 'err.details': 'Details',
   'a11y.canvas': 'Karte von {town}. Werkzeuge mit den Tasten 1 bis 6 wählen.',
+  // uiA: dialogs, HUD and screen-reader texts
+  'hud.timeAria': '{clock} Uhr, Tag {n}, {season}. Statistik öffnen',
+  'hud.levelAria': 'Stufe {n}: {a} von {b} Fahrten bis zur nächsten Stufe',
+  'btn.pauseTip': 'Pause (Leertaste)',
+  'tip.poor': 'zu wenig Geld',
+  'insp.lessAria': '{dir}: kürzer', 'insp.moreAria': '{dir}: länger',
+  'set.pct': '{n} %',
+  'set.mutedHint': 'Der Ton ist ausgeschaltet. Wenn du einen Regler bewegst, geht er wieder an.',
+  'set.unmute': 'Ton einschalten',
+  'stats.dayN': 'Tag {n}',
+  'save.copied': 'Kopiert ✓',
 };
 
 const en: Dict = {
@@ -291,6 +302,17 @@ const en: Dict = {
   'err.title': 'Oops, something went wrong', 'err.text': 'Your village is saved. Reload the page to carry on.',
   'err.reload': 'Reload', 'err.details': 'Details',
   'a11y.canvas': 'Map of {town}. Choose tools with keys 1 to 6.',
+  // uiA: dialogs, HUD and screen-reader texts
+  'hud.timeAria': '{clock}, day {n}, {season}. Open statistics',
+  'hud.levelAria': 'Level {n}: {a} of {b} trips to the next level',
+  'btn.pauseTip': 'Pause (Space)',
+  'tip.poor': 'not enough money',
+  'insp.lessAria': '{dir}: shorter', 'insp.moreAria': '{dir}: longer',
+  'set.pct': '{n}%',
+  'set.mutedHint': 'Sound is muted. Moving a slider turns it back on.',
+  'set.unmute': 'Turn sound on',
+  'stats.dayN': 'Day {n}',
+  'save.copied': 'Copied ✓',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };

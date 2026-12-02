@@ -21,7 +21,7 @@ test('runs in a sandboxed, CSP-restricted frame with the host API', async ({ pag
   });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('focus-without-user-activation') && !m.text().includes('404')) errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('404')) errors.push(m.text()); });
   await page.goto('http://embed.test/');
   const f = page.frameLocator('#f');
   await expect(f.locator('dialog[open] h2')).toHaveText('Kreiselglück');

@@ -62,7 +62,7 @@ export class Input {
     const app = this.app;
     app.audio.unlock();
     if (app.dialogOpen) return;
-    this.cv.focus({ preventScroll: true });
+    app.focusEl(this.cv);
     try { this.cv.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     const [x, y] = this.local(e);
     this.ptrs.set(e.pointerId, { x, y, sx: x, sy: y, type: e.pointerType });
@@ -224,7 +224,7 @@ export class Input {
       if (d.pushed && g.editN === d.before) g.dropUndo();
       if (d.moved && g.editN !== d.before && !g.s.sandbox) {
         const spent = d.money - g.s.money;
-        if (spent > 0) app.toast(`− CHF ${spent}`, 1200);
+        if (spent > 0) app.toast(`− CHF ${spent}`, 1200, 'low');
       }
     }
     this.drag = null;
@@ -259,13 +259,14 @@ export class Input {
     this.cameraMoved = true;
   }
 
+  /** Whether the hovered tile can take the current tool; also false when the town cannot pay for it. */
   private valid(i: number): boolean {
-    const g = this.app.g, S = g.s;
-    switch (this.app.tool) {
-      case 'road': return g.roadPrice(i, ROAD.LOCAL) >= 0;
-      case 'main': return g.roadPrice(i, ROAD.MAIN) >= 0;
-      case 'kreisel': case 'ampel': return S.road[i] > 0 && g.deg(i) >= 3;
-      case 'tree': return S.ter[i] === TER.GRASS && !S.road[i] && g.bld[i] < 0;
+    const app = this.app, g = app.g, S = g.s;
+    switch (app.tool) {
+      case 'road': return g.roadPrice(i, ROAD.LOCAL) >= 0 && app.affordable(i);
+      case 'main': return g.roadPrice(i, ROAD.MAIN) >= 0 && app.affordable(i);
+      case 'kreisel': case 'ampel': return S.road[i] > 0 && g.deg(i) >= 3 && app.affordable(i);
+      case 'tree': return S.ter[i] === TER.GRASS && !S.road[i] && g.bld[i] < 0 && app.affordable(i);
       case 'erase': return S.road[i] > 0 || S.ter[i] === TER.TREE;
     }
     return true;
@@ -292,6 +293,18 @@ export class Input {
     return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
   }
 
+  /** Space pauses only when nothing else wants it: focus on the page, the map or the stage, not on a control. */
+  private mapFocused(): boolean {
+    const ae = document.activeElement;
+    return !ae || ae === document.body || ae === document.documentElement || ae === this.cv || ae.id === 'stage';
+  }
+
+  /** Controls that move with the arrow keys themselves (sliders, radio groups, lists). Plain buttons do not. */
+  private arrowsTaken(): boolean {
+    const ae = document.activeElement;
+    return !!ae && ae !== this.cv && ae.matches('input, select, textarea, [contenteditable]:not([contenteditable=false]), [role=slider], [role=spinbutton], [role=radiogroup], [role=radiogroup] *, [role=listbox], [role=listbox] *, [role=tablist] *, [role=menu] *, [role=grid] *');
+  }
+
   private keydown(e: KeyboardEvent): void {
     const app = this.app;
     if (typeof e.key !== 'string' || this.typing(e)) return;
@@ -306,6 +319,8 @@ export class Input {
       return;
     }
     if (k === ' ') {
+      // on a button, link or summary Space keeps its normal job (activating it)
+      if (!this.mapFocused()) return;
       e.preventDefault();
       if (!this.spaceDown) { this.spaceDown = true; this.spaceUsed = false; }
       return;
@@ -320,7 +335,7 @@ export class Input {
     if (k === 'h' || k === '?') { app.openHelp(); return; }
     const key = k.length === 1 ? k.toLowerCase() : k;
     if (PAN_KEYS[key]) {
-      if (k.startsWith('Arrow') && document.activeElement && document.activeElement !== this.cv && document.activeElement !== document.body) return;
+      if (k.startsWith('Arrow') && this.arrowsTaken()) return;
       e.preventDefault();
       this.keys.add(key);
     }
