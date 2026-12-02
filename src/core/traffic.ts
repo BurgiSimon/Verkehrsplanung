@@ -7,6 +7,8 @@
  * with a position-aware conflict check, a "don't block the box" exit check and a one-tile lookahead.
  * A grant also claims the next tile when that is a junction or a street with driveways, so two
  * neighbouring tiles are crossed as one: nobody gets stuck in between waiting for the other.
+ * Vehicles that keep waiting for a conflicting movement reserve their own movement (fairness), and a car
+ * that has waited long at its door does the same at the junction it has to cross right after its door tile.
  */
 import { KIND, LIGHT_CLEAR, LIGHT_DEFAULT, MAIN_SPEED, OPP, ROAD, T, TAU, VMAX } from './constants';
 import { CONFS, DEL, PN, PR, RR, SHARED, TH, posAt, type LanePath } from './geometry';
@@ -18,6 +20,9 @@ import type { Vehicle } from './types';
 export let STUCK_LIMIT = 24;
 export const setStuckLimit = (v: number): void => { STUCK_LIMIT = v; };
 
+/** Seconds a car waits at its door (where it blocks nobody) before others have to make way for it. */
+const DOOR_PATIENCE = 20;
+
 const gapOf = (a: Vehicle, b: Vehicle): number => (a.vlen + b.vlen) / 2 + 2.5;
 
 /** How a vehicle may enter tile n with a movement. */
@@ -25,13 +30,14 @@ const FREE = 0, THROUGH = 1, GRANT = 2;
 type Rule = typeof FREE | typeof THROUGH | typeof GRANT;
 
 /**
- * FREE: plain road, only follow the vehicle ahead.
+ * FREE: plain road without driveways, only follow the vehicle ahead.
  * THROUGH: road-to-road on a street with driveways; has priority but yields to vehicles already turning.
+ *   (A dead end with a single driveway counts too: a car turning round there crosses the way out of it.)
  * GRANT: junctions, roundabouts, lights, and turning into or out of a driveway.
  */
 export function entryRule(g: Game, n: number, ein: number, eout: number): Rule {
   if (g.s.kind[n] !== KIND.PLAIN || g.rdeg(n) >= 3) return GRANT;
-  if (g.deg(n) < 3) return FREE;
+  if (g.deg(n) === g.rdeg(n)) return FREE;
   const road = g.s.conn[n];
   return (road >> ein) & 1 && (road >> eout) & 1 ? THROUGH : GRANT;
 }
@@ -79,13 +85,19 @@ export const einAt = (g: Game, c: Vehicle, ri: number): number => (ri === 0 ? c.
 export const pathFor = (g: Game, n: number, ein: number, eout: number): LanePath =>
   (g.s.kind[n] === KIND.ROUNDABOUT ? PR : PN)[ein * 4 + eout];
 
+function unbag(m: Map<number, Vehicle[]>, k: number, c: Vehicle): void {
+  const L = m.get(k), i = L ? L.indexOf(c) : -1;
+  if (i >= 0) L!.splice(i, 1);
+}
+
 export function unOcc(g: Game, c: Vehicle): void {
-  if (c.tile < 0) return;
-  const L = g.occ.get(c.tile);
-  if (L) {
-    const k = L.indexOf(c);
-    if (k >= 0) L.splice(k, 1);
-  }
+  if (c.tile >= 0) unbag(g.occ, c.tile, c);
+}
+
+/** Gives a claim back, for everyone at once (not only from the next step on). */
+function dropClaim(g: Game, c: Vehicle): void {
+  if (c.claim >= 0) unbag(g.cl, c.claim, c);
+  c.claim = -1;
 }
 
 export function setPos(g: Game, c: Vehicle): void {
@@ -135,8 +147,14 @@ function exitRoom(g: Game, n: number, eout: number, c: Vehicle, G: Vehicle[]): b
 export let admitReason = '';
 const why = (r: string, v: 1 | 2): 1 | 2 => { admitReason = r; return v; };
 
+/** A movement reserved on a tile by a vehicle that has waited for it since time t (fairness). */
+export interface Hold { mv: number; t: number }
+
+/** Does one of the reservations on a tile conflict with movement mv there? */
+const reserved = (blk: readonly Hold[], mv: number): boolean => blk.some((b) => CONFS[b.mv][mv] >= 0);
+
 /** 0 = admitted, 1 = blocked by a conflicting vehicle, 2 = not ready (space, signal, order). */
-export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number, blk: number[], skip = -1, look = false): 0 | 1 | 2 {
+export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number, blk: readonly Hold[], skip = -1, look = false): 0 | 1 | 2 {
   const G = g.gr.get(n) ?? [], O0 = g.occ.get(n) ?? [];
   const O = skip < 0 ? O0 : O0.filter((o) => !(o.ri < o.route.length - 1 && o.route[o.ri + 1] === skip));
   const ll = laneLast(g, n, ein, c, eout);
@@ -175,21 +193,24 @@ export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number,
   for (const o of CL) if (o !== c && CONFS[o.cein * 4 + o.ceout][mv] >= 0) return why('conflictClaimed', 2);
   if (drive) {
     // turning into or out of a driveway: wait for a gap in the street traffic
+    // (one standing still is no oncoming traffic: it gives way to a vehicle on the tile anyway)
     const S = g.s;
     for (let e = 0; e < 4; e++) {
       if (!((S.conn[n] >> e) & 1)) continue;
       const m = g.nb(n, e);
       for (const o of g.occ.get(m) ?? []) {
         if (o === c || o.ri >= o.route.length - 1 || o.route[o.ri + 1] !== n) continue;
-        if (o.len - o.s > 26 || (o.v < 2 && o.len - o.s < 7)) continue;
+        if (o.len - o.s > 26 || o.v < 2) continue;
         if (CONFS[e * 4 + eoutAt(g, o, o.ri + 1)][mv] >= 0) return why('gap', 2);
       }
     }
     return 0;
   }
-  for (const b of blk) if (CONFS[b][mv] >= 0) return why('reserved', 2);
-  return 0;
+  return reserved(blk, mv) ? why('reserved', 2) : 0;
 }
+
+/** Is tile t a junction (or a roundabout or light)? */
+const inBox = (g: Game, t: number): boolean => t >= 0 && (g.s.kind[t] !== KIND.PLAIN || g.rdeg(t) >= 3);
 
 /** Would a vehicle crossing tile n with movement mv have to give way to someone turning or committed there? */
 function mustYield(g: Game, c: Vehicle, n: number, mv: number): boolean {
@@ -219,7 +240,7 @@ function tryDetour(g: Game, c: Vehicle, n: number, nein: number, neout: number):
   if (!best) return false;
   c.route = [...c.route.slice(0, c.ri + 2), ...best];
   c.detourT = g.s.time;
-  c.claim = -1; // it was taken for the old movement
+  dropClaim(g, c); // it was taken for the old movement
   return true;
 }
 
@@ -258,8 +279,13 @@ export function step(g: Game, dt: number): void {
       const n = c.route[0];
       c.pendT += dt;
       if (c.pendT > 60) { g.giveUp(c); continue; } // waiting at the door blocks nobody: postpone instead of forcing in
-      if (entryRule(g, n, c.sein, eoutAt(g, c, 0)) === GRANT) req(n, c, c.sein, eoutAt(g, c, 0));
-      else {
+      const eout = eoutAt(g, c, 0);
+      if (entryRule(g, n, c.sein, eout) === GRANT) {
+        req(n, c, c.sein, eout);
+        // it only leaves when it can cross the junction after its door tile in the same go: it queues there too
+        const m = c.route.length > 1 ? c.route[1] : -1;
+        if (m >= 0 && !inBox(g, n) && g.mustStop(m)) req(m, c, OPP(eout), eoutAt(g, c, 1));
+      } else {
         const ll = laneLast(g, n, c.sein, null);
         if (!ll || ll.s > gapOf(c, ll) + 1) launch(g, c);
       }
@@ -276,12 +302,13 @@ export function step(g: Game, dt: number): void {
       const rule = entryRule(g, n, nein, neout), adm = rule === GRANT;
       if (c.grant === n && c.stuck > 10 && !c.hold && c.s > c.len - 7) {
         // holding a grant without being able to move blocks others: give it back and queue again
+        unbag(g.gr, n, c);
         c.grant = -1;
-        c.claim = -1;
+        dropClaim(g, c);
         c.reqT = S.time;
         c.stuck = 6;
       }
-      if (c.claim >= 0 && c.stuck > 10) c.claim = -1; // same for a claim that cannot be used
+      if (c.claim >= 0 && c.stuck > 10) dropClaim(g, c); // same for a claim that cannot be used
       c.red = adm && S.kind[n] === KIND.LIGHT && c.grant !== n && phase(g, n) !== (nein & 1);
       if (rule === THROUGH && !(c.ghost > 0) && mustYield(g, c, n, nein * 4 + neout)) {
         // street traffic has priority but never drives into a car that is already turning
@@ -339,28 +366,40 @@ export function step(g: Game, dt: number): void {
   g.blk = new Map();
   for (const [n, list] of reqs) {
     list.sort((a, b) => a.c.reqT - b.c.reqT);
-    const blk: number[] = [];
+    const blk: Hold[] = [];
     g.blk.set(n, blk);
     for (const r of list) {
+      if (r.c.st === 'pend' && r.c.route[0] !== n) {
+        // a car at its door queueing for the junction after its door tile: once it could drive out but the
+        // junction keeps it waiting, it reserves its way across like the vehicles waiting at the junction
+        const out = admit(g, r.c, r.c.route[0], r.c.sein, eoutAt(g, r.c, 0), []) === 0;
+        if (out && S.time - r.c.reqT > DOOR_PATIENCE && admit(g, r.c, n, r.ein, r.eout, blk) === 1) {
+          blk.push({ mv: r.ein * 4 + r.eout, t: r.c.reqT });
+        }
+        continue;
+      }
       // Reservations hold back vehicles that want to enter a junction, but never one that is
       // - leaving the junction it stands in (waiting there would block that one as well),
       // - on a tile that a vehicle inside this junction is about to drive onto: that vehicle was let
       //   in on the understanding that whoever comes from there drives on into this junction,
       // - or crossing with a claim, i.e. together with the junction before (it goes first).
       const t = r.c.st === 'drive' ? r.c.tile : -1;
-      const inBox = t >= 0 && (S.kind[t] !== KIND.PLAIN || g.rdeg(t) >= 3);
+      const boxed = inBox(g, t);
       const makesWay = t >= 0 && (g.occ.get(n) ?? []).some((o) => o.ri < o.route.length - 1 && o.route[o.ri + 1] === t);
-      let res = admit(g, r.c, n, r.ein, r.eout, inBox || makesWay || r.c.claim === n ? [] : blk);
+      let res = admit(g, r.c, n, r.ein, r.eout, boxed || makesWay || r.c.claim === n ? [] : blk);
       let claim = -1, cein = -1, ceout = -1;
       if (res === 0) {
         // don't stop inside a junction if the next tile would hold us up (including the reservations
-        // of vehicles that have waited there, unless we already stand in a junction), and claim that
-        // tile along with this one; lights and roundabouts keep their own discipline
+        // of vehicles that have waited there, unless we already stand in a junction; a car at its door
+        // queues there as well, so only earlier ones count), and claim that tile along with this one;
+        // lights and roundabouts keep their own discipline
         const k = r.c.st === 'pend' ? 0 : r.c.ri + 1;
         if (k + 1 < r.c.route.length) {
           const m = r.c.route[k + 1];
           const m2 = eoutAt(g, r.c, k + 1), rule = entryRule(g, m, OPP(r.eout), m2);
-          if (rule === GRANT && admit(g, r.c, m, OPP(r.eout), m2, inBox ? [] : prevBlk.get(m) ?? [], n, true) !== 0) res = 2;
+          const mb = prevBlk.get(m) ?? [], pend = r.c.st === 'pend';
+          const held = boxed ? [] : pend ? mb.filter((b) => b.t < r.c.reqT) : mb;
+          if (rule === GRANT && admit(g, r.c, m, OPP(r.eout), m2, held, n, true) !== 0) res = 2;
           else if (rule === THROUGH && mustYield(g, r.c, m, OPP(r.eout) * 4 + m2)) res = 2;
           else if (rule !== FREE && S.kind[m] === KIND.PLAIN) { claim = m; cein = OPP(r.eout); ceout = m2; }
         }
@@ -379,7 +418,7 @@ export function step(g: Game, dt: number): void {
           r.c.ceout = ceout;
           bag(g.cl, claim).push(r.c);
         }
-      } else if (res === 1 && S.time - r.c.reqT > 2 && !isDrivewayMove(g, n, r.ein, r.eout)) blk.push(r.ein * 4 + r.eout);
+      } else if (res === 1 && S.time - r.c.reqT > 2 && !isDrivewayMove(g, n, r.ein, r.eout)) blk.push({ mv: r.ein * 4 + r.eout, t: r.c.reqT });
     }
   }
 
@@ -421,6 +460,7 @@ export function step(g: Game, dt: number): void {
 export function netChanged(g: Game): void {
   g.netDirty = false;
   g.updateDoors();
+  g.blk.clear();
   g.occ.clear();
   for (const c of g.cars) if (!c.dead && c.st === 'drive') bag(g.occ, c.tile).push(c);
   for (const c of g.cars) {
