@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { KIND } from '../../src/core/constants';
+import { KIND, TER } from '../../src/core/constants';
 import { Game, createGame } from '../../src/core/game';
 import { SaveError, deserialize, exportString, importString, serialize } from '../../src/core/save';
-import { grid, run, sandbox } from './helpers';
+import { grid, lay, run, sandbox } from './helpers';
 
 describe('save files', () => {
   it('round-trips a played game', () => {
@@ -58,6 +58,18 @@ describe('save files', () => {
   });
 });
 
+/** Top-left corner (x, y) of free land spanning x-1..x+5 and y-1..y+3. */
+function freeBlock(g: Game): [number, number] {
+  const S = g.s;
+  const free = (x: number, y: number) => g.inb(x, y) && !S.road[g.I(x, y)] && g.bld[g.I(x, y)] < 0 && (S.ter[g.I(x, y)] === TER.GRASS || S.ter[g.I(x, y)] === TER.TREE);
+  for (let y = 2; y < S.rows - 5; y++) for (let x = 2; x < S.cols - 7; x++) {
+    let ok = true;
+    for (let yy = y - 1; yy <= y + 3 && ok; yy++) for (let xx = x - 1; xx <= x + 5 && ok; xx++) ok = free(xx, yy);
+    if (ok) return [x, y];
+  }
+  throw new Error('no free block');
+}
+
 describe('review regressions', () => {
   it('a huge seed still recreates the same map after saving', () => {
     const g = createGame({ seed: 9999999999, mapType: 'river', size: 'S', sandbox: false, portrait: false });
@@ -84,5 +96,36 @@ describe('review regressions', () => {
     expect(g.s.road[i]).toBe(0);
     expect(g.s.money).toBe(afterErase);
     expect(g.s.ter[i]).toBe(0);
+  });
+
+  it('a house keeps its driveway when a stray road appears beside it', () => {
+    const g = sandbox(77);
+    const [x, y] = freeBlock(g);
+    lay(g, x, y, x + 4, y); // street with a junction at x+2
+    lay(g, x + 2, y - 1, x + 2, y);
+    const h = g.addBuilding(x + 1, y + 1, 'house');
+    g.netDirty = true;
+    g.flush();
+    expect(h.door).toBe(0); // the only road: right next to the junction
+    lay(g, x + 1, y + 2, x + 1, y + 3); // two linked tiles that lead nowhere
+    g.flush();
+    expect(h.door).toBe(0);
+    expect(g.s.conn[g.I(x + 1, y + 2)]).toBeGreaterThan(0);
+  });
+
+  it('a new house picks the calmer of two streets for its driveway', () => {
+    const g = sandbox(77);
+    const [x, y] = freeBlock(g);
+    lay(g, x, y, x + 4, y); // busy street with a crossing at x+2
+    lay(g, x + 2, y - 1, x + 2, y);
+    lay(g, x + 2, y, x + 2, y + 2);
+    lay(g, x + 1, y + 2, x + 2, y + 2); // quiet side street
+    g.flush();
+    expect(g.mustStop(g.I(x + 2, y))).toBe(true);
+    // the house sits on the corner between the crossing arm (north side is next to the crossing) and the quiet street
+    const h = g.addBuilding(x + 1, y + 1, 'house');
+    g.netDirty = true; // as the town's growth does after placing a building
+    g.flush();
+    expect(h.door).toBe(2); // south: the quiet street, not the street right next to the crossing
   });
 });
