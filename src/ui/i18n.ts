@@ -156,6 +156,7 @@ const de: Dict = {
   'set.unmute': 'Ton einschalten',
   'stats.dayN': 'Tag {n}',
   'save.copied': 'Kopiert ✓',
+  'btn.playTip': 'Weiter (Leertaste)', 'btn.pauseKey': 'Leertaste',
 };
 
 const en: Dict = {
@@ -313,6 +314,7 @@ const en: Dict = {
   'set.unmute': 'Turn sound on',
   'stats.dayN': 'Day {n}',
   'save.copied': 'Copied ✓',
+  'btn.playTip': 'Resume (Space)', 'btn.pauseKey': 'Space',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };

@@ -62,9 +62,13 @@ test('Space activates the focused button and pauses only on the map', async ({ p
   await page.locator('#cv').focus();
   await page.keyboard.press(' ');
   expect(await paused()).toBe(true);
-  // the pause toggle keeps its name; aria-pressed carries the state
+  // the pause toggle keeps its name; aria-pressed carries the state, the tooltip says what a click does
   await expect(page.locator('#b-pause')).toHaveAttribute('aria-label', 'Pause');
   await expect(page.locator('#b-pause')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#b-pause')).toHaveAttribute('title', 'Weiter (Leertaste)');
+  await page.keyboard.press(' ');
+  await expect(page.locator('#b-pause')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#b-pause')).toHaveAttribute('title', 'Pause (Leertaste)');
   expect(errors).toEqual([]);
 });
 
@@ -106,6 +110,26 @@ test('dialog pages start at the top, take focus and give it back on close', asyn
   expect(errors).toEqual([]);
 });
 
+test('Tab never leaves a field hidden under the sticky dialog header', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'keyboard');
+  await page.setViewportSize({ width: 1024, height: 500 });
+  await start(page);
+  await page.getByRole('button', { name: 'Neues Dorf' }).click();
+  await expect(page.locator('dialog[open] h2')).toHaveText('Neues Dorf gründen');
+  for (let k = 0; k < 20; k++) await page.keyboard.press('Tab');
+  // walk back up: each focused field must sit below the header
+  for (let k = 0; k < 12; k++) {
+    await page.keyboard.press('Shift+Tab');
+    const gap = await page.evaluate(() => {
+      const a = document.activeElement as HTMLElement, d = document.getElementById('dlg')!, h = d.querySelector('.dh')!;
+      if (a === d || !d.contains(a) || h.contains(a)) return 0;
+      const el = a.matches('input[type=radio]') ? a.nextElementSibling! : a;
+      return el.getBoundingClientRect().top - h.getBoundingClientRect().bottom;
+    });
+    expect(gap).toBeGreaterThanOrEqual(0);
+  }
+});
+
 test('a backdrop click closes info pages but never pages with typed input', async ({ page, isMobile }) => {
   test.skip(isMobile, 'mouse');
   await start(page);
@@ -143,6 +167,12 @@ test('toasts queue up and show above an open dialog', async ({ page }) => {
     return el.contains(top);
   });
   expect(hit).toBe(true);
+  // inside a dialog the toasts sit at the bottom, clear of the title and ×
+  const [toastTop, xBottom] = await page.evaluate(() => [
+    document.querySelector('#toast .toast.show')!.getBoundingClientRect().top,
+    document.querySelector('dialog[open] .x')!.getBoundingClientRect().bottom,
+  ]);
+  expect(toastTop).toBeGreaterThan(xBottom);
   // feedback to a click shows at once, even while game news is still queued
   await page.getByRole('button', { name: 'Spielstand' }).click();
   await page.locator('dialog[open] [data-a=copy]').click();
@@ -152,17 +182,33 @@ test('toasts queue up and show above an open dialog', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test('the error screen appears above an open menu and focuses its button', async ({ page }) => {
-  await start(page);
-  await page.evaluate(() => { setTimeout(() => { throw new Error('Testfehler'); }); });
+/** The error screen is open, on top, and its button has focus. */
+async function expectFatalOnTop(page: Page): Promise<void> {
   await expect(page.locator('#fatal')).toBeVisible();
   await expect(page.locator('#dlg')).not.toHaveAttribute('open', '');
   const btn = page.getByRole('button', { name: 'Neu laden' });
   await expect(btn).toBeFocused();
   const hit = await btn.evaluate((b) => { const r = b.getBoundingClientRect(); return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; });
   expect(hit).toBe(true);
+}
+
+test('the error screen appears above an open menu and focuses its button', async ({ page }) => {
+  await start(page);
+  await page.evaluate(() => { setTimeout(() => { throw new Error('Testfehler'); }); });
+  await expectFatalOnTop(page);
   await page.keyboard.press('Escape');
-  await expect(page.locator('#fatal')).toBeVisible();
+  await expectFatalOnTop(page);
+});
+
+test('no key closes the error screen or opens a dialog over it', async ({ page }) => {
+  await start(page);
+  await play(page);
+  await page.evaluate(() => { setTimeout(() => { throw new Error('Testfehler'); }); });
+  await expectFatalOnTop(page);
+  // the browser stops honouring preventDefault() on a repeated Escape; the screen must stay anyway
+  for (const k of ['Escape', 'Escape', 'Escape', 'h', '?', '6']) await page.keyboard.press(k);
+  await expectFatalOnTop(page);
+  expect(await page.evaluate(() => (window as any).__kg.tool)).toBe('road');
 });
 
 test('HUD and inspector expose their values without chatter', async ({ page }) => {

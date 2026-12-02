@@ -85,7 +85,8 @@ button.chip:hover{border-color:var(--soft)}
 #toast{position:absolute;left:50%;top:14px;transform:translateX(-50%);display:grid;justify-items:center;gap:6px;width:max-content;max-width:min(560px,calc(100% - 32px));pointer-events:none;z-index:4}
 .toast{background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:12px;font-weight:700;font-size:15px;text-align:center;box-shadow:var(--shadow);opacity:0;transform:translateY(-8px);transition:opacity .25s,transform .25s}
 .toast.show{opacity:1;transform:none}
-dialog #toast{position:fixed;top:12px}
+dialog #toast{position:fixed;top:auto;bottom:calc(12px + env(safe-area-inset-bottom))}
+dialog .toast{transform:translateY(8px)}
 #tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px;white-space:nowrap;display:none;z-index:4;box-shadow:var(--shadow)}
 nav#tools{background:var(--panel);border-top:1px solid var(--line);overflow-x:auto;padding:8px 12px calc(8px + env(safe-area-inset-bottom));scrollbar-width:none;position:relative;z-index:3}
 .row{display:flex;gap:6px;margin:0 auto;width:max-content}
@@ -102,7 +103,7 @@ nav#tools{background:var(--panel);border-top:1px solid var(--line);overflow-x:au
 .tool.on.poor small{color:#fff}
 .tool:disabled{opacity:.45;cursor:default}
 .gap{width:10px;flex:none}
-dialog{border:1px solid var(--line);border-radius:20px;background:var(--panel);color:var(--ink);padding:0;width:min(560px,calc(100% - 24px));max-height:calc(100% - 24px);box-shadow:0 20px 60px rgba(10,30,15,.35)}
+dialog{border:1px solid var(--line);border-radius:20px;background:var(--panel);color:var(--ink);padding:0;width:min(560px,calc(100% - 24px));max-height:calc(100% - 24px);box-shadow:0 20px 60px rgba(10,30,15,.35);scroll-padding-top:calc(var(--dh,76px) + 12px)}
 dialog::backdrop{background:rgba(14,26,16,.42)}
 /* start-up dialog: shown without showModal() (no focus move); the page behind is inert */
 dialog.nm{position:fixed;inset:0;margin:auto;z-index:30;overflow:auto}

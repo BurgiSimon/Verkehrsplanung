@@ -23,15 +23,17 @@ export class Input {
   private spaceUsed = false;
 
   constructor(private app: App, private cv: HTMLCanvasElement) {
+    // once the error screen is up the game is stopped: ignore all input, so no key can open a dialog over it
+    const live = <E extends Event>(f: (e: E) => void) => (e: E) => { if (!app.halted) f(e); };
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
-    cv.addEventListener('pointerdown', (e) => this.down(e));
-    cv.addEventListener('pointermove', (e) => this.move(e));
-    cv.addEventListener('pointerup', (e) => this.up(e));
-    cv.addEventListener('pointercancel', (e) => this.up(e, true));
+    cv.addEventListener('pointerdown', live((e) => this.down(e)));
+    cv.addEventListener('pointermove', live((e) => this.move(e)));
+    cv.addEventListener('pointerup', live((e) => this.up(e)));
+    cv.addEventListener('pointercancel', live((e) => this.up(e, true)));
     cv.addEventListener('pointerleave', () => { if (this.mode === 'none') { this.app.r.hover = null; this.app.r.hoverCar = null; this.hideTip(); } });
-    cv.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
-    addEventListener('keydown', (e) => this.keydown(e));
-    addEventListener('keyup', (e) => this.keyup(e));
+    cv.addEventListener('wheel', live((e) => this.wheel(e)), { passive: false });
+    addEventListener('keydown', live((e) => this.keydown(e)));
+    addEventListener('keyup', live((e) => this.keyup(e)));
     addEventListener('blur', () => { this.keys.clear(); this.spaceDown = false; });
   }
 

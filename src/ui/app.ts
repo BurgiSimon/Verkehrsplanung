@@ -101,8 +101,15 @@ export class App {
   private moneyShown = NaN;
   private inspected: Selection = null;
   private dlg = $<HTMLDialogElement>('dlg');
+  /** Tracks the sticky header's height, so fields reached with Tab scroll clear of it (scroll-padding-top). */
+  private readonly dhObs = new ResizeObserver((es) => {
+    for (const e of es) this.dlg.style.setProperty('--dh', `${Math.ceil((e.target as HTMLElement).offsetHeight)}px`);
+  });
   private cv = $<HTMLCanvasElement>('cv');
   private stage = $('stage');
+
+  /** True once the error screen is up: the game then takes no more input and opens no dialogs. */
+  get halted(): boolean { return fatalShown; }
 
   constructor(public settings: Settings) {
     setLang(settings.lang);
@@ -422,9 +429,11 @@ export class App {
     const b = $('b-pause');
     b.innerHTML = p ? ICON.play : ICON.pause;
     // a toggle keeps one name; aria-pressed tells whether the game is paused
-    b.title = tt('btn.pauseTip');
     b.setAttribute('aria-label', tt('btn.pause'));
     b.setAttribute('aria-pressed', String(p));
+    // the tooltip says what a click does now; screen readers get only the key as description
+    b.title = tt(p ? 'btn.playTip' : 'btn.pauseTip');
+    b.setAttribute('aria-description', tt('btn.pauseKey'));
   }
 
   setSpeed(s: number): void {
@@ -796,6 +805,7 @@ export class App {
   }
 
   private openDialog(html: string, mount?: (root: HTMLElement) => void, opts: DialogOpts = {}): void {
+    if (fatalShown) return; // nothing may cover the error screen
     const d = this.dlg, wasOpen = d.open;
     if (!wasOpen) {
       const ae = document.activeElement;
@@ -823,6 +833,8 @@ export class App {
       form.querySelector('.dh')!.prepend(h);
     }
     d.replaceChildren(form);
+    this.dhObs.disconnect();
+    this.dhObs.observe(form.querySelector('.dh')!);
     this.dlgKeep = !!opts.keep;
     mount?.(form);
     if (!wasOpen) {
@@ -981,7 +993,7 @@ export class App {
     const avg = tripsR ? Math.round(timeR / tripsR) : 0;
     const kpi = (v: string | number, k: string) => `<div class="kpi"><b>${esc(String(v))}</b><span>${t(k)}</span></div>`;
     const chart = days.length > 1 || days[0].trips > 0
-      ? `<div class="chart" style="--n:${days.length}" role="img" aria-label="${esc(`${tt('stats.days')}: ${days.map((d) => `${d.today ? tt('stats.today') : tt('stats.dayN', { n: d.day })} ${d.trips}`).join(', ')}`)}">${days.map((d) => `<div><em>${d.trips}</em><i class="${d.today ? 'today' : ''}" style="height:${(d.trips / max) * 100}%"></i></div>`).join('')}</div>
+      ? `<div class="chart" style="--n:${days.length}" role="img" aria-label="${esc(`${tt('stats.days')}. ${days.map((d) => `${d.today ? tt('stats.today') : tt('stats.dayN', { n: d.day })}: ${d.trips}`).join(', ')}`)}">${days.map((d) => `<div><em>${d.trips}</em><i class="${d.today ? 'today' : ''}" style="height:${(d.trips / max) * 100}%"></i></div>`).join('')}</div>
          <div class="chart-x" style="--n:${days.length}">${days.map((d) => `<span>${d.today ? t('stats.today') : d.day}</span>`).join('')}</div>`
       : `<p class="small">${t('stats.empty')}</p>`;
     this.openDialog(`
@@ -1098,12 +1110,18 @@ export function showFatal(err: unknown): void {
   el.innerHTML = `<h2 id="fatal-t">${t('err.title')}</h2><p id="fatal-d">${t('err.text')}</p><details><summary>${t('err.details')}</summary><pre>${esc(msg)}</pre></details><button class="btn primary" type="button">${t('err.reload')}</button>`;
   const btn = el.querySelector('button')!;
   btn.addEventListener('click', () => location.reload());
+  const show = () => {
+    try {
+      if (focusAllowed()) { el.showModal(); btn.focus(); } else openNonModal(el);
+    } catch {
+      openNonModal(el);
+    }
+  };
+  // the screen must stay: closedby="none" keeps Escape from closing it, and where that is not
+  // supported, a repeated Escape may still close it (the browser stops honouring preventDefault)
   el.addEventListener('cancel', (e) => e.preventDefault());
-  try {
-    if (focusAllowed()) { el.showModal(); btn.focus(); } else openNonModal(el);
-  } catch {
-    openNonModal(el);
-  }
+  el.addEventListener('close', () => { closeNonModal(el); show(); });
+  show();
   console.error(err);
 }
 
