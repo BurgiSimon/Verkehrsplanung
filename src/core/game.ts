@@ -9,7 +9,7 @@ import { PN } from './geometry';
 import { generateMap } from './mapgen';
 import { pick, rng } from './rng';
 import { plan, planFrom, planTrip, type Plan, type TripPlan } from './routing';
-import { netChanged, step, unOcc } from './traffic';
+import { netChanged, step, unOcc, type Hold } from './traffic';
 import type { Building, DayStat, GameEvent, GameState, Stats, TodayStat, Vehicle } from './types';
 
 export const SAVE_VERSION = 2;
@@ -58,7 +58,7 @@ export class Game {
   /** Vehicles holding a claim on each tile (see Vehicle.claim). */
   cl = new Map<number, Vehicle[]>();
   /** Movements reserved by long-waiting vehicles at each junction during the last step (fairness). */
-  blk = new Map<number, number[]>();
+  blk = new Map<number, Hold[]>();
   netDirty = false;
   /** Incremented on every player edit; used to detect no-op gestures. */
   editN = 0;
