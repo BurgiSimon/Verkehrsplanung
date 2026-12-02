@@ -3,7 +3,7 @@
 ## 1.1.0
 
 ### Verkehr
-- Kreuzungen in Reihe verkeilen sich viel seltener. Drei Ursachen sind behoben: Autos, deren Wege sich auf einem Kreuzungsfeld trennen, stehen nicht mehr hintereinander an. Reservierungen wartender Autos halten niemanden mehr auf, der schon in der Kreuzung steht oder ihr gerade Platz macht. Wenden mitten auf einer Kreuzung kostet in der Routensuche etwas, darum fahren Autos lieber um den Block.
+- Kreuzungen in Reihe verkeilen sich viel seltener. Drei Ursachen sind behoben: Autos, deren Wege sich auf einem Kreuzungsfeld trennen, stehen nicht mehr hintereinander an. Reservierungen wartender Autos halten niemanden mehr auf, der schon in der Kreuzung steht oder ihr gerade Platz macht. Wenden mitten auf einer Kreuzung kostet in der Routensuche etwas, darum fahren Autos lieber um den Block. Über 120 planlos gewachsene Dörfer zu je 40 Spielminuten zwängt sich noch 56 Mal ein Auto durch, ohne diese Korrekturen waren es rund 100. Es gibt dabei etwas mehr Fahrten als vorher, und die Wartezeiten an Einfahrten sind kürzer.
 - Autos, die aus einer Einfahrt kommen, fahren nicht mehr in Autos hinein, die am Ende einer Sackgasse wenden.
 - Wer lange an seiner Einfahrt wartet, kommt fair an die Reihe: Nach 20 Sekunden reserviert das Auto seinen Weg über die nächste Kreuzung wie die Autos, die dort warten. Wartezeiten über eine Minute an Ladeneinfahrten sind seltener geworden.
 
