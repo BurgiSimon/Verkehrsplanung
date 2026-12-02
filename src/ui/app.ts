@@ -691,7 +691,8 @@ export class App {
       <p class="small">${S.sandbox ? t('ach.sandbox') : t('ach.count', { a: got, b: ACHIEVEMENTS.length })}</p>
       <div class="badges">${ACHIEVEMENTS.map((a) => {
         const on = !!S.achievements[a.id], v = Math.min(a.target, a.value(g));
-        return `<div class="badge${on ? '' : ' off'}">${badge(a.id, on)}<div><b>${t('ach.' + a.id)}</b><span>${on ? t(`ach.${a.id}.d`) : `${t(`ach.${a.id}.d`)} ${a.target > 1 ? t('ach.progress', { a: v, b: a.target }) : ''}`}</span></div></div>`;
+        const progress = !on && !S.sandbox && a.target > 1 ? ` ${t('ach.progress', { a: v, b: a.target })}` : '';
+        return `<div class="badge${on ? '' : ' off'}">${badge(a.id, on)}<div><b>${t('ach.' + a.id)}</b><span>${t(`ach.${a.id}.d`)}${progress}</span></div></div>`;
       }).join('')}</div>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());

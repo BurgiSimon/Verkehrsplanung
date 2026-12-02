@@ -115,15 +115,26 @@ export class Renderer {
 
     // traffic view
     if (this.opts.showHeat) {
-      ctx.fillStyle = 'rgba(20,30,25,.28)';
+      ctx.fillStyle = 'rgba(20,30,25,.3)';
       ctx.fillRect(0, 0, S.cols * T, S.rows * T);
+      ctx.lineCap = 'round';
+      ctx.lineWidth = 7;
       for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) {
         const i = y * S.cols + x;
         if (!S.road[i]) continue;
-        const h = Math.min(1, g.heat[i] / 1.6);
-        ctx.fillStyle = h < 0.5 ? `rgba(${Math.round(90 + 330 * h)},200,90,.85)` : `rgba(240,${Math.round(200 - (h - 0.5) * 300)},70,.9)`;
-        rr(ctx, x * T + 6, y * T + 6, T - 12, T - 12, 6);
-        ctx.fill();
+        const h = Math.min(1, g.heat[i] / 1.4), cx = x * T + T / 2, cy = y * T + T / 2;
+        ctx.strokeStyle = h < 0.5 ? `rgba(${Math.round(80 + 340 * h)},205,95,.9)` : `rgba(235,${Math.round(205 - (h - 0.5) * 320)},70,.95)`;
+        ctx.beginPath();
+        const m = S.conn[i];
+        let arms = 0;
+        for (let d = 0; d < 4; d++) {
+          if (!((m >> d) & 1)) continue;
+          arms++;
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + DX[d] * T / 2, cy + DY[d] * T / 2);
+        }
+        if (!arms) { ctx.moveTo(cx - 0.1, cy); ctx.lineTo(cx + 0.1, cy); }
+        ctx.stroke();
       }
     }
     if (this.opts.showGrid) {

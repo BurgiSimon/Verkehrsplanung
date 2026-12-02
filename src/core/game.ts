@@ -522,8 +522,8 @@ export class Game {
       } else {
         d.vis++;
         d.visits++;
-        c.paid = d.stock > 0;
-        if (c.paid) d.stock--;
+        c.paid = d.stock > 0 || this.s.sandbox;
+        if (d.stock > 0 && !this.s.sandbox) d.stock--;
         c.t = 1.8 + this.rand() * 2.4;
       }
     } else this.finish(c);
