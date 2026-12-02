@@ -83,15 +83,15 @@ test('two tabs that open together: exactly one keeps saving', async ({ context }
 
 test('a new village over progress asks first, and the old one can be brought back', async ({ page }) => {
   await open(page);
-  // some money spent: the village holds work
-  const old = await page.evaluate(() => { const k = (window as any).__kg; k.g.s.trips = 42; k.g.s.money -= 50; k.save(); return k.g.s.town as string; });
+  // some money spent: the village holds work (level 3 fits 42 trips, which a reload keeps)
+  const old = await page.evaluate(() => { const k = (window as any).__kg; k.g.s.level = 3; k.g.s.trips = 42; k.g.s.money -= 50; k.save(); return k.g.s.town as string; });
   await page.getByRole('button', { name: 'Neues Dorf', exact: true }).click();
   await expect(page.locator('dialog[open] .warnbox').first()).toContainText(`Dein aktuelles Dorf ${old} wird dabei ersetzt`);
   await page.locator('#nv-name').fill('Neuwil');
   // Enter in the name field only asks
   await page.locator('#nv-name').press('Enter');
   await expect(page.locator('#nv-confirm')).toBeVisible();
-  await expect(page.locator('#nv-confirm')).toContainText(`«${old}» wirklich ersetzen? Stufe 1 · 42 Fahrten`);
+  await expect(page.locator('#nv-confirm')).toContainText(`«${old}» wirklich ersetzen? Stufe 3 · 42 Fahrten`);
   await page.keyboard.press('Enter');
   await expect(page.locator('#town')).toHaveText(old);
   await page.getByRole('button', { name: 'Abbrechen' }).click();
@@ -104,7 +104,7 @@ test('a new village over progress asks first, and the old one can be brought bac
   await page.reload();
   await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
   await page.getByRole('button', { name: 'Spielstand', exact: true }).click();
-  await expect(page.locator('dialog[open]')).toContainText(`${old} · Stufe 1 · 42 Fahrten`);
+  await expect(page.locator('dialog[open]')).toContainText(`${old} · Stufe 3 · 42 Fahrten`);
   await page.evaluate(() => { (window as any).__kg.g.s.money -= 10; });
   await page.getByRole('button', { name: `«${old}» zurückholen` }).click();
   await expect(page.locator('#town')).toHaveText(old);
@@ -117,7 +117,7 @@ test('a new village over progress asks first, and the old one can be brought bac
 
 test('a village that was only looked at never pushes a real one out of the slot', async ({ page }) => {
   await open(page);
-  await page.evaluate(() => { const k = (window as any).__kg; k.g.s.town = 'Alpha'; k.g.s.level = 8; k.g.s.trips = 999; k.save(); });
+  await page.evaluate(() => { const k = (window as any).__kg; k.g.s.town = 'Alpha'; k.g.s.level = 8; k.g.s.trips = 300; k.save(); });
   await page.getByRole('button', { name: 'Neues Dorf', exact: true }).click();
   await page.locator('#nv-name').fill('Beta');
   await page.getByRole('button', { name: 'Dorf gründen', exact: true }).click();
@@ -138,7 +138,7 @@ test('a village that was only looked at never pushes a real one out of the slot'
   await page.locator('#b-menu').click();
   await page.getByRole('button', { name: 'Neues Dorf', exact: true }).click();
   await page.getByRole('button', { name: 'Dorf gründen', exact: true }).click();
-  await expect(page.locator('#nv-confirm')).toContainText('Unter «Vorheriges Dorf» wartet noch «Alpha» (Stufe 8 · 999 Fahrten). Es wird dabei überschrieben.');
+  await expect(page.locator('#nv-confirm')).toContainText('Unter «Vorheriges Dorf» wartet noch «Alpha» (Stufe 8 · 300 Fahrten). Es wird dabei überschrieben.');
   // the confirmation sits fully in view, with the dialog's padding below it
   const gap = await page.evaluate(() => document.querySelector('dialog')!.getBoundingClientRect().bottom - document.getElementById('nv-confirm')!.getBoundingClientRect().bottom);
   expect(gap).toBeGreaterThanOrEqual(12);
@@ -337,7 +337,7 @@ test('autosave follows real time even at a few frames per second', async ({ page
   expect(await page.evaluate(() => (window as any).__saves)).toBeGreaterThan(start);
 });
 
-const FILE = new URL('../../dist-single/index.html', import.meta.url).pathname;
+const FILE = new URL('../../dist-single/kreiselglueck.html', import.meta.url).pathname;
 const CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; connect-src 'self'";
 
 /** Runs the single-file build in a frame sandboxed to scripts only (no storage). */

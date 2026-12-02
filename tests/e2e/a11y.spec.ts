@@ -265,7 +265,7 @@ test('settings and save pages describe their state', async ({ page }) => {
   await start(page);
   await page.getByRole('button', { name: 'Einstellungen' }).click();
   await expect(page.getByRole('radiogroup', { name: 'Sprache' })).toBeVisible();
-  await expect(page.locator('#st-music')).toHaveAttribute('aria-valuetext', '60 %');
+  await expect(page.locator('#st-music')).toHaveAttribute('aria-valuetext', '60\u00a0%');
   await expect(page.locator('#st-mute')).toBeHidden();
   await page.locator('dialog[open] [data-a=back]').click();
   await page.getByRole('button', { name: 'Spielstand' }).click();
@@ -291,7 +291,7 @@ test('muted sound is explained in the settings and a slider turns it back on', a
   await page.locator('#st-sfx').focus();
   await page.keyboard.press('ArrowLeft');
   await expect(page.locator('#st-mute')).toBeHidden();
-  await expect(page.locator('#st-sfx')).toHaveAttribute('aria-valuetext', '75 %');
+  await expect(page.locator('#st-sfx')).toHaveAttribute('aria-valuetext', '75\u00a0%');
   expect(await page.evaluate(() => (window as any).__kg.settings.muted)).toBe(false);
 });
 

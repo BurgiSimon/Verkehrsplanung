@@ -161,6 +161,8 @@ test('in landscape the toast stays clear of the inspector side panel', async ({ 
   const errors = await start(page);
   await freePlay(page);
   for (const size of [{ width: 750, height: 342 }, { width: 568, height: 320 }]) {
+    // the toast stack lets a passing «− CHF» note give way to news, so let the last round's news go first
+    await expect(page.locator('#toast .toast')).toHaveCount(0, { timeout: 8000 });
     await page.setViewportSize(size);
     await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.W === document.getElementById('stage')!.clientWidth)).toBe(true);
     await page.evaluate(() => (window as any).__kg.cam.fit());
@@ -171,12 +173,12 @@ test('in landscape the toast stays clear of the inspector side panel', async ({ 
     // placing a light opens the inspector and confirms the price
     await page.touchscreen.tap(p.x, p.y);
     await expect(page.locator('#inspector h2')).toHaveText('Ampel');
-    await expect(page.locator('#toast')).toHaveText('− CHF 60');
-    await expect(page.locator('#toast')).toHaveClass(/show/);
+    const shown = page.locator('#toast .toast.show');
+    await expect(shown).toHaveText('− CHF 60');
     // measure once it has slid into place
-    const settled = () => page.locator('#toast').evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => true));
+    const settled = () => shown.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => true));
     await settled();
-    const toast = (await page.locator('#toast').boundingBox())!;
+    const toast = (await shown.boundingBox())!;
     expect(overlap(toast, (await page.locator('#inspector').boundingBox())!)).toBe(false);
     expect(overlap(toast, (await page.locator('#goals').boundingBox())!)).toBe(false);
     // sized to its text, not stretched across the map
@@ -184,9 +186,9 @@ test('in landscape the toast stays clear of the inspector side panel', async ({ 
     await page.locator('#inspector .x').tap();
     // without the panel the toast sits right of the goals summary
     await page.evaluate(() => (window as any).__kg.toast('Neue Stufe! Jetzt gibt es Kreisel.'));
-    await expect(page.locator('#toast')).toHaveText('Neue Stufe! Jetzt gibt es Kreisel.');
+    await expect(shown).toHaveText('Neue Stufe! Jetzt gibt es Kreisel.');
     await settled();
-    expect(overlap((await page.locator('#toast').boundingBox())!, (await page.locator('#goals').boundingBox())!)).toBe(false);
+    expect(overlap((await shown.boundingBox())!, (await page.locator('#goals').boundingBox())!)).toBe(false);
   }
   expect(errors).toEqual([]);
 });
@@ -261,7 +263,7 @@ test('a tap on the map with the inspector open only closes it', async ({ page, i
   // with the inspector closed the same tap builds, and says what it cost
   await page.touchscreen.tap(p.x, p.y);
   await expect.poll(() => page.evaluate((i) => (window as any).__kg.g.s.road[i], grass)).toBeGreaterThan(0);
-  await expect(page.locator('#toast')).toHaveText('− CHF 10');
+  await expect(page.locator('#toast .toast.show')).toHaveText('− CHF 10');
   expect(errors).toEqual([]);
 });
 
@@ -281,6 +283,8 @@ test('a selected junction is moved out from under the inspector', async ({ page,
     await expect(page.locator('#inspector h2')).toHaveText('Kreisel');
     // the camera glides until the junction is clear of the panel
     await expect.poll(async () => (await tilePoint(page, j)).hit).toBe('cv');
+    // with the panel-aware fit the junction may already sit beside the panel (lower down): wait for the glide to end
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
     const box = (await page.locator('#inspector').boundingBox())!;
     const q = await tilePoint(page, j);
     if (toward === 'bottom') expect(q.y).toBeLessThan(box.y - 16);
