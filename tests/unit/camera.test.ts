@@ -54,6 +54,42 @@ describe('camera fit around panels', () => {
     expect(with0).toBeCloseTo(fitScale(390, 498, ...PORTRAIT, panelInsets(390, 498, ...PORTRAIT, { need: [goals], nice: [] }).fit), 6);
   });
 
+  const worlds: [string, [number, number]][] = [['small', LANDSCAPE], ['large', [40 * 32, 25 * 32]]];
+  for (const [name, world] of worlds) {
+    it(`keeps the town entrance out from under the tutorial on a short landscape phone (${name} map)`, () => {
+      // 568×320 phone: the tutorial covers most of the left half, the entrance sits on the left edge
+      const goals = box(9, 9, 279, 53), tut = box(12, 85, 392, 210);
+      const gate = box(0, 11 * 32, 32, 12 * 32), start = box(10 * 32, 10 * 32, 13 * 32, 13 * 32);
+      const cheap = panelInsets(568, 218, ...world, { need: [goals], nice: [tut] }).fit;
+      const c = new Camera();
+      c.setViewport(568, 218, { need: [goals], nice: [tut], focus: [gate, start] });
+      c.setWorld(...world);
+      const at = (b: Box) => { const [x0, y0] = c.toScreen(b.x0, b.y0), [x1, y1] = c.toScreen(b.x1, b.y1); return box(x0, y0, x1, y1); };
+      for (const f of [gate, start]) expect(overlaps(at(f), tut)).toBe(false);
+      // the whole map stays on screen and clear of the goals, at no less than half the size
+      const map = at(box(0, 0, ...world));
+      expect(overlaps(map, goals)).toBe(false);
+      expect(map.x0).toBeGreaterThanOrEqual(0);
+      expect(map.y0).toBeGreaterThanOrEqual(0);
+      expect(map.x1).toBeLessThanOrEqual(568);
+      expect(map.y1).toBeLessThanOrEqual(218);
+      expect(c.fitS).toBeGreaterThanOrEqual(fitScale(568, 218, ...world, cheap) * 0.5);
+      expect(c.fitS).toBeLessThan(fitScale(568, 218, ...world, cheap));
+    });
+  }
+
+  it('only pays for a focus spot that a panel would really hide', () => {
+    const goals = box(8, 8, 280, 52), tut = box(12, 86, 392, 212);
+    // spots on the right, away from the tutorial: the cheap fit stays
+    const right = box(20 * 32, 2 * 32, 21 * 32, 3 * 32);
+    const free = panelInsets(568, 220, ...LANDSCAPE, { need: [goals], nice: [tut], focus: [right] }).fit;
+    expect(free).toEqual(panelInsets(568, 220, ...LANDSCAPE, { need: [goals], nice: [tut] }).fit);
+    // a panel so big that keeping the spot free would more than halve the map is left alone
+    const huge = box(0, 60, 540, 220), gate = box(0, 7 * 32, 32, 8 * 32);
+    const fit = panelInsets(568, 220, ...LANDSCAPE, { need: [goals], nice: [huge], focus: [gate] }).fit;
+    expect(fit).toEqual(panelInsets(568, 220, ...LANDSCAPE, { need: [goals], nice: [] }).fit);
+  });
+
   it('docks beside the open goals panel on a desktop', () => {
     const { fit } = panelInsets(1280, 658, ...LANDSCAPE, { need: [box(12, 12, 284, 247)], nice: [] });
     expect(fit).toEqual({ l: 288, t: 0, r: 0, b: 0 });

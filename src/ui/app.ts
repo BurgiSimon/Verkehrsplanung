@@ -49,6 +49,10 @@ export class App {
   private inspected: Selection = null;
   /** Last measured tutorial panel, kept while the tutorial runs (dialogs hide it for a while). */
   private tutBox: Box | null = null;
+  /** Height of the tallest tutorial step, and the layout it was measured for. */
+  private tutTall = { key: '', h: 0 };
+  /** A change of panels came while a pointer was down; the camera re-fits once it is lifted. */
+  private refit = false;
   private dlg = $<HTMLDialogElement>('dlg');
   private cv = $<HTMLCanvasElement>('cv');
   private stage = $('stage');
@@ -144,7 +148,7 @@ export class App {
     this.lastTs = ts;
     try {
       // safety net for DPR changes that no media query reports
-      if (this.dpr() !== this.r.dpr) this.resize();
+      if (this.dpr() !== this.r.dpr || (this.refit && !this.input.busy)) this.resize();
       this.input.update(dt);
       this.cam.step(dt);
       const running = !this.paused && !this.dialogOpen;
@@ -188,6 +192,9 @@ export class App {
   resize(smooth = true): void {
     const r = this.stage.getBoundingClientRect();
     const sized = this.r.resize(r.width, r.height, this.dpr());
+    // the map must not slide away under a finger or a dragged road: wait until it is lifted
+    this.refit = !sized && smooth && !!this.input?.busy;
+    if (this.refit) return;
     this.cam.setViewport(r.width, r.height, this.panels(r), smooth && !sized && !this.settings.reducedMotion);
     // a resized canvas is blank: draw now, before the browser shows it
     if (this.g) this.r.frame(performance.now() / 1000, 0);
@@ -204,8 +211,43 @@ export class App {
     const docked = stage.width >= 900 && stage.width > stage.height && goals.open;
     const tut = $('tutorial'), S = this.g?.s;
     if (!S || S.tutorial < 0 || S.sandbox) this.tutBox = null;
-    else if (!tut.hidden) this.tutBox = box(tut);
-    return { need: [box(docked ? goals : $('g-sum'))], nice: this.tutBox ? [this.tutBox] : [] };
+    else if (!tut.hidden) this.tutBox = this.tallest(tut, box(tut), stage.height);
+    // the town entrance and the start street should not end up under a panel
+    const spot = (x: number, y: number, m: number): Box => ({ x0: (x - m) * T, y0: (y - m) * T, x1: (x + 1 + m) * T, y1: (y + 1 + m) * T });
+    const gate = this.g?.gate();
+    const focus = S ? [spot(S.start[0], S.start[1], 1), ...(gate ? [spot(gate.x, gate.y, 0)] : [])] : [];
+    return { need: [box(docked ? goals : $('g-sum'))], nice: this.tutBox ? [this.tutBox] : [], focus };
+  }
+
+  /**
+   * The tutorial panel as tall as its longest step, so the camera fit stays the same from
+   * step to step. Measured once per language, town, width and font state.
+   */
+  private tallest(el: HTMLElement, b: Box, stageH: number): Box {
+    const p = el.querySelector('p'), town = this.g.s.town;
+    const key = `${getLang()}|${town}|${b.x1 - b.x0}|${document.fonts?.status ?? ''}`;
+    if (p && key !== this.tutTall.key) {
+      // try every step's text, with a «Next» button in the bar as some steps have one
+      const keep = p.innerHTML, bar = el.querySelector('.tb div');
+      let next: HTMLElement | null = null;
+      if (bar && !el.querySelector('[data-t=next]')) {
+        next = document.createElement('button');
+        next.className = 'btn primary';
+        next.textContent = tt('tut.next');
+        bar.append(next);
+      }
+      let h = 0;
+      for (let k = 0; t(`tut.${k}`) !== `tut.${k}`; k++) {
+        p.innerHTML = t(`tut.${k}`, { town });
+        h = Math.max(h, el.getBoundingClientRect().height);
+      }
+      p.innerHTML = keep;
+      next?.remove();
+      this.tutTall = { key, h: Math.round(h) };
+    }
+    const h = Math.max(this.tutTall.h, b.y1 - b.y0);
+    // grow away from the screen edge the panel sits on
+    return b.y0 > stageH - b.y1 ? { ...b, y0: b.y1 - h } : { ...b, y1: b.y0 + h };
   }
 
   applyMotion(): void {

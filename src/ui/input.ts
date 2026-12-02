@@ -22,6 +22,9 @@ export class Input {
   private spaceDown = false;
   private spaceUsed = false;
 
+  /** True while a finger or mouse button is down on the map. */
+  get busy(): boolean { return this.ptrs.size > 0; }
+
   constructor(private app: App, private cv: HTMLCanvasElement) {
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
     cv.addEventListener('pointerdown', (e) => this.down(e));

@@ -288,10 +288,10 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- editing
-  private changed(i: number | null): void {
+  private changed(i: number | number[] | null): void {
     this.editN++;
     this.netDirty = true;
-    this.emit({ type: 'invalidate', tiles: i === null ? null : [i] });
+    this.emit({ type: 'invalidate', tiles: i === null || Array.isArray(i) ? i : [i] });
   }
   canPay(c: number): boolean { return this.s.sandbox || this.s.money >= c; }
   private pay(c: number): boolean {
@@ -486,7 +486,7 @@ export class Game {
   undo(): boolean {
     const u = this.undoStack.pop();
     if (!u) { this.toast('toast.nothingUndo'); return false; }
-    const S = this.s, curTer = S.ter;
+    const S = this.s, curTer = S.ter, curRoad = S.road, curConn = S.conn, curKind = S.kind;
     S.ter = u.ter; S.road = u.road; S.conn = u.conn; S.kind = u.kind; S.lightA = u.lightA; S.lightB = u.lightB;
     S.money = u.money + (S.earned - u.earned);
     for (let i = 0; i < S.road.length; i++) {
@@ -507,8 +507,13 @@ export class Game {
         if (j < 0 || !S.road[j] || !S.road[i]) S.conn[i] &= ~(1 << d);
       }
     }
+    // name the tiles that changed, so the map redraws them at once
+    const diff: number[] = [];
+    for (let i = 0; i < S.road.length; i++) {
+      if (S.ter[i] !== curTer[i] || S.road[i] !== curRoad[i] || S.conn[i] !== curConn[i] || S.kind[i] !== curKind[i]) diff.push(i);
+    }
     this.emit({ type: 'sfx', name: 'erase' });
-    this.changed(null);
+    this.changed(diff);
     return true;
   }
 

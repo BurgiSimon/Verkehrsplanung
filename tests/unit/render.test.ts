@@ -4,6 +4,7 @@ import { createGame, type Game } from '../../src/core/game';
 import { Camera } from '../../src/render/camera';
 import { BUDGET_MS, K_MAX, MAX_PX, SETTLE_MS, StaticLayer, chunkLevel, chunkScale } from '../../src/render/chunks';
 import { Renderer } from '../../src/render/renderer';
+import { lay } from './helpers';
 
 /** One recorded canvas call with the drawing state it used. */
 interface Call { fn: string; args: unknown[]; fill: unknown; stroke: unknown; op: unknown; width: unknown }
@@ -209,6 +210,29 @@ describe('renderer', () => {
     g.s.time = (17 / 24) * DAY;
     return g;
   }
+
+  it('redraws the map in the very next frame after an undo', () => {
+    const g = createGame({ seed: 4, mapType: 'river', size: 'M', sandbox: true, portrait: false });
+    const { r } = renderer(g);
+    g.on((e) => r.onEvent(e));
+    r.frame(1, 0.016);
+    // a long street across the map, then take it back
+    g.pushUndo();
+    lay(g, 1, g.s.start[1] + 3, g.s.cols - 2, g.s.start[1] + 3);
+    for (let k = 0; k < 20 && r.frame(1, 0.016); k++);
+    const before = { ter: g.s.ter.slice(), road: g.s.road.slice(), conn: g.s.conn.slice(), kind: g.s.kind.slice() };
+    const named: (number[] | null)[] = [];
+    g.on((e) => { if (e.type === 'invalidate') named.push(e.tiles); });
+    const n = r.layer.stats.renders;
+    expect(g.undo()).toBe(true);
+    // the undo names exactly the tiles that changed
+    const changed = [...g.s.road.keys()].filter((i) => g.s.ter[i] !== before.ter[i] || g.s.road[i] !== before.road[i] || g.s.conn[i] !== before.conn[i] || g.s.kind[i] !== before.kind[i]);
+    expect(changed.length).toBeGreaterThan(10);
+    expect(named).toEqual([changed]);
+    // and nothing in view is left showing the old street
+    expect(r.frame(1, 0.016)).toBe(false);
+    expect(r.layer.stats.renders).toBeGreaterThan(n);
+  });
 
   it('only resets the canvas when its size really changes', () => {
     const g = createGame({ seed: 3, mapType: 'river', size: 'S', sandbox: true, portrait: false });

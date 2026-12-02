@@ -154,6 +154,7 @@ export class Renderer {
     }
 
     // night: tint first, then the lights on top so they stay bright
+    // (the traffic view has no headlight beams: they would wash out the jam colours)
     if (!heat) {
       this.drawNight(dk, du);
       this.drawWindows(dk, inView);

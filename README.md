@@ -68,7 +68,7 @@ src/
     game.ts        Spielzustand, Bauen, Rückgängig, Wirtschaft, Stufen, Ereignisse
     achievements.ts, save.ts (Version 2, Validierung, Migration von Version 1, Export)
   render/      Canvas-Darstellung
-    camera.ts      Zoom und Verschieben, Einpassen neben den Feldern über der Karte
+    camera.ts      Zoom und Verschieben; passt die Karte neben die Tafeln darüber ein (Ziele, Einführung)
     chunks.ts      Statische Welt in Kacheln (8×8 bis 1×1 Felder, je nach Zoom), mit Pixelbudget zwischengespeichert
     renderer.ts    Fahrzeuge, Tag/Nacht, Jahreszeiten, Partikel, Overlays, Auswahl
     sprites.ts     Häuser, Läden, Ortseingang, Bäume, Berge, Strassen, Fahrzeuge

@@ -47,7 +47,7 @@ test('the canvas follows a change of screen resolution', async ({ page, isMobile
   await expect.poll(async () => (await size())[0]).toBe(css1 * 2);
 });
 
-for (const [name, width, height] of [['portrait', 390, 844], ['landscape', 750, 340]] as const) {
+for (const [name, width, height] of [['portrait', 390, 844], ['landscape', 750, 340], ['short landscape', 568, 320]] as const) {
   test(`town entrance and start street are not hidden under panels (${name})`, async ({ page, isMobile }) => {
     test.skip(!isMobile, 'phone layout');
     await page.setViewportSize({ width, height });
@@ -78,6 +78,41 @@ for (const [name, width, height] of [['portrait', 390, 844], ['landscape', 750, 
     expect(errors).toEqual([]);
   });
 }
+
+test('the map stays put while the tutorial moves on', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'tablet-sized window');
+  // at this size the steps differ in height enough to tip the fit either way
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const errors = await start(page);
+  await expect(page.locator('#tutorial')).toBeVisible();
+  await page.waitForTimeout(500);
+  const pose = () => page.evaluate(() => { const c = (window as any).__kg.cam; return [c.s, c.ox, c.oy].map((v: number) => Math.round(v * 1000)); });
+  const first = await pose();
+  for (let k = 0; k < 4; k++) {
+    await page.evaluate(() => { const app = (window as any).__kg; app.g.s.tutorial++; app.tutorial(); });
+    await page.waitForTimeout(450);
+    expect(await pose()).toEqual(first);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('a new fit waits until the finger or mouse button is lifted', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'mouse');
+  const errors = await start(page);
+  await page.waitForTimeout(300);
+  const pose = () => page.evaluate(() => { const c = (window as any).__kg.cam; return [c.s, c.ox, c.oy].map((v: number) => Math.round(v * 1000)); });
+  const before = await pose();
+  const cv = (await page.locator('#cv').boundingBox())!;
+  await page.mouse.move(cv.x + cv.width - 60, cv.y + cv.height / 2);
+  await page.mouse.down({ button: 'middle' });
+  // the goals panel folds away while the button is held: the map must not move yet
+  await page.evaluate(() => { const d = document.getElementById('goals') as HTMLDetailsElement; d.open = !d.open; });
+  await page.waitForTimeout(400);
+  expect(await pose()).toEqual(before);
+  await page.mouse.up({ button: 'middle' });
+  await expect.poll(pose).not.toEqual(before);
+  expect(errors).toEqual([]);
+});
 
 test('reduced motion keeps the paused map completely still', async ({ page }) => {
   await start(page);
