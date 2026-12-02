@@ -35,6 +35,8 @@ function shopList(shops: Building[]): string {
 /** Phone layouts (same as the CSS): bottom-sheet inspector in portrait, side panel in landscape. */
 const PHONE_MQ = '(max-width:600px), (max-height:500px) and (orientation:landscape)';
 const phone = () => typeof matchMedia === 'function' && matchMedia(PHONE_MQ).matches;
+/** Short landscape phones (same as the CSS): room for one toast at a time. */
+const oneToast = () => typeof matchMedia === 'function' && matchMedia('(max-height:500px) and (orientation:landscape)').matches;
 /** Touch-only devices get touch hints instead of mouse and keyboard hints. */
 const touchUI = () => typeof matchMedia === 'function' && matchMedia('(hover:none) and (pointer:coarse)').matches;
 /** Texts with a touch variant: no mouse, keys or clicks in them. */
@@ -416,6 +418,8 @@ export class App {
 
   /** Fits canvas and camera to the stage. With `smooth`, a change of panels only glides the view. */
   resize(smooth = true): void {
+    // turned to a short landscape screen: the toasts make do with one slot
+    if (this.toastQ.single !== oneToast()) this.renderToasts();
     const r = this.stage.getBoundingClientRect();
     const sized = this.r.resize(r.width, r.height, this.dpr());
     // the map must not slide away under a finger or a dragged road: wait until it is lifted
@@ -438,7 +442,14 @@ export class App {
     const tut = $('tutorial'), S = this.g?.s;
     const folded = this.stage.classList.contains('insp') && phone();
     if (!S || S.tutorial < 0 || S.sandbox) this.tutBox = null;
-    else if (!tut.hidden && !folded) this.tutBox = this.tallest(tut, box(tut), stage.height);
+    else if (!tut.hidden) {
+      // phones fold the tutorial into a pill while the inspector is open; the fit keeps clear of the
+      // unfolded panel, so measure it unfolded (in the same task: nothing is painted in between, and
+      // the observers only see the final size). A rotation then fits to this orientation's panel.
+      if (folded) this.stage.classList.remove('insp');
+      this.tutBox = this.tallest(tut, box(tut), stage.height);
+      if (folded) this.stage.classList.add('insp');
+    }
     // the town entrance and the start street should not end up under a panel
     const spot = (x: number, y: number, m: number): Box => ({ x0: (x - m) * T, y0: (y - m) * T, x1: (x + 1 + m) * T, y1: (y + 1 + m) * T });
     const gate = this.g?.gate();
@@ -519,12 +530,16 @@ export class App {
 
   /** Shows a message for `ms`. Game news queues up instead of replacing each other; see ToastPrio. */
   toast(msg: string, ms = 3400, prio: ToastPrio = 'normal'): void {
+    // nothing new behind the error screen (the toasts are a live region)
+    if (fatalShown) return;
+    this.toastQ.single = oneToast();
     this.toastQ.push(msg, ms, performance.now(), prio);
     this.renderToasts();
   }
 
   private renderToasts(): void {
     const q = this.toastQ, now = performance.now();
+    q.single = oneToast();
     q.update(now);
     const live = new Set(q.visible.map((x) => x.id));
     for (const [id, el] of this.toastEls) {
@@ -550,6 +565,7 @@ export class App {
 
   /** Tells screen readers something without showing it (uses the toast live region). */
   announce(msg: string): void {
+    if (fatalShown) return;
     this.toastBox.querySelector(':scope > .sr')?.remove();
     const el = document.createElement('div');
     el.className = 'sr';
@@ -666,7 +682,9 @@ export class App {
       // the long and short forms; phones show the short one
       const long = !ok ? tt('cost.locked', { n: UNLOCK[k] }) : S.sandbox ? tt('cost.free')
         : k === 'erase' ? tt('cost.erase', { n: money(COST.clearTree) }) : tt('cost', { n: money(cost) });
-      const short = !ok ? tt('cost.lockedShort', { n: UNLOCK[k] }) : long;
+      // phones: the eraser shows just the tree price («Baum CHF 2» does not fit its slot)
+      const short = !ok ? tt('cost.lockedShort', { n: UNLOCK[k] })
+        : k === 'erase' && !S.sandbox ? tt('cost', { n: money(COST.clearTree) }) : long;
       // one text when both forms agree; otherwise screen readers get the long form (it is the tool's description)
       const forms = short === long ? `<span class="lg sh">${esc(long)}</span>` : `<span class="lg">${esc(long)}</span><span class="sh" aria-hidden="true">${esc(short)}</span>`;
       const html = forms + (poor ? `<span class="sr"> · ${esc(tt('tip.poor'))}</span>` : '');
@@ -1197,9 +1215,13 @@ export class App {
     }, { boot });
   }
 
-  /** Warnings about saving at the top of the menu. */
+  /**
+   * Warnings about saving at the top of the menu. The text is an alert: the menu is built fresh each
+   * time, so it is read out as it appears (the start-up menu takes no focus, and opened later, focus
+   * lands on the button below). The button stays outside the alert.
+   */
   private saveNotices(): string {
-    const box = (k: string) => `<div class="warnbox" role="status" style="display:grid;gap:8px;justify-items:start"><p>${t(k)}</p><button class="btn" type="button" data-a="save-fix">${t('save.fix')}</button></div>`;
+    const box = (k: string) => `<div class="warnbox" style="display:grid;gap:8px;justify-items:start"><p role="alert">${t(k)}</p><button class="btn" type="button" data-a="save-fix">${t('save.fix')}</button></div>`;
     if (this.brokenRaw !== null) return box('save.heldNotice');
     let out = this.brokenNotice ? box('toast.saveBroken') : '';
     if (!this.savingWorks()) out += box(this.everSaved ? 'save.failNotice' : this.storeFull ? 'save.fullNotice' : 'save.blockedNotice');

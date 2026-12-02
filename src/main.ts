@@ -14,10 +14,10 @@ addEventListener('unhandledrejection', (e) => showFatal(e.reason));
 
 const UPDATE_CHECK_MS = 60 * 60 * 1000;
 
-/** Shows a toast once the player is free: tab visible, no dialog open, no other toast. */
+/** Shows a toast once the player is free: tab visible, no dialog open, no other toast. Never behind the error screen. */
 function toastWhenIdle(app: App, key: string, ms?: number, prio?: ToastPrio): void {
   const busy = () => document.hidden || app.dialogOpen || !!document.querySelector('#toast .toast.show');
-  const attempt = () => { if (busy()) setTimeout(attempt, 1500); else app.toast(tt(key), ms, prio); };
+  const attempt = () => { if (app.halted) return; if (busy()) setTimeout(attempt, 1500); else app.toast(tt(key), ms, prio); };
   attempt();
 }
 

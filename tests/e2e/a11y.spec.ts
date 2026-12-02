@@ -333,5 +333,9 @@ test('an unreadable save is reported in the start menu, not in a hidden toast', 
   });
   await start(page);
   await expect(page.locator('dialog[open] .warnbox')).toContainText('liess sich nicht laden');
+  // read out as the menu appears (the start-up menu takes no focus); the button is not part of the alert
+  const alert = page.locator('dialog[open] .warnbox [role=alert]');
+  await expect(alert).toContainText('liess sich nicht laden');
+  await expect(alert.locator('button')).toHaveCount(0);
   expect(await page.evaluate(() => localStorage.getItem('kreiselglueck:save:backup'))).toContain('kaputt');
 });

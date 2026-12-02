@@ -95,6 +95,15 @@ test.afterEach(async ({ context }) => {
   await site?.close();
 });
 
+test('no offline note appears behind the error screen', async ({ page }) => {
+  await firstVisit(page, site.url);
+  // the note waits for a free moment (no dialog, no other toast); an error screen is not one
+  await page.evaluate(() => { setTimeout(() => { throw new Error('Testfehler'); }); });
+  await expect(page.locator('#fatal')).toBeVisible();
+  await page.waitForTimeout(4000);
+  await expect(page.locator('#toast .toast')).toHaveCount(0);
+});
+
 test('works offline right after the first visit and says so', async ({ page, context }) => {
   await firstVisit(page, site.url);
   await page.getByRole('button', { name: 'Los geht’s' }).click();

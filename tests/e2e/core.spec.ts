@@ -74,7 +74,10 @@ test('the eraser shows the fee for clearing a tree', async ({ page, isMobile }) 
   test.skip(isMobile, 'hover tooltip and tool prices are desktop only');
   const errors = await start(page);
   await page.keyboard.press('6');
-  await expect(page.locator('.tool[data-tool=erase] small')).toHaveText('Baum CHF 2');
+  // the long form shows here (phones show «CHF 2»; screen readers always get the long form)
+  const price = page.locator('.tool[data-tool=erase] small .lg');
+  await expect(price).toHaveText('Baum CHF 2');
+  await expect(price).toBeVisible();
   const i = await treeNearMiddle(page);
   expect(i).toBeGreaterThanOrEqual(0);
   const [x, y] = await tileXY(page, i);

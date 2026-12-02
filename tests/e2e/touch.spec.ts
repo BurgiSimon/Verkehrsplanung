@@ -85,6 +85,15 @@ test('header and tool tray fit from 320 px phones to small tablets', async ({ pa
         const touch = e.matches('.tool, .ctrl .ib') && (r.width < 44 || r.height < 44);
         if (touch) out.push(`${e.id || e.className} ${Math.round(r.width)}x${Math.round(r.height)}`);
       }
+      // the price under each tool: the text that shows (not the long form kept for screen readers) stays in its slot
+      for (const s of document.querySelectorAll<HTMLElement>('.tool small > span')) {
+        const cs = getComputedStyle(s);
+        if (cs.display === 'none' || cs.position === 'absolute') continue;
+        const range = document.createRange();
+        range.selectNodeContents(s);
+        const t = range.getBoundingClientRect(), tool = s.closest<HTMLElement>('.tool')!, slot = tool.getBoundingClientRect();
+        if (t.width && (t.left < slot.left - 0.5 || t.right > slot.right + 0.5)) out.push(`${tool.dataset.tool} price «${s.textContent}» spills`);
+      }
       for (const id of ['b-undo', 'c-level']) if (!document.getElementById(id)!.getBoundingClientRect().width) out.push(`${id} hidden`);
       if (document.documentElement.scrollWidth > innerWidth) out.push('page scrolls sideways');
       return out;
@@ -189,6 +198,94 @@ test('in landscape the toast stays clear of the inspector side panel', async ({ 
     await expect(shown).toHaveText('Neue Stufe! Jetzt gibt es Kreisel.');
     await settled();
     expect(overlap((await shown.boundingBox())!, (await page.locator('#goals').boundingBox())!)).toBe(false);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('short landscape phones show one toast at a time, clear of the tutorial and its pill', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone layout');
+  const errors = await start(page);
+  await page.setViewportSize({ width: 568, height: 320 });
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.W === document.getElementById('stage')!.clientWidth)).toBe(true);
+  await expect(page.locator('#tutorial p')).toBeVisible();
+  const shown = page.locator('#toast .toast.show');
+  /** The one toast on screen, once it has slid into place, overlaps none of these. */
+  const clearOf = async (sels: string[]) => {
+    await expect(shown).toHaveCount(1);
+    await shown.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+    const t = (await shown.boundingBox())!;
+    for (const sel of sels) expect(overlap(t, (await page.locator(sel).boundingBox())!), `toast «${await shown.textContent()}» over ${sel}`).toBe(false);
+  };
+  await page.evaluate(() => { const a = (window as any).__kg; a.toast('Familie Huber ist eingezogen.', 6000); a.toast('Die Bäckerei hat wieder Brot.', 6000); });
+  await expect(shown).toHaveText('Familie Huber ist eingezogen.');
+  await clearOf(['#tutorial', '#goals']);
+  // with the inspector open the tutorial folds into its pill; feedback takes the one slot, the news waits
+  await page.evaluate(() => { const a = (window as any).__kg; a.inspect({ kind: 'building', id: a.g.s.b.findIndex((b: any) => b.t === 'house') }); });
+  await expect(page.locator('.tut-pill')).toBeVisible();
+  await page.evaluate(() => (window as any).__kg.toast('Die Gemeindekasse reicht nicht.', 2500, 'now'));
+  await expect(shown).toHaveText('Die Gemeindekasse reicht nicht.');
+  await clearOf(['.tut-pill', '#inspector', '#goals']);
+  // then the news comes back, one after the other
+  await expect(shown).toHaveText('Familie Huber ist eingezogen.', { timeout: 6000 });
+  await clearOf(['.tut-pill', '#inspector', '#goals']);
+  await expect(shown).toHaveText('Die Bäckerei hat wieder Brot.', { timeout: 10_000 });
+  expect(errors).toEqual([]);
+});
+
+test('turning the phone with the inspector open in the tutorial fits the map like a fresh start', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone layout');
+  const errors = await start(page);
+  await expect(page.locator('#tutorial p')).toBeVisible();
+  const pose = () => page.evaluate(() => { const c = (window as any).__kg.cam; return { s: c.s, ox: c.ox, oy: c.oy }; });
+  /** Resizes and waits until the camera has taken the new size and stopped gliding. */
+  const resize = async (size: { width: number; height: number }) => {
+    await page.setViewportSize(size);
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.W === document.getElementById('stage')!.clientWidth)).toBe(true);
+    await page.waitForTimeout(300);
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+  };
+  const portrait = { width: 390, height: 844 }, landscape = { width: 844, height: 390 };
+  for (const [from, to] of [[portrait, landscape], [landscape, portrait]]) {
+    // the fit at the new size without an inspector
+    await resize(to);
+    const fresh = await pose();
+    await resize(from);
+    await page.evaluate(() => { const a = (window as any).__kg; a.inspect({ kind: 'building', id: a.g.s.b.findIndex((b: any) => b.t === 'house') }); });
+    await expect(page.locator('.tut-pill')).toBeVisible();
+    await resize(to);
+    await expect.poll(async () => {
+      const p = await pose();
+      return Math.abs(p.s - fresh.s) < 1e-3 && Math.abs(p.ox - fresh.ox) < 1 && Math.abs(p.oy - fresh.oy) < 1;
+    }, { message: `${from.width}x${from.height} → ${to.width}x${to.height}` }).toBe(true);
+    await page.locator('#inspector .x').tap();
+    await expect(page.locator('#inspector')).toBeHidden();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('on tablets and half-width windows toasts stay clear of the goals panel and the inspector', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'tablet sizes');
+  const errors = await start(page);
+  const shown = page.locator('#toast .toast.show');
+  for (const size of [{ width: 640, height: 900 }, { width: 768, height: 1024 }, { width: 1024, height: 768 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.W === document.getElementById('stage')!.clientWidth)).toBe(true);
+    // the goals panel docks on wide screens; elsewhere only its summary row stays on the map
+    await page.evaluate((open) => { (document.getElementById('goals') as HTMLDetailsElement).open = open; }, size.width >= 900);
+    for (const insp of [false, true]) {
+      await page.evaluate((insp) => {
+        const a = (window as any).__kg;
+        if (insp) a.inspect({ kind: 'building', id: a.g.s.b.findIndex((b: any) => b.t === 'house') }); else a.closeInspector();
+      }, insp);
+      for (const msg of ['Kreiselglück funktioniert jetzt auch offline.', 'Stufe 2! Neu im Dorf: Café. Die Gemeinde schenkt dir CHF 300.']) {
+        await page.evaluate((msg) => (window as any).__kg.toast(msg, 3000, 'now'), msg);
+        await expect(shown).toHaveText(msg);
+        await shown.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+        const t = (await shown.boundingBox())!, where = `${size.width}x${size.height}${insp ? ', inspector open' : ''}: «${msg}»`;
+        expect(overlap(t, (await page.locator('#goals').boundingBox())!), `${where} over the goals`).toBe(false);
+        if (insp) expect(overlap(t, (await page.locator('#inspector').boundingBox())!), `${where} over the inspector`).toBe(false);
+      }
+    }
   }
   expect(errors).toEqual([]);
 });
@@ -396,6 +493,10 @@ test('touch screens show prices, touch hints and no keyboard shortcuts', async (
   await expect(page.locator('.tool[data-tool=road] small .sh')).toHaveText('CHF 10');
   await expect(page.locator('.tool[data-tool=kreisel] small .sh')).toBeVisible();
   await expect(page.locator('.tool[data-tool=kreisel] small .sh')).toHaveText('Stufe 2');
+  // the eraser shows just the tree price; screen readers hear what it is for
+  await expect(page.locator('.tool[data-tool=erase] small .sh')).toBeVisible();
+  await expect(page.locator('.tool[data-tool=erase] small .sh')).toHaveText('CHF 2');
+  await expect(page.locator('.tool[data-tool=erase]')).toHaveAccessibleDescription(/^Baum CHF 2\b/);
   await expect(page.locator('#b-undo small')).toHaveText('');
   await page.locator('#b-menu').tap();
   await page.getByRole('button', { name: 'Anleitung' }).tap();

@@ -137,6 +137,8 @@ dialog.nm{position:fixed;inset:0;margin:auto;z-index:30;overflow:auto}
 #scrim{position:fixed;inset:0;background:rgba(14,26,16,.42);z-index:25}
 dialog .dlg{--px:clamp(20px,4vw,30px);--py:clamp(20px,4vw,30px);padding:0 var(--px) var(--py);display:grid;gap:16px}
 dialog .dh{position:sticky;top:0;z-index:2;display:flex;align-items:flex-start;gap:8px;margin:0 calc(-1 * var(--px));padding:var(--py) 14px 4px var(--px);background:var(--panel);transition:box-shadow .2s}
+/* no × (the «open in another tab» notice): the title keeps the body's right margin */
+dialog .dh:not(:has(.x)){padding-right:var(--px)}
 dialog .dh.stuck{box-shadow:0 1px 0 var(--line),0 8px 14px -10px rgba(20,40,20,.35)}
 dialog h2{font:700 clamp(28px,6vw,40px)/1.05 Fredoka,Nunito,sans-serif;color:var(--red-title);margin:0;letter-spacing:-.02em;flex:1}
 dialog h2:focus{outline:none}
@@ -235,6 +237,18 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   .tool{flex:1 1 0;min-width:0;max-width:96px;padding:4px 2px}
   .tool>span{display:none}
   .tool>span.s{display:block}
+}
+/* tablets and half-width windows: toasts keep clear of the goals summary and an open inspector */
+@media(min-width:601px) and (min-height:501px){
+  /* centred, but never wide enough to reach the goals column */
+  #stage>#toast{max-width:min(560px,calc(100% - 2 * (var(--pl) + 280px)))}
+  /* with the inspector open: in the gap between the goals column and the inspector */
+  #stage.insp>#toast{left:calc(var(--pl) + 280px);right:calc(var(--pr) + 308px);width:auto;max-width:none;transform:none}
+}
+/* too narrow for that: under the goals summary, and left of an open inspector */
+@media(min-width:601px) and (max-width:879px) and (min-height:501px){
+  #stage>#toast{top:64px;max-width:min(560px,calc(100% - 32px))}
+  #stage.insp>#toast{left:var(--pl);justify-items:start}
 }
 /* phones in portrait: compact header, tool tray filling the width, inspector as a bottom sheet */
 @media(max-width:600px){

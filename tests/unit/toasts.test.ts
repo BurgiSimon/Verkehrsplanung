@@ -83,6 +83,47 @@ describe('toast queue', () => {
     expect(shown(q)).toEqual(['Stufe 3', 'Nichts zum Rückgängigmachen.', 'Stufe 4']);
   });
 
+  it('shows one toast at a time where there is room for only one (short landscape phones)', () => {
+    const q = new ToastQueue(2);
+    q.single = true;
+    q.push('Stufe 2', 6000, 0);
+    q.push('Familie Huber ist eingezogen.', 4000, 100);
+    expect(shown(q)).toEqual(['Stufe 2']);
+    // feedback takes the slot at once; the news on screen steps back to the front of the line
+    q.push('Die Gemeindekasse reicht nicht.', 3000, 1000, 'now');
+    expect(shown(q)).toEqual(['Die Gemeindekasse reicht nicht.']);
+    expect(q.waiting.map((t) => t.msg)).toEqual(['Stufe 2', 'Familie Huber ist eingezogen.']);
+    q.update(3999);
+    expect(shown(q)).toEqual(['Die Gemeindekasse reicht nicht.']);
+    // then the news shows again, each for its full time
+    q.update(4000);
+    expect(shown(q)).toEqual(['Stufe 2']);
+    q.update(9999);
+    expect(shown(q)).toEqual(['Stufe 2']);
+    q.update(10000);
+    expect(shown(q)).toEqual(['Familie Huber ist eingezogen.']);
+    q.update(14000);
+    expect(shown(q)).toEqual([]);
+    // a passing note still gives way
+    q.push('− CHF 30', 1200, 15000, 'low');
+    q.push('Winter', 3400, 15100);
+    expect(shown(q)).toEqual(['Winter']);
+  });
+
+  it('turning to a single slot sends the second message back to wait', () => {
+    const q = new ToastQueue(2);
+    q.push('A', 5000, 0);
+    q.push('B', 5000, 0);
+    q.push('Spielstand kopiert.', 3000, 100, 'now');
+    q.single = true;
+    q.update(200);
+    expect(shown(q)).toEqual(['Spielstand kopiert.']);
+    expect(q.waiting.map((t) => t.msg)).toEqual(['A', 'B']);
+    q.single = false;
+    q.update(300);
+    expect(shown(q)).toEqual(['Spielstand kopiert.', 'A', 'B']);
+  });
+
   it('caps the waiting line', () => {
     const q = new ToastQueue(1, 2);
     for (const m of ['a', 'b', 'c', 'd']) q.push(m, 1000, 0);
