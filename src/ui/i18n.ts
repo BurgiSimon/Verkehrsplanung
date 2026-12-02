@@ -12,7 +12,7 @@ const de: Dict = {
   'hud.level': 'Stufe {n}',
   'hud.levelTip': 'Fahrten bis zur nächsten Stufe',
   'btn.pause': 'Pause', 'btn.play': 'Weiter', 'btn.speed': 'Tempo', 'btn.heat': 'Verkehrsansicht',
-  'btn.soundOn': 'Ton aus', 'btn.soundOff': 'Ton an', 'btn.menu': 'Menü', 'btn.zoomIn': 'Hineinzoomen',
+  'btn.soundOn': 'Ton ausschalten', 'btn.soundOff': 'Ton einschalten', 'btn.menu': 'Menü', 'btn.zoomIn': 'Hineinzoomen',
   'btn.zoomOut': 'Herauszoomen', 'btn.fit': 'Ganze Karte', 'btn.close': 'Schliessen', 'btn.back': 'Zurück',
   'tool.road': 'Strasse', 'tool.road.s': 'Strasse', 'tool.road.tip': 'Strassen ziehen (1). Über Wasser entstehen Brücken.',
   'tool.main': 'Hauptstrasse', 'tool.main.s': 'Haupt', 'tool.main.tip': 'Hauptstrassen bauen oder ausbauen (2): schneller unterwegs.',
@@ -155,6 +155,18 @@ const de: Dict = {
   // platform
   'toast.update': 'Eine neue Version von Kreiselglück ist bereit. Sie startet beim nächsten Öffnen des Spiels.',
   'menu.version': 'Version {v}',
+  // uiA: dialogs, HUD and screen-reader texts
+  'hud.timeAria': '{clock} Uhr, Tag {n}, {season}. Statistik öffnen',
+  'hud.levelAria': 'Stufe {n}: {a} von {b} Fahrten bis zur nächsten Stufe',
+  'btn.pauseTip': 'Pause (Leertaste)',
+  'tip.poor': 'zu wenig Geld',
+  'insp.lessAria': '{dir}: kürzer', 'insp.moreAria': '{dir}: länger',
+  'set.pct': '{n} %',
+  'set.mutedHint': 'Der Ton ist ausgeschaltet. Wenn du einen Regler bewegst, geht er wieder an.',
+  'set.unmute': 'Ton einschalten',
+  'stats.dayN': 'Tag {n}',
+  'save.copied': 'Kopiert ✓',
+  'btn.playTip': 'Weiter (Leertaste)', 'btn.pauseKey': 'Leertaste',
 };
 
 const en: Dict = {
@@ -311,6 +323,18 @@ const en: Dict = {
   // platform
   'toast.update': 'A new version of Kreiselglück is ready. It starts next time you open the game.',
   'menu.version': 'Version {v}',
+  // uiA: dialogs, HUD and screen-reader texts
+  'hud.timeAria': '{clock}, day {n}, {season}. Open statistics',
+  'hud.levelAria': 'Level {n}: {a} of {b} trips to the next level',
+  'btn.pauseTip': 'Pause (Space)',
+  'tip.poor': 'not enough money',
+  'insp.lessAria': '{dir}: shorter', 'insp.moreAria': '{dir}: longer',
+  'set.pct': '{n}%',
+  'set.mutedHint': 'Sound is muted. Moving a slider turns it back on.',
+  'set.unmute': 'Turn sound on',
+  'stats.dayN': 'Day {n}',
+  'save.copied': 'Copied ✓',
+  'btn.playTip': 'Resume (Space)', 'btn.pauseKey': 'Space',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };

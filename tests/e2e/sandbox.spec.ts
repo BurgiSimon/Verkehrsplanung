@@ -22,9 +22,7 @@ function single(): string {
 function watch(page: Page): { errors: string[]; requests: string[] } {
   const errors: string[] = [], requests: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
-  // A frame sandboxed without allow-focus-without-user-activation reports the focus moves of
-  // the native <dialog>; the browser just ignores them. Everything else counts.
-  page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('focus-without-user-activation')) errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('request', (r) => { if (!r.url().startsWith('data:') && !r.url().startsWith('blob:')) requests.push(r.url()); });
   return { errors, requests };
 }

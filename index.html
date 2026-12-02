@@ -27,12 +27,12 @@
     <div class="brand"><h1>Kreiselglück</h1><span class="town" id="town"></span></div>
     <div class="stats">
       <button class="chip" id="c-time" type="button"><span id="i-clock"></span><b id="t-clock">07:30</b><span id="t-day" class="wide">Tag 1</span></button>
-      <div class="chip" id="c-money"><span id="i-coin"></span><b id="t-money">CHF 450</b></div>
-      <div class="chip mood" id="c-mood"><span id="i-face"></span><span class="meter"><i id="m-mood"></i></span></div>
-      <button class="chip lvl" id="c-level" type="button"><b id="t-level">Stufe 1</b><span class="meter wide"><i id="m-level"></i></span><span id="t-trips">0/12</span></button>
+      <div class="chip" id="c-money"><span class="sr" id="l-money">Gemeindekasse</span><span id="i-coin"></span><b id="t-money">CHF 450</b></div>
+      <div class="chip mood" id="c-mood" role="img"><span id="i-face"></span><span class="meter"><i id="m-mood"></i></span></div>
+      <button class="chip lvl" id="c-level" type="button" aria-controls="goals" aria-expanded="false"><b id="t-level">Stufe 1</b><span class="meter wide"><i id="m-level"></i></span><span id="t-trips">0/12</span></button>
     </div>
     <div class="ctrl">
-      <button class="ib" id="b-pause" type="button"></button>
+      <button class="ib" id="b-pause" type="button" aria-pressed="false"></button>
       <button class="ib" id="b-speed" type="button">1×</button>
       <button class="ib" id="b-heat" type="button" aria-pressed="false"></button>
       <button class="ib" id="b-sound" type="button"></button>
@@ -47,15 +47,16 @@
       <button class="ib" id="b-zout" type="button"></button>
       <button class="ib" id="b-fit" type="button"></button>
     </div>
-    <aside id="inspector" class="panel" hidden aria-live="polite"></aside>
+    <aside id="inspector" class="panel" role="region" hidden aria-labelledby="insp-title"></aside>
     <div id="tutorial" class="panel" hidden></div>
-    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="toast" role="status" aria-live="polite" aria-atomic="false"></div>
     <div id="tip" aria-hidden="true"></div>
   </main>
   <nav id="tools" aria-label="Werkzeuge"><div class="row" id="tool-row"></div></nav>
 </div>
 <dialog id="dlg" aria-labelledby="dlg-title"></dialog>
-<div id="fatal" hidden></div>
+<div id="scrim" hidden></div>
+<dialog id="fatal" role="alertdialog" aria-labelledby="fatal-t" aria-describedby="fatal-d" closedby="none"></dialog>
 <noscript><p style="padding:24px;font:16px sans-serif">Kreiselglück braucht JavaScript.</p></noscript>
 <script type="module" src="/src/main.ts"></script>
 </body>
