@@ -79,7 +79,7 @@ src/
   ui/          Oberfläche: app.ts (Statusleiste, Dialoge, Infopanel, Einführung), input.ts, i18n.ts (DE/EN), icons.ts
   audio/       Web-Audio-Musik und Geräusche (synthetisiert, keine Audiodateien)
 public/        Manifest, Icons
-scripts/       Einzeldatei-Build, Vorlage und Precache-Liste für den Service Worker, Icons und Vorschaubild
+scripts/       Einzeldatei-Build, Vorlage und Precache-Liste für den Service Worker, App-ID und Vorschau-Links, Icons und Vorschaubild
 tests/unit     Vitest
 tests/e2e      Playwright
 ```
@@ -98,9 +98,9 @@ Die Simulation läuft mit festem Zeitschritt (30 Hz) und ist unabhängig von der
 
 Der Build in `dist/` ist statisch und nutzt relative Pfade (`base: './'`). Er läuft auf jedem Webserver und in Unterordnern. Der Workflow `.github/workflows/ci.yml` führt bei jedem Push und Pull Request Typprüfung, Build, Unit-Tests und End-to-End-Tests aus. Nur wenn alles grün ist, veröffentlicht er einen Push auf `main` auf GitHub Pages.
 
-Mit `SITE_URL=https://…/ npm run build` bekommen die Vorschau-Links (`og:image`, `og:url`) absolute Adressen; der Pages-Workflow setzt das automatisch.
+Mit `SITE_URL=https://…/ npm run build` bekommen die Vorschau-Links (`og:image`, `og:url`) absolute Adressen, und das Manifest bekommt eine feste App-ID: den Pfad der Seite, also dieselbe ID, die Browser bisher aus `start_url` abgeleitet haben. Installierte Apps bleiben so dieselbe App. Der Pages-Workflow setzt `SITE_URL` automatisch.
 
-Über HTTPS installiert sich das Spiel als Progressive Web App: Schon beim ersten Besuch lädt der Service Worker das ganze Spiel in den Cache, danach läuft es offline. Der Build schreibt dafür `dist/sw.js` mit der Liste aller Dateien und einem Cache-Namen aus ihrem Inhalt. Nach einem neuen Deployment übernimmt beim nächsten Start die neue Version, alte Caches werden gelöscht; ein noch offenes Spiel meldet, dass eine neue Version bereit ist. In eingebetteten Frames (iframes) und im Einzeldatei-Build wird kein Service Worker registriert; die Einzeldatei lädt nichts nach.
+Über HTTPS installiert sich das Spiel als Progressive Web App: Schon beim ersten Besuch lädt der Service Worker das ganze Spiel in den Cache, danach läuft es offline. Online kommt die Seite trotzdem immer vom Server, auch eine Weiterleitung nach einem Umzug der Seite; die gespeicherte Kopie springt nur offline oder bei Serverfehlern ein. Der Build schreibt dafür `dist/sw.js` mit der Liste aller Dateien und einem Cache-Namen aus ihrem Inhalt. Nach einem neuen Deployment übernimmt beim nächsten Start die neue Version, alte Caches werden gelöscht; ein noch offenes Spiel meldet, dass eine neue Version bereit ist. In eingebetteten Frames (iframes) und im Einzeldatei-Build wird kein Service Worker registriert; die Einzeldatei lädt nichts nach.
 
 ## Barrierefreiheit
 

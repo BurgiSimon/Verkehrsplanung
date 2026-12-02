@@ -3,18 +3,27 @@ import { join, relative, resolve, sep } from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { buildId, precacheFiles, renderServiceWorker } from './scripts/sw-precache.ts';
+import { siteBase, withAppId } from './scripts/site-meta.ts';
 
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
+// The public address (SITE_URL, set by the Pages deploy), e.g. https://example.github.io/game/
+const site = siteBase(process.env.SITE_URL || undefined);
 
-/** Writes dist/sw.js with the list of this build's files and a cache name from their content. */
-function serviceWorker(): Plugin {
+/**
+ * Last build steps in dist/: with a known address the manifest gets a fixed app id, then
+ * sw.js is written with the list of this build's files and a cache name from their content.
+ */
+function finishDist(base: URL | null): Plugin {
   let outDir = '';
   return {
-    name: 'kreiselglueck:sw',
+    name: 'kreiselglueck:dist',
     apply: 'build',
     configResolved(config) { outDir = resolve(config.root, config.build.outDir); },
     // after writing, so the copied public/ files (manifest, icons) are there too
     async writeBundle() {
+      // first, since the manifest is part of the cache name
+      const manifest = join(outDir, 'manifest.webmanifest');
+      if (base) writeFileSync(manifest, withAppId(readFileSync(manifest, 'utf8'), base));
       const all = (readdirSync(outDir, { recursive: true, withFileTypes: true }))
         .filter((d) => d.isFile())
         .map((d) => relative(outDir, join(d.parentPath, d.name)).split(sep).join('/'));
@@ -27,10 +36,8 @@ function serviceWorker(): Plugin {
   };
 }
 
-/** With SITE_URL set (the public address, e.g. from the Pages deploy), share links get absolute URLs. */
-function siteMeta(site: string | undefined): Plugin {
-  const base = site ? new URL(site.endsWith('/') ? site : `${site}/`) : null;
-  if (base && !/^https?:$/.test(base.protocol)) throw new Error(`SITE_URL must be an http(s) URL: ${site}`);
+/** With a known public address, share links get absolute URLs. */
+function siteMeta(base: URL | null): Plugin {
   return {
     name: 'kreiselglueck:site-meta',
     transformIndexHtml(html) {
@@ -52,7 +59,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
-  plugins: [siteMeta(process.env.SITE_URL || undefined), serviceWorker()],
+  plugins: [siteMeta(site), finishDist(site)],
   build: {
     target: 'es2022',
     assetsInlineLimit: 0,

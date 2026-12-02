@@ -21,7 +21,8 @@ async function fakeFetch(req: string | { url: string }): Promise<Response> {
   const url = urlOf(req);
   fetched.push(url);
   if (offline) throw new TypeError('Failed to fetch');
-  return site.get(url)?.() ?? html('<h1>404 File not found</h1>', 404);
+  // a static server ignores the query
+  return site.get(url.replace(/[?#].*$/, ''))?.() ?? html('<h1>404 File not found</h1>', 404);
 }
 
 const fakeCaches = {
@@ -145,13 +146,31 @@ describe('service worker', () => {
     const w = startWorker();
     await w.lifecycle('install');
     site.set(SCOPE, () => html('<h1>new version</h1>'));
+    site.set(`${SCOPE}index.html`, () => html('<h1>new version</h1>'));
     expect(await (await w.request('./', 'navigate'))!.text()).toBe('<h1>new version</h1>');
-    expect(await (await w.request('./index.html?from=homescreen', 'navigate'))!.text()).toBe(PAGE);
+    expect(await (await w.request('./index.html?from=homescreen', 'navigate'))!.text()).toBe('<h1>new version</h1>');
     site.set(SCOPE, () => html('<h1>502 Bad Gateway</h1>', 502));
     expect(await (await w.request('./', 'navigate'))!.text()).toBe(PAGE);
     offline = true;
     expect(await (await w.request('./', 'navigate'))!.text()).toBe(PAGE);
+    expect(await (await w.request('./index.html?from=homescreen', 'navigate'))!.text()).toBe(PAGE);
     // the cached page is still the one of this build
+    expect(await stores.get(w.cache)!.get(SCOPE)!.clone().text()).toBe(PAGE);
+  });
+
+  it('passes redirects and missing pages through, so a moved site takes players along', async () => {
+    const w = startWorker();
+    await w.lifecycle('install');
+    site.set(SCOPE, () => Response.redirect('https://new.example/kreiselglueck/', 301));
+    const moved = (await w.request('./', 'navigate'))!;
+    expect([moved.status, moved.headers.get('location')]).toEqual([301, 'https://new.example/kreiselglueck/']);
+    // what a browser hands the worker for a redirected page load
+    const opaque = { type: 'opaqueredirect', status: 0, ok: false } as Response;
+    site.set(SCOPE, () => opaque);
+    expect(await w.request('./', 'navigate')).toBe(opaque);
+    site.set(SCOPE, () => html('<h1>404 File not found</h1>', 404));
+    expect((await w.request('./', 'navigate'))!.status).toBe(404);
+    // the cached game is untouched
     expect(await stores.get(w.cache)!.get(SCOPE)!.clone().text()).toBe(PAGE);
   });
 

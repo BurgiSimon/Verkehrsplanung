@@ -16,12 +16,25 @@ const TYPES: Record<string, string> = {
   '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json',
 };
 
-interface Host { url: string; files: Map<string, string | Buffer>; close: () => Promise<void> }
+interface Host {
+  url: string;
+  files: Map<string, string | Buffer>;
+  /** When set, every request is redirected (301) to the same path on this origin, like a site that moved. */
+  movedTo?: string;
+  close: () => Promise<void>;
+}
 
 async function host(): Promise<Host> {
   const files = new Map<string, string | Buffer>(); // overrides, by path below BASE
+  const me: Host = { url: '', files, close: () => new Promise((ok) => server.close(() => ok())) };
   const server = createServer((req, res) => {
-    const path = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname);    let rel = path.startsWith(BASE) ? path.slice(BASE.length) : null;
+    if (me.movedTo) {
+      res.writeHead(301, { Location: new URL(req.url ?? '/', me.movedTo).href, 'Cache-Control': 'no-cache' });
+      res.end();
+      return;
+    }
+    const path = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname);
+    let rel = path.startsWith(BASE) ? path.slice(BASE.length) : null;
     if (rel === '') rel = 'index.html';
     let body: string | Buffer | undefined = rel === null || rel.includes('..') ? undefined : files.get(rel);
     if (rel !== null && body === undefined && !rel.includes('..')) {
@@ -37,7 +50,8 @@ async function host(): Promise<Host> {
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
   const { port } = server.address() as AddressInfo;
-  return { url: `http://localhost:${port}${BASE}`, files, close: () => new Promise((ok) => server.close(() => ok())) };
+  me.url = `http://localhost:${port}${BASE}`;
+  return me;
 }
 
 /** First visit: waits until the service worker controls the page (its cache is complete then). */
@@ -106,6 +120,30 @@ test('other pages never replace the cached game', async ({ page, context, isMobi
   await goOffline(page, context);
   await page.goto(site.url);
   await expectGameStarts(page);
+});
+
+test('the installed app keeps the identity of earlier versions', async ({ page, context, isMobile }) => {
+  test.skip(isMobile, 'manifest check, desktop is enough');
+  await firstVisit(page, site.url);
+  // without a manifest id the browser uses start_url, the game's folder (as in 1.0)
+  const cdp = await context.newCDPSession(page);
+  const { appId } = await cdp.send('Page.getAppId');
+  expect(appId).toBe(new URL('./', page.url()).href);
+});
+
+test('a moved site takes players along', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'service worker logic, desktop is enough');
+  const next = await host();
+  try {
+    await firstVisit(page, site.url);
+    // e.g. a custom domain for the Pages site: every old address answers with a redirect
+    site.movedTo = next.url;
+    await page.goto(`${site.url}?from=homescreen`);
+    await expect(page).toHaveURL(`${next.url}?from=homescreen`);
+    await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
+  } finally {
+    await next.close();
+  }
 });
 
 test('a new deployment takes over and clears old caches', async ({ page, context, isMobile }) => {

@@ -53,13 +53,16 @@ self.addEventListener('fetch', (e) => {
   }
 });
 
-// Network first, so an online start gets the newest version. The cached page is only
-// replaced by installing a new build, so it always matches the cached scripts.
+// Network first, so an online start gets the newest version. The server's answer wins,
+// also a redirect (the site moved) or a 404 (the game is gone); the cached game is only
+// used when offline or on a server error. The cached page is only replaced by installing
+// a new build, so it always matches the cached scripts.
 async function page(req) {
   let res;
   try {
     res = await fetch(req);
-    if (res.ok) return res;
+    // a redirect arrives as type 'opaqueredirect' with status 0; the browser follows it
+    if (res.type === 'opaqueredirect' || res.status < 500) return res;
   } catch {
     // offline
   }

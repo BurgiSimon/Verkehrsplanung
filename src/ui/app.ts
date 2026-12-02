@@ -607,7 +607,7 @@ export class App {
       </ul>
       <button class="btn primary" type="button" data-primary data-a="go" style="min-height:50px;font-size:18px">${primary}</button>
       <div class="grid2">${items.map(([a, k]) => `<button class="btn" type="button" data-a="${a}">${t(k)}</button>`).join('')}</div>
-      <p class="small">${t('menu.foot')} <span class="ver" style="white-space:nowrap">Version ${esc(__APP_VERSION__)}</span></p>`, (root) => {
+      <p class="small">${t('menu.foot')} <span class="ver">${t('menu.version', { v: __APP_VERSION__ })}</span></p>`, (root) => {
       root.querySelector('[data-a=go]')!.addEventListener('click', () => { this.audio.unlock(); this.closeDialog(); });
       const on = (a: string, f: () => void) => root.querySelector(`[data-a=${a}]`)!.addEventListener('click', () => { this.audio.unlock(); f(); });
       on('new', () => this.openNewGame());

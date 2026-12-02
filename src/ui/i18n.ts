@@ -147,6 +147,7 @@ const de: Dict = {
   'a11y.canvas': 'Karte von {town}. Werkzeuge mit den Tasten 1 bis 6 wählen.',
   // platform
   'toast.update': 'Eine neue Version von Kreiselglück ist bereit. Sie startet beim nächsten Öffnen des Spiels.',
+  'menu.version': 'Version {v}',
 };
 
 const en: Dict = {
@@ -295,6 +296,7 @@ const en: Dict = {
   'a11y.canvas': 'Map of {town}. Choose tools with keys 1 to 6.',
   // platform
   'toast.update': 'A new version of Kreiselglück is ready. It starts next time you open the game.',
+  'menu.version': 'Version {v}',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };
