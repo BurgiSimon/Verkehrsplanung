@@ -150,6 +150,8 @@ const de: Dict = {
   'tip.clearTree': 'Baum fällen · CHF {n}',
   'warn.truck1': '{shops} bekommt keine Ware: Die Strasse führt nicht zum Ortseingang.',
   'warn.truckN': '{shops} bekommen keine Ware: Ihre Strassen führen nicht zum Ortseingang.',
+  'cost.erase': 'Baum CHF {n}',
+  'toast.treeFee': 'Baum gefällt · − CHF {n}',
 };
 
 const en: Dict = {
@@ -301,6 +303,8 @@ const en: Dict = {
   'tip.clearTree': 'Clear tree · CHF {n}',
   'warn.truck1': '{shops} gets no goods: its road doesn’t lead to the town entrance.',
   'warn.truckN': '{shops} get no goods: their roads don’t lead to the town entrance.',
+  'cost.erase': 'tree CHF {n}',
+  'toast.treeFee': 'Tree cleared · − CHF {n}',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };

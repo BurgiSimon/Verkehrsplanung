@@ -55,22 +55,27 @@ test('today’s trips are still there after a reload', async ({ page }) => {
   expect(after).toBeGreaterThanOrEqual(before);
 });
 
-test('the eraser shows the fee for clearing a tree', async ({ page, isMobile }) => {
-  test.skip(isMobile, 'hover tooltip');
-  const errors = await start(page);
-  await page.keyboard.press('6');
-  // a tree near the middle of the screen
-  const i = await page.evaluate(() => {
-    const app = (window as any).__kg, g = app.g, cv = document.getElementById('cv')!.getBoundingClientRect();
+/** The tree nearest to the middle of the screen that no panel covers. */
+async function treeNearMiddle(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const app = (window as any).__kg, g = app.g, el = document.getElementById('cv')!, cv = el.getBoundingClientRect();
     let best = -1, bd = Infinity;
     for (let k = 0; k < g.s.ter.length; k++) {
       if (g.s.ter[k] !== 2) continue;
       const [x, y] = app.cam.toScreen((k % g.s.cols) * 32 + 16, Math.floor(k / g.s.cols) * 32 + 16);
       const d = Math.hypot(x - cv.width / 2, y - cv.height / 2);
-      if (d < bd) { bd = d; best = k; }
+      if (d < bd && document.elementFromPoint(cv.left + x, cv.top + y) === el) { bd = d; best = k; }
     }
     return best;
   });
+}
+
+test('the eraser shows the fee for clearing a tree', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'hover tooltip and tool prices are desktop only');
+  const errors = await start(page);
+  await page.keyboard.press('6');
+  await expect(page.locator('.tool[data-tool=erase] small')).toHaveText('Baum CHF 2');
+  const i = await treeNearMiddle(page);
   expect(i).toBeGreaterThanOrEqual(0);
   const [x, y] = await tileXY(page, i);
   await page.mouse.move(x - 3, y - 3);
@@ -82,5 +87,19 @@ test('the eraser shows the fee for clearing a tree', async ({ page, isMobile }) 
   await page.mouse.click(x, y);
   await expect.poll(() => page.evaluate((i) => (window as any).__kg.g.s.ter[i], i)).toBe(0);
   expect(await spent()).toBe(before + 2);
+  await expect(page.locator('#toast')).toHaveText('Baum gefällt · − CHF 2');
+  expect(errors).toEqual([]);
+});
+
+test('a single tap that clears a tree says what it cost', async ({ page, isMobile }) => {
+  const errors = await start(page);
+  await page.locator('.tool[data-tool=erase]').click();
+  const i = await treeNearMiddle(page);
+  expect(i).toBeGreaterThanOrEqual(0);
+  const [x, y] = await tileXY(page, i);
+  if (isMobile) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
+  await expect.poll(() => page.evaluate((i) => (window as any).__kg.g.s.ter[i], i)).toBe(0);
+  await expect(page.locator('#toast')).toHaveText('Baum gefällt · − CHF 2');
   expect(errors).toEqual([]);
 });

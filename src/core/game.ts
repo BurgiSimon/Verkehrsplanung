@@ -191,24 +191,37 @@ export class Game {
   }
 
   /**
-   * Tiles from which a road could still reach the village centre: a flood fill through roads and
-   * buildable land (water too once bridges are unlocked). Tile `block` counts as built on.
+   * Tiles from which a road could still link up with the town entrance: a flood fill through roads
+   * and buildable land (water too once bridges are unlocked). Tile `block` counts as built on.
    */
-  reachMask(block = -1): Uint8Array {
+  reachMask(block = -1, seeds = this.reachSeeds()): Uint8Array {
     const S = this.s, m = new Uint8Array(S.cols * S.rows), bridges = this.unlocked('bridge'), q: number[] = [];
     const pass = (i: number) => i !== block && this.bld[i] < 0
       && (S.road[i] > 0 || S.ter[i] === TER.GRASS || S.ter[i] === TER.TREE || (bridges && S.ter[i] === TER.WATER));
     const add = (i: number) => { if (i >= 0 && !m[i] && pass(i)) { m[i] = 1; q.push(i); } };
-    const around = (i: number) => { add(i); for (let d = 0; d < 4; d++) add(this.nb(i, d)); };
-    // the village centre: the start tile and the first building (the starter bakery)
-    around(this.I(S.start[0], S.start[1]));
-    const home = S.b.find((b) => b.t !== 'gate');
-    if (home) around(this.I(home.x, home.y));
+    for (const i of seeds) add(i);
     while (q.length) {
       const u = q.pop()!;
       for (let d = 0; d < 4; d++) add(this.nb(u, d));
     }
     return m;
+  }
+
+  /**
+   * Where the reach fill starts: the entry tile of the town entrance. Vans come from there, so every
+   * building must be able to link up with it. (The tiles around the starter bakery are no good as a
+   * start: one of them may be a pocket that houses have walled in.)
+   */
+  private reachSeeds(): number[] {
+    const S = this.s, gate = this.gate(), home = S.b.find((b) => b.t !== 'gate');
+    if (gate) {
+      const seeds = [this.nb(this.I(gate.x, gate.y), this.gateDir(gate))];
+      if (!home || this.reachable(home, this.reachMask(-1, seeds))) return seeds;
+    }
+    // no entrance, or an old save where it is walled in already: grow from the village centre instead
+    if (!home) return [this.I(S.start[0], S.start[1])];
+    if (home.door >= 0) return [this.doorT(home)];
+    return [0, 1, 2, 3].map((d) => this.nb(this.I(home.x, home.y), d));
   }
 
   /** Does tile i have a neighbour in mask m? */
@@ -226,7 +239,7 @@ export class Game {
   }
 
   placeBuilding(t: BuildingType, away = false): Building | null {
-    const S = this.s, A = this.regionA(), gate = this.gate(), reach = this.reachMask();
+    const S = this.s, A = this.regionA(), gate = this.gate(), seeds = this.reachSeeds(), reach = this.reachMask(-1, seeds);
     const gateIn = gate ? this.nb(this.I(gate.x, gate.y), this.gateDir(gate)) : -1;
     const dests = S.b.filter((b) => isShop(b.t)), same = S.b.filter((b) => b.t === t);
     const [sx, sy] = S.start;
@@ -274,7 +287,7 @@ export class Game {
     let tries = 0;
     for (const [, i] of cands) {
       if (!this.touches(i, reach)) continue;
-      const m = this.reachMask(i);
+      const m = this.reachMask(i, seeds);
       if (this.touches(i, m) && before.every((b) => this.reachable(b, m))) return this.addBuilding(i % S.cols, Math.floor(i / S.cols), t);
       if (++tries >= 40) break;
     }
@@ -493,6 +506,8 @@ export class Game {
       if (!this.pay(COST.clearTree)) return false;
       S.ter[i] = TER.GRASS;
       this.emit({ type: 'puff', x: (i % S.cols) * T + T / 2, y: Math.floor(i / S.cols) * T + T / 2, color: '#7cb85a' });
+      // the eraser is free otherwise, so say what this cost (phones show no tool prices)
+      if (!S.sandbox) this.emit({ type: 'toast', key: 'toast.treeFee', params: { n: COST.clearTree }, ms: 1800 });
       this.changed(i);
       return true;
     }

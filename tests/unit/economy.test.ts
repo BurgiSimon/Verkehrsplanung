@@ -167,13 +167,21 @@ describe('free starter street and tree clearing', () => {
   it('clearing a tree costs the same fee as building a road on it', () => {
     const g = cozy(4711);
     const i = find(g, (k) => g.s.ter[k] === TER.TREE);
-    const money = g.s.money;
+    const money = g.s.money, toasts: string[] = [];
+    g.on((e) => { if (e.type === 'toast') toasts.push(`${e.key} ${e.params?.n}`); });
     expect(g.erase(i)).toBe(true);
     expect(g.s.money).toBe(money - COST.clearTree);
+    // the eraser is otherwise free, so a single tap says what it cost
+    expect(toasts).toEqual([`toast.treeFee ${COST.clearTree}`]);
     const j = find(g, (k) => g.s.ter[k] === TER.TREE);
     g.s.money = 1;
     expect(g.erase(j)).toBe(false);
     expect(g.s.ter[j]).toBe(TER.TREE);
+    // in the sandbox it stays free and quiet
+    const sb = sandbox(4711), quiet: string[] = [];
+    sb.on((e) => { if (e.type === 'toast') quiet.push(e.key); });
+    expect(sb.erase(find(sb, (k) => sb.s.ter[k] === TER.TREE))).toBe(true);
+    expect(quiet).toEqual([]);
   });
 });
 

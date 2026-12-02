@@ -300,7 +300,8 @@ export class App {
       b.classList.toggle('on', k === this.tool);
       b.setAttribute('aria-pressed', String(k === this.tool));
       const sm = b.querySelector('small')!;
-      sm.textContent = !ok ? tt('cost.locked', { n: UNLOCK[k] }) : k === 'erase' || this.g.s.sandbox ? tt('cost.free') : tt('cost', { n: COST[k === 'road' ? 'road' : k] });
+      sm.textContent = !ok ? tt('cost.locked', { n: UNLOCK[k] }) : this.g.s.sandbox ? tt('cost.free')
+        : k === 'erase' ? tt('cost.erase', { n: COST.clearTree }) : tt('cost', { n: COST[k === 'road' ? 'road' : k] });
     }
   }
 
