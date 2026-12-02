@@ -123,6 +123,17 @@ export function plan(g: Game, from: Building, to: Building): Plan | null {
   return { route: tilesTo(S, st), sein, fout };
 }
 
+/** Routes from one building to many others, sharing a single search. */
+export function planFrom(g: Game, from: Building): (to: Building) => Plan | null {
+  if (from.door < 0) return () => null;
+  const sein = OPP(from.door), S = search(g, g.doorT(from), sein);
+  return (to) => {
+    if (to.door < 0) return null;
+    const fout = OPP(to.door), st = bestArrival(g, S, g.doorT(to), fout);
+    return st < 0 ? null : { route: tilesTo(S, st), sein, fout };
+  };
+}
+
 export interface TripPlan extends Plan { dest: Building }
 
 /** Nearest reachable building of the given service (by travel cost). */

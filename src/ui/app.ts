@@ -192,7 +192,8 @@ export class App {
       case 'sfx': this.audio.sfx(e.name); break;
       case 'season': this.toast(tt('toast.season', { season: tt('season.' + e.season), town: this.g.s.town })); break;
       case 'level': {
-        const base = e.level <= 6 && e.added ? tt('toast.level.' + e.level)
+        // the farm shop is not always across the water
+        const base = e.level <= 6 && e.added ? tt('toast.level.' + e.level + (e.level === 3 && e.across === false ? 'near' : ''))
           : e.added ? tt('toast.level.n', { n: e.level, shop: tt('svc.' + e.added) }) : tt('toast.levelPlain', { n: e.level });
         this.toast(this.g.s.sandbox ? base : `${base} ${tt('toast.bonus', { n: 150 })}`, 6500);
         this.hasProgress = true;
@@ -369,6 +370,10 @@ export class App {
     if (st.noDoor) li.push(['warn', t(st.noDoor === 1 ? 'warn.noDoor1' : 'warn.noDoorN', { n: st.noDoor })]);
     if (st.lost) li.push(['warn', t(st.lost === 1 ? 'warn.lost1' : 'warn.lostN', { n: st.lost })]);
     if (st.gate && st.gate.door < 0 && (S.level >= 2 || st.emptyShops)) li.push(['warn', t('warn.gate')]);
+    if (st.shopsNoTruck.length) {
+      const names = [...new Set(st.shopsNoTruck.map((x) => tt('svc.' + x.t)))];
+      li.push(['warn', t(names.length > 1 ? 'warn.truckN' : 'warn.truck1', { shops: names.join(', ') })]);
+    }
     if (st.emptyShops) li.push(['warn', t(st.emptyShops === 1 ? 'warn.empty1' : 'warn.emptyN', { n: st.emptyShops })]);
     if (S.mood < 45) li.push(['warn', t('warn.mood')]);
     li.push(['', t(S.sandbox ? 'hint.sandbox' : 'hint.' + Math.min(5, S.level))]);
@@ -433,7 +438,8 @@ export class App {
       case 'tree':
         return S.ter[i] === TER.GRASS && !S.road[i] ? tt('tip.tree', { n: c(COST.tree) }) : '';
       case 'erase':
-        return S.road[i] || S.ter[i] === TER.TREE ? tt('tip.erase') : '';
+        if (S.ter[i] === TER.TREE && !S.road[i]) return tt('tip.clearTree', { n: c(COST.clearTree) });
+        return S.road[i] ? tt('tip.erase') : '';
     }
     return '';
   }

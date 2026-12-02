@@ -145,6 +145,11 @@ const de: Dict = {
   'err.title': 'Hoppla, da ist etwas schiefgelaufen', 'err.text': 'Dein Dorf ist gespeichert. Lade die Seite neu, dann geht es weiter.',
   'err.reload': 'Neu laden', 'err.details': 'Details',
   'a11y.canvas': 'Karte von {town}. Werkzeuge mit den Tasten 1 bis 6 wählen.',
+  // core
+  'toast.level.3near': 'Stufe 3: Brücken und Hauptstrassen sind freigeschaltet. Ein Hofladen hat eröffnet.',
+  'tip.clearTree': 'Baum fällen · CHF {n}',
+  'warn.truck1': '{shops} bekommt keine Ware: Die Strasse führt nicht zum Ortseingang.',
+  'warn.truckN': '{shops} bekommen keine Ware: Ihre Strassen führen nicht zum Ortseingang.',
 };
 
 const en: Dict = {
@@ -291,6 +296,11 @@ const en: Dict = {
   'err.title': 'Oops, something went wrong', 'err.text': 'Your village is saved. Reload the page to carry on.',
   'err.reload': 'Reload', 'err.details': 'Details',
   'a11y.canvas': 'Map of {town}. Choose tools with keys 1 to 6.',
+  // core
+  'toast.level.3near': 'Level 3: bridges and main roads unlocked. A farm shop has opened.',
+  'tip.clearTree': 'Clear tree · CHF {n}',
+  'warn.truck1': '{shops} gets no goods: its road doesn’t lead to the town entrance.',
+  'warn.truckN': '{shops} get no goods: their roads don’t lead to the town entrance.',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };

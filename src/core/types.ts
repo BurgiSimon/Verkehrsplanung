@@ -36,6 +36,8 @@ export interface Building {
   vis: number;
   trucks: number;
   dispatchT: number;
+  /** Shops: sim time when the last van was sent here (fair dispatch). */
+  vanT: number;
 }
 
 export interface DayStat {
@@ -47,8 +49,17 @@ export interface DayStat {
   mood: number;
 }
 
+/** Running totals of the current day (saved, so a reload does not lose them). */
+export interface TodayStat {
+  day: number;
+  trips: number;
+  time: number;
+  deliveries: number;
+}
+
 export interface Stats {
   days: DayStat[];
+  today: TodayStat;
   deliveries: number;
   trees: number;
   bridges: number;
@@ -89,6 +100,8 @@ export interface GameState {
   achievements: Record<string, number>;
   /** Tutorial step, or -1 when done/skipped. */
   tutorial: number;
+  /** Starter street tiles the town got for free: removing them gives no refund. */
+  freeRoads: number[];
 }
 
 export type VehicleState = 'pend' | 'drive' | 'park';
@@ -155,7 +168,7 @@ export type GameEvent =
   | { type: 'coin'; x: number; y: number; pay: number }
   | { type: 'puff'; x: number; y: number; color: string }
   | { type: 'invalidate'; tiles: number[] | null }
-  | { type: 'level'; level: number; added: ServiceType | null }
+  | { type: 'level'; level: number; added: ServiceType | null; across?: boolean }
   | { type: 'achievement'; id: string }
   | { type: 'season'; season: number }
   | { type: 'day'; day: number };

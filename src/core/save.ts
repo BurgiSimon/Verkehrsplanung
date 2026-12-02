@@ -1,8 +1,8 @@
 import {
-  LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, MAP_SIZES, SERVICE_TYPES, STOCK_MAX, STOCK_START,
+  LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, MAP_SIZES, MAX_HOUSES, SERVICES, SERVICE_TYPES, STOCK_MAX, STOCK_START, TER, tripsForLevel,
   type BuildingType, type MapSize, type MapType,
 } from './constants';
-import { SAVE_VERSION, emptyStats, makeBuilding } from './game';
+import { MAX_LEVEL, SAVE_VERSION, emptyStats, makeBuilding } from './game';
 import type { GameState, Stats } from './types';
 
 export const SAVE_KEY = 'kreiselglueck:save:v2';
@@ -36,6 +36,7 @@ const num = (v: unknown, lo: number, hi: number, fallback?: number): number => {
   throw new SaveError('number');
 };
 const str = (v: unknown, max: number, fallback = ''): string => (typeof v === 'string' ? v.slice(0, max) : fallback);
+const color = (v: unknown, fallback: string): string => (typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v) ? v : fallback);
 
 export function serialize(s: GameState): Record<string, unknown> {
   return {
@@ -44,7 +45,7 @@ export function serialize(s: GameState): Record<string, unknown> {
     lightA: toB64(s.lightA), lightB: toB64(s.lightB),
     b: s.b.map((b) => ({ x: b.x, y: b.y, t: b.t, c: b.c, n: b.n, door: b.door, stock: b.stock, visits: b.visits, deliveries: b.deliveries, log: b.log })),
     money: s.money, earned: s.earned, trips: s.trips, level: s.level, mood: s.mood, time: s.time, sandbox: s.sandbox,
-    hT: s.hT, stats: s.stats, achievements: s.achievements, tutorial: s.tutorial,
+    hT: s.hT, stats: s.stats, achievements: s.achievements, tutorial: s.tutorial, freeRoads: s.freeRoads,
   };
 }
 
@@ -61,6 +62,11 @@ function readStats(o: unknown): Stats {
       return { day: num(x.day, 0, 1e6, 0), trips: num(x.trips, 0, 1e6, 0), time: num(x.time, 0, 1e9, 0), deliveries: num(x.deliveries, 0, 1e6, 0), mood: num(x.mood, 0, 100, 50) };
     });
   }
+  // today's running totals (optional; older saves have none)
+  if (r.today && typeof r.today === 'object') {
+    const x = r.today as Record<string, unknown>;
+    e.today = { day: num(x.day, 0, 1e7, 0) | 0, trips: num(x.trips, 0, 1e6, 0) | 0, time: num(x.time, 0, 1e9, 0), deliveries: num(x.deliveries, 0, 1e6, 0) | 0 };
+  }
   return e;
 }
 
@@ -75,6 +81,8 @@ export function deserialize(raw: unknown): GameState {
   const o = raw as Record<string, unknown>;
   const cols = num(o.cols, 4, 80), rows = num(o.rows, 4, 80);
   if (!Number.isInteger(cols) || !Number.isInteger(rows)) throw new SaveError('grid');
+  // never bigger than the largest map the game makes (either orientation)
+  if (Math.max(cols, rows) > MAP_SIZES.L[0] || Math.min(cols, rows) > MAP_SIZES.L[1]) throw new SaveError('grid size');
   const N = cols * rows;
   const legacy = o.v === 1;
   if (!legacy && o.v !== SAVE_VERSION) throw new SaveError('version');
@@ -127,9 +135,18 @@ export function deserialize(raw: unknown): GameState {
     }
   }
 
+  // a level never runs ahead of the hearts, and the hearts never ahead of the level:
+  // otherwise the first trip would trigger thousands of level-ups at once
+  const level = num(o.level, 1, MAX_LEVEL, 1) | 0;
+  const tripsIn = num(o.trips, 0, 1e9, 0) | 0;
+  const trips = level >= MAX_LEVEL ? tripsIn : Math.min(tripsIn, tripsForLevel(level + 1) - 1);
+
   if (!Array.isArray(o.b)) throw new SaveError('buildings');
   const seen = new Set<number>();
   const b = [];
+  // the game itself never makes more: one entrance, MAX_HOUSES homes, about one shop per level
+  const cap = { house: MAX_HOUSES.L, gate: 1, shop: level + 3 };
+  let nHouse = 0, nGate = 0, nShop = 0;
   for (const q of o.b) {
     if (!q || typeof q !== 'object') continue;
     const r = q as Record<string, unknown>;
@@ -138,10 +155,13 @@ export function deserialize(raw: unknown): GameState {
     if (!BUILDING_TYPES.includes(t) || !Number.isInteger(x) || !Number.isInteger(y)) continue;
     const i = y * cols + x;
     if (seen.has(i)) continue;
+    if (t === 'house' ? nHouse >= cap.house : t === 'gate' ? nGate >= cap.gate : nShop >= cap.shop) continue;
+    if (t === 'house') nHouse++; else if (t === 'gate') nGate++; else nShop++;
     seen.add(i);
     road[i] = 0;
     conn[i] = 0;
-    const nb = makeBuilding(b.length, x, y, t, str(r.c, 9, '#d9503f'), str(r.n, 24));
+    const fallback = t === 'house' ? '#d9503f' : t === 'gate' ? '#2f6fb5' : SERVICES[t].color;
+    const nb = makeBuilding(b.length, x, y, t, color(r.c, fallback), str(r.n, 24));
     nb.door = num(r.door, -1, 3, -1) | 0;
     nb.stock = legacy ? (t === 'house' || t === 'gate' ? 0 : STOCK_START) : num(r.stock, 0, STOCK_MAX, 0);
     nb.visits = num(r.visits, 0, 1e9, 0);
@@ -167,18 +187,22 @@ export function deserialize(raw: unknown): GameState {
   const startRaw = Array.isArray(o.start) ? o.start : [0, 0];
   const achievements: Record<string, number> = {};
   if (o.achievements && typeof o.achievements === 'object') {
-    for (const [k, v] of Object.entries(o.achievements as Record<string, unknown>)) achievements[k.slice(0, 32)] = num(v, 1, 1e6, 1);
+    for (const [k, v] of Object.entries(o.achievements as Record<string, unknown>).slice(0, 64)) achievements[k.slice(0, 32)] = num(v, 1, 1e6, 1);
   }
+  // starter street tiles that give no refund (optional; older saves have none)
+  const freeRoads = Array.isArray(o.freeRoads)
+    ? [...new Set(o.freeRoads.slice(0, 16))].filter((i): i is number => Number.isInteger(i) && i >= 0 && i < N && road[i] > 0 && ter[i] !== TER.WATER)
+    : [];
   return {
     v: SAVE_VERSION, cols, rows, seed: num(o.seed, 1, 2147483646, 1), town: str(o.town, 28, 'Mattenwil') || 'Mattenwil',
     mapType: MAP_TYPES.includes(o.mapType as MapType) ? (o.mapType as MapType) : 'river',
     size: legacy ? sizeFor(cols, rows) : (['S', 'M', 'L'].includes(o.size as string) ? (o.size as MapSize) : sizeFor(cols, rows)),
     start: [num(startRaw[0], 0, cols - 1, 0) | 0, num(startRaw[1], 0, rows - 1, 0) | 0],
     ter, road, conn, kind, lightA, lightB, b,
-    money: num(o.money, -1e9, 1e9, 0), earned: num(o.earned, 0, 1e9, 0), trips: num(o.trips, 0, 1e9, 0) | 0,
-    level: num(o.level, 1, 999, 1) | 0, mood: num(o.mood, 0, 100, 70), time: num(o.time, 0, 1e9, 0),
+    money: num(o.money, -1e9, 1e9, 0), earned: num(o.earned, 0, 1e9, 0), trips,
+    level, mood: num(o.mood, 0, 100, 70), time: num(o.time, 0, 1e9, 0),
     sandbox: o.sandbox === true, hT: num(o.hT, 0, 100, 10), stats: readStats(o.stats), achievements,
-    tutorial: legacy ? -1 : num(o.tutorial, -1, 50, -1) | 0,
+    tutorial: legacy ? -1 : num(o.tutorial, -1, 50, -1) | 0, freeRoads,
   };
 }
 

@@ -28,7 +28,8 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'night', target: 10, value: (g) => g.s.stats.nightTrips },
   { id: 'families', target: 30, value: houses },
   { id: 'happy', target: 1, value: (g) => (g.s.mood >= 90 && houses(g) >= 25 ? 1 : 0) },
-  { id: 'seasons', target: 4, value: (g) => Math.min(4, Math.floor((g.dayN() - 1) / SEASON_DAYS) + 1) },
+  // seasons completed: the badge comes after a whole year, when all four have passed
+  { id: 'seasons', target: 4, value: (g) => Math.min(4, Math.floor((g.dayN() - 1) / SEASON_DAYS)) },
   { id: 'level5', target: 5, value: (g) => g.s.level },
   { id: 'level10', target: 10, value: (g) => g.s.level },
 ];
