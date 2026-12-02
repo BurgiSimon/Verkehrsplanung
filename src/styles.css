@@ -134,8 +134,10 @@ dialog{border:1px solid var(--line);border-radius:20px;background:var(--panel);c
 dialog::backdrop{background:rgba(14,26,16,.42)}
 /* start-up dialog: shown without showModal() (no focus move); the page behind is inert */
 dialog.nm{position:fixed;inset:0;margin:auto;z-index:30;overflow:auto}
-#scrim{position:fixed;inset:0;background:rgba(14,26,16,.42);z-index:25}
-dialog .dlg{--px:clamp(20px,4vw,30px);--py:clamp(20px,4vw,30px);padding:0 var(--px) var(--py);display:grid;gap:16px}
+/* a pinch on the dimmed area must not zoom the page: every surface of the game blocks page zoom, so nothing could undo it */
+#scrim{position:fixed;inset:0;background:rgba(14,26,16,.42);z-index:25;touch-action:none}
+/* --toasts: room for the toasts over the dialog's bottom edge, so its last buttons can scroll clear of them */
+dialog .dlg{--px:clamp(20px,4vw,30px);--py:clamp(20px,4vw,30px);padding:0 var(--px) calc(var(--py) + var(--toasts,0px));display:grid;gap:16px}
 dialog .dh{position:sticky;top:0;z-index:2;display:flex;align-items:flex-start;gap:8px;margin:0 calc(-1 * var(--px));padding:var(--py) 14px 4px var(--px);background:var(--panel);transition:box-shadow .2s}
 /* no × (the «open in another tab» notice): the title keeps the body's right margin */
 dialog .dh:not(:has(.x)){padding-right:var(--px)}
@@ -336,6 +338,13 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   #stage.insp #tutorial:not(.open){bottom:8px}
   dialog{max-height:calc(100% - 12px)}
   dialog .dlg{gap:12px;--py:16px;--px:20px}
+  /* a slimmer title bar and start page; the menu's main button stays in view while the page scrolls */
+  dialog h2,dialog h2.sm{font-size:24px}
+  .lead{font-size:15px}
+  .how{gap:8px}
+  .how li{font-size:14px;grid-template-columns:28px minmax(0,1fr);gap:10px}
+  .how svg{width:28px;height:28px}
+  dialog .dlg>[data-primary]{position:sticky;bottom:12px;z-index:2;box-shadow:0 -8px 16px 4px var(--panel)}
 }
 /* small landscape phones: the trip count (also in the goals summary), the logo, then the sound button (also in the settings)
    make room for the status chips. The logo is only hidden visually: it stays the page heading for screen readers. */
@@ -347,7 +356,8 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   #stage.insp #tutorial:not(.open){left:var(--pl);transform:none;width:auto;padding:0;border-radius:22px;display:block}
   #stage.insp #tutorial:not(.open)>*{display:none}
   #stage.insp #tutorial:not(.open)>.tut-pill{display:flex}
-  #stage.insp #tutorial.open{z-index:4}
+  /* panels the player just opened stay above the toasts, which only pass by */
+  #stage.insp #tutorial.open,#goals[open]{z-index:5}
   #stage.insp #tutorial.open .tut-min{display:grid}
 }
 @media(prefers-reduced-motion:reduce){.toast,.meter i,.switch,.switch::after,dialog .dh{transition:none}}

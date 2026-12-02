@@ -1,4 +1,4 @@
-import { KIND, ROAD, T, TER, type Tool } from '../core/constants';
+import { COST, KIND, ROAD, T, TER, type Tool } from '../core/constants';
 import type { Vehicle } from '../core/types';
 import type { App } from './app';
 import { money, tt } from './i18n';
@@ -9,6 +9,10 @@ interface EditDrag {
   tool: Tool; last: number; before: number; money: number; t0: number; moved: boolean; inspectTile: number; car: Vehicle | null; pushed: boolean;
   /** Touch tap while the inspector is open: build here only once the finger really drags. */
   deferred: number;
+  /** The tile the gesture started on. */
+  start: number;
+  /** The town could not pay for clearing a tree on the way. */
+  short: boolean;
 }
 
 const PAN_KEYS: Record<string, [number, number]> = {
@@ -79,15 +83,20 @@ export class Input {
     return best;
   }
 
-  /** A tap on the map with a finger: is there a car to inspect instead of building? */
-  private touchCar(x: number, y: number, i: number, tool: Tool): Vehicle | null {
+  /**
+   * A click or tap on the map: is there a car to inspect instead of building? Only where the tool
+   * would build nothing anyway, so a car driving by never takes the place of a road, an upgrade,
+   * a roundabout or lights.
+   */
+  private pickCar(x: number, y: number, i: number, tool: Tool, touch: boolean): Vehicle | null {
     const g = this.app.g, S = g.s;
     if (i < 0 || !S.road[i]) return null;
-    // only where the tap would not build anything anyway
-    const idle = tool === 'tree' || ((tool === 'road' || tool === 'main') && g.roadPrice(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL) === 0);
+    const idle = tool === 'tree'
+      || ((tool === 'road' || tool === 'main') && g.roadPrice(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL) === 0)
+      || ((tool === 'kreisel' || tool === 'ampel') && g.deg(i) < 3);
     if (!idle) return null;
     // fingers are less exact than a mouse, but junction tiles stay easy to inspect
-    const r = S.kind[i] === KIND.PLAIN ? Math.max(9, Math.min(24, 18 / this.app.cam.s)) : 9;
+    const r = touch && S.kind[i] === KIND.PLAIN ? Math.max(9, Math.min(24, 18 / this.app.cam.s)) : 9;
     return this.carAt(x, y, r);
   }
 
@@ -130,9 +139,9 @@ export class Input {
     if (e.button === 2) { this.mode = 'rclick'; return; }
     if (e.button !== 0) return;
     const i = this.tileAt(x, y), g = app.g, tool = app.tool, touch = e.pointerType !== 'mouse';
-    const car = touch ? this.touchCar(x, y, i, tool) : this.carAt(x, y);
+    const car = this.pickCar(x, y, i, tool, touch);
     this.mode = 'edit';
-    const d: EditDrag = { tool, last: -1, before: g.editN, money: g.s.money, t0: performance.now(), moved: false, inspectTile: -1, car, pushed: false, deferred: -1 };
+    const d: EditDrag = { tool, last: -1, before: g.editN, money: g.s.money, t0: performance.now(), moved: false, inspectTile: -1, car, pushed: false, deferred: -1, start: i, short: false };
     this.drag = d;
     if (i < 0) return;
     if (!g.unlocked(tool)) { app.setTool(tool); this.mode = 'none'; this.drag = null; return; }
@@ -157,7 +166,7 @@ export class Input {
       if (g.placeRoad(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) d.last = i;
     } else {
       this.ensureUndo(d);
-      this.apply(tool, i);
+      this.apply(d, i);
       d.last = i;
     }
   }
@@ -188,10 +197,12 @@ export class Input {
     if (this.mode === 'edit') this.mode = 'none';
   }
 
-  private apply(tool: Tool, i: number): void {
-    const g = this.app.g;
-    if (tool === 'erase') g.erase(i);
-    else if (tool === 'tree') g.plant(i);
+  private apply(d: EditDrag, i: number): void {
+    const g = this.app.g, S = g.s;
+    if (d.tool === 'erase') {
+      const tree = S.ter[i] === TER.TREE && !S.road[i] && g.bld[i] < 0;
+      if (!g.erase(i) && tree) d.short = true;
+    } else if (d.tool === 'tree') g.plant(i);
   }
 
   private move(e: PointerEvent): void {
@@ -207,7 +218,8 @@ export class Input {
     }
     const i = this.tileAt(x, y);
     const mouse = e.pointerType === 'mouse';
-    const car = mouse && this.mode === 'none' ? this.carAt(x, y) : null;
+    // the same rule as a click: a car shows only where the tool would build nothing
+    const car = mouse && this.mode === 'none' ? this.pickCar(x, y, i, app.tool, false) : null;
     app.r.hoverCar = car;
     app.r.hover = (mouse || this.mode === 'edit') && i >= 0 && !app.dialogOpen ? { tile: i, tool: app.tool, ok: this.valid(i) } : null;
     if (this.mode === 'edit' && this.drag && p) {
@@ -229,14 +241,16 @@ export class Input {
     if (i < 0 || i === d.last || d.tool === 'kreisel' || d.tool === 'ampel') return;
     if (d.inspectTile >= 0 || d.car) {
       if (!d.moved) return;
-      // started on a building or car but kept dragging: build from here on
+      // started on a building or car but kept dragging: build from the start on, so the first
+      // step links back to it (nothing is built on a building tile itself)
       d.inspectTile = -1;
       d.car = null;
+      if (d.start >= 0 && d.start !== i) this.build(d, d.start);
     }
     this.ensureUndo(d);
     if (d.last < 0) {
       if (d.tool === 'road' || d.tool === 'main') { if (g.placeRoad(i, d.tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) d.last = i; }
-      else { this.apply(d.tool, i); d.last = i; }
+      else { this.apply(d, i); d.last = i; }
       return;
     }
     let u = d.last, guard = 0;
@@ -248,7 +262,7 @@ export class Input {
       if (d.tool === 'road' || d.tool === 'main') {
         if (!g.placeRoad(v, d.tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) break;
         g.link(u, v);
-      } else this.apply(d.tool, v);
+      } else this.apply(d, v);
       u = v;
     }
     d.last = u;
@@ -290,7 +304,10 @@ export class Input {
       // fingers get no price tooltip, so a tap also confirms what it cost
       if ((d.moved || (p && p.type !== 'mouse')) && g.editN !== d.before && !g.s.sandbox) {
         const spent = d.money - g.s.money;
-        if (spent > 0) app.toast(tt('toast.spent', { n: money(spent) }), 1200, 'low');
+        // the eraser says «tree cleared · − CHF 2» for each tree: after several, the total takes its place
+        // (unless the money ran out on the way: that note stays)
+        const total = d.tool === 'erase' && spent > COST.clearTree && !d.short;
+        if (spent > 0) app.toast(tt('toast.spent', { n: money(spent) }), 1200, total ? 'now' : 'low');
       }
     }
     this.drag = null;
@@ -333,7 +350,7 @@ export class Input {
       case 'main': return g.roadPrice(i, ROAD.MAIN) >= 0 && app.affordable(i);
       case 'kreisel': case 'ampel': return S.road[i] > 0 && g.deg(i) >= 3 && app.affordable(i);
       case 'tree': return S.ter[i] === TER.GRASS && !S.road[i] && g.bld[i] < 0 && app.affordable(i);
-      case 'erase': return S.road[i] > 0 || S.ter[i] === TER.TREE;
+      case 'erase': return S.road[i] > 0 || (S.ter[i] === TER.TREE && g.bld[i] < 0 && app.affordable(i));
     }
     return true;
   }
