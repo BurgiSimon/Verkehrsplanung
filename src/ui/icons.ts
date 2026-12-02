@@ -1,0 +1,59 @@
+const sv = (body: string, vb = 26) => `<svg viewBox="0 0 ${vb} ${vb}" aria-hidden="true" focusable="false">${body}</svg>`;
+const st = 'stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"';
+
+export const ICON = {
+  road: sv(`<path d="M8.5 2 5 24M17.5 2 21 24" ${st} stroke-width="2.2"/><path d="M13 4v3M13 11.5v3M13 19v3" ${st} stroke-width="2"/>`),
+  main: sv(`<path d="M7 2 3 24M19 2l4 22" ${st} stroke-width="2.4"/><path d="M10.4 3 9 23M15.6 3 17 23" ${st} stroke-width="1.2" stroke-dasharray="2.5 2.5"/>`),
+  kreisel: sv(`<circle cx="13" cy="13" r="7" ${st} stroke-width="2.4"/><circle cx="13" cy="13" r="2.4" fill="currentColor"/><path d="M13 1.5v4.5M13 20v4.5M1.5 13H6M20 13h4.5" ${st} stroke-width="2.2"/>`),
+  ampel: sv(`<rect x="8" y="1.5" width="10" height="20" rx="3.5" ${st} stroke-width="2"/><circle cx="13" cy="6.5" r="2" fill="#ff5a4a"/><circle cx="13" cy="11.5" r="2" fill="#ffb020"/><circle cx="13" cy="16.5" r="2" fill="#3ddc6a"/><path d="M13 21.5v3" ${st} stroke-width="2"/>`),
+  tree: sv(`<path d="M13 2 6.5 12.5h3.6L5 20h16l-5.1-7.5h3.6z" fill="currentColor"/><path d="M13 20v4.5" ${st} stroke-width="2.2"/>`),
+  erase: sv(`<path d="M4 17.5 14.5 7l6 6-7.5 7.5H7z" ${st} stroke-width="2.1"/><path d="M9.5 12l6 6M12 20.5h10" ${st} stroke-width="2.1"/>`),
+  undo: sv(`<path d="M9 6.5H4V1.5" ${st} stroke-width="2.1"/><path d="M4.6 6.5A9.5 9.5 0 1 1 6 19.5" ${st} stroke-width="2.1"/>`),
+  pause: sv('<rect x="6.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.5" y="5" width="4" height="14" rx="1.2" fill="currentColor"/>', 24),
+  play: sv('<path d="M8 5.5v13l11-6.5z" fill="currentColor"/>', 24),
+  soundOn: sv(`<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11" ${st} stroke-width="2"/>`, 24),
+  soundOff: sv(`<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" fill="currentColor"/><path d="M16 9.5l5 5M21 9.5l-5 5" ${st} stroke-width="2"/>`, 24),
+  menu: sv(`<path d="M5 7h14M5 12h14M5 17h14" ${st} stroke-width="2.2"/>`, 24),
+  heat: sv(`<path d="M3 17h5l3-8 3 11 3-6h4" ${st} stroke-width="2.2"/>`, 24),
+  zoomIn: sv(`<path d="M12 6v12M6 12h12" ${st} stroke-width="2.4"/>`, 24),
+  zoomOut: sv(`<path d="M6 12h12" ${st} stroke-width="2.4"/>`, 24),
+  fit: sv(`<path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" ${st} stroke-width="2.2"/>`, 24),
+  close: sv(`<path d="M6 6l12 12M18 6 6 18" ${st} stroke-width="2.2"/>`, 24),
+  sun: sv('<circle cx="12" cy="12" r="4.6" fill="#f4b400"/><g stroke="#f4b400" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.4M12 19.1v2.4M2.5 12h2.4M19.1 12h2.4M5.3 5.3l1.7 1.7M17 17l1.7 1.7M5.3 18.7 7 17M17 7l1.7-1.7"/></g>', 24),
+  moon: sv('<path d="M15.5 3.5a8.6 8.6 0 1 0 5 13.6 7 7 0 0 1-5-13.6z" fill="#8d9fe0"/>', 24),
+  coin: sv('<circle cx="12" cy="12" r="10" fill="#d52b1e"/><circle cx="12" cy="12" r="8.2" fill="none" stroke="#fff" stroke-opacity=".35"/><rect x="10.3" y="6.5" width="3.4" height="11" rx=".6" fill="#fff"/><rect x="6.5" y="10.3" width="11" height="3.4" rx=".6" fill="#fff"/>', 24),
+  heart: sv('<path d="M12 20.5c-6.4-4.2-8.8-7.4-8.8-10.4a4.4 4.4 0 0 1 8.8-1.3 4.4 4.4 0 0 1 8.8 1.3c0 3-2.4 6.2-8.8 10.4z" fill="#ef4b5f"/>', 24),
+};
+
+export function face(f: 'h' | 'n' | 's'): string {
+  const mouth = f === 'h' ? '<path d="M7.6 14q4.4 4.2 8.8 0"' : f === 'n' ? '<path d="M8.2 15.4h7.6"' : '<path d="M7.8 16.6q4.2-3.6 8.4 0"';
+  return sv(`<circle cx="12" cy="12" r="10" fill="#f4c542"/><circle cx="8.6" cy="10" r="1.4" fill="#3a2a10"/><circle cx="15.4" cy="10" r="1.4" fill="#3a2a10"/>${mouth} stroke="#3a2a10" stroke-width="1.8" fill="none" stroke-linecap="round"/>`, 24);
+}
+
+const BADGE_GLYPH: Record<string, string> = {
+  heart: '<path d="M20 29c-6.4-4.2-8.8-7.4-8.8-10.4a4.4 4.4 0 0 1 8.8-1.3 4.4 4.4 0 0 1 8.8 1.3c0 3-2.4 6.2-8.8 10.4z" fill="#fff"/>',
+  ring: '<circle cx="20" cy="20" r="7.5" fill="none" stroke="#fff" stroke-width="3"/><circle cx="20" cy="20" r="2.4" fill="#fff"/>',
+  bridge: '<path d="M9 25h22M11 25c2-7 16-7 18 0" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M14 20v5M20 18.5V25M26 20v5" stroke="#fff" stroke-width="2"/>',
+  road: '<path d="M16 10l-3 20M24 10l3 20" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><path d="M20 12v3M20 18v3M20 24v3" stroke="#fff" stroke-width="2" stroke-linecap="round"/>',
+  light: '<rect x="15.5" y="9" width="9" height="20" rx="3" fill="#fff"/><circle cx="20" cy="14" r="1.8" fill="#ff5a4a"/><circle cx="20" cy="19" r="1.8" fill="#ffb020"/><circle cx="20" cy="24" r="1.8" fill="#3ddc6a"/>',
+  truck: '<rect x="9" y="15" width="14" height="9" rx="1.5" fill="#fff"/><path d="M23 18h4l3 3v3h-7z" fill="#fff"/><circle cx="13" cy="26" r="2.2" fill="#fff"/><circle cx="26" cy="26" r="2.2" fill="#fff"/>',
+  tree: '<path d="M20 9l-6.5 10.5h3.6L12 27h16l-5.1-7.5h3.6z" fill="#fff"/>',
+  moon: '<path d="M23 11a9 9 0 1 0 6 14 7.4 7.4 0 0 1-6-14z" fill="#fff"/>',
+  house: '<path d="M10 20l10-9 10 9" fill="none" stroke="#fff" stroke-width="2.6" stroke-linejoin="round"/><rect x="13" y="19" width="14" height="10" fill="#fff"/>',
+  face: '<circle cx="16" cy="18" r="1.8" fill="#fff"/><circle cx="24" cy="18" r="1.8" fill="#fff"/><path d="M14 23q6 5.5 12 0" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>',
+  flake: '<path d="M20 10v20M11.3 15l17.4 10M11.3 25l17.4-10" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>',
+  star: '<path d="M20 9.5l3.2 6.6 7.2 1-5.2 5 1.3 7.2L20 25.9l-6.5 3.4 1.3-7.2-5.2-5 7.2-1z" fill="#fff"/>',
+};
+
+const BADGE_DEF: Record<string, [string, string]> = {
+  firstTrip: ['heart', '#ef4b5f'], trips100: ['heart', '#d5345c'], trips500: ['heart', '#a3214a'],
+  kreisel: ['ring', '#d52b1e'], kreisel5: ['ring', '#9b1c13'], bridge: ['bridge', '#a0714a'], main: ['road', '#4a505a'],
+  lights: ['light', '#3c4656'], delivery: ['truck', '#2f6fb5'], green: ['tree', '#3f8f4a'], night: ['moon', '#3b3f86'],
+  families: ['house', '#d9813f'], happy: ['face', '#e0a526'], seasons: ['flake', '#3f8fc4'], level5: ['star', '#8459a8'], level10: ['star', '#5b3a82'],
+};
+
+export function badge(id: string, unlocked: boolean): string {
+  const [glyph, col] = BADGE_DEF[id] ?? ['star', '#888'];
+  const fill = unlocked ? col : '#b9c2b8';
+  return `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="${fill}"/><circle cx="20" cy="20" r="15.5" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.2"/>${BADGE_GLYPH[glyph]}</svg>`;
+}

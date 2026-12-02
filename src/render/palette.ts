@@ -1,0 +1,29 @@
+export interface SeasonPalette {
+  g: [string, string];
+  edge: string;
+  tuft: string;
+  acc: string[];
+  leaf: string[];
+  water: string;
+  shore: string;
+  rock: string;
+}
+
+/** Spring, summer, autumn, winter. */
+export const PAL: SeasonPalette[] = [
+  { g: ['#97cf6f', '#8fc969'], edge: '#74ad55', tuft: 'rgba(52,110,40,.35)', acc: ['#f7b5cb', '#fff3a1', '#ffffff'], leaf: ['#82c65c', '#6fb64f'], water: '#4aa5de', shore: '#a5d9f2', rock: '#a7b39a' },
+  { g: ['#7dbd58', '#77b853'], edge: '#5f9d43', tuft: 'rgba(40,95,30,.35)', acc: ['#ffe066', '#ffffff'], leaf: ['#3f9542', '#4fa34b', '#5aa84a'], water: '#3d9ad8', shore: '#9ad1ef', rock: '#98a68c' },
+  { g: ['#b7bb62', '#b0b55d'], edge: '#949b4d', tuft: 'rgba(110,90,30,.35)', acc: ['#d98b3a', '#c25a2c'], leaf: ['#e68a2e', '#d4552f', '#ebb83c'], water: '#3f90c8', shore: '#a0cde8', rock: '#a3a38f' },
+  { g: ['#eef3f7', '#e9f0f4'], edge: '#cfdbe4', tuft: 'rgba(150,170,185,.45)', acc: ['#ffffff'], leaf: ['#9a7a5c'], water: '#9dcbe3', shore: '#dff1fa', rock: '#dfe6eb' },
+];
+
+export const ASPHALT = '#5a616c';
+export const ASPHALT_MAIN = '#474d57';
+export const SWISS_RED = '#d52b1e';
+export const SIGN_BLUE = '#2f6fb5';
+
+export function shade(hex: string, a: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const r = n >> 16, g = (n >> 8) & 255, b = n & 255, t = a < 0 ? 0 : 255, p = Math.abs(a);
+  return `rgb(${Math.round(r + (t - r) * p)},${Math.round(g + (t - g) * p)},${Math.round(b + (t - b) * p)})`;
+}

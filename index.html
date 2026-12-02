@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kreiselglück</title>
+<meta name="description" content="Kreiselglück ist ein gemütliches Verkehrsspiel: Bau einem Schweizer Dorf Strassen, Kreisel, Brücken und Ampeln, damit alle entspannt ans Ziel kommen.">
+<meta name="theme-color" content="#d52b1e">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Kreiselglück">
+<meta property="og:description" content="Ein gemütliches Verkehrsspiel im Browser: Strassen, Kreisel und Ampeln für ein Schweizer Dorf.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="./icons/og.png">
+<link rel="icon" href="./icons/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+<link rel="manifest" href="./manifest.webmanifest">
+</head>
+<body>
+<div id="app">
+  <header class="top">
+    <div class="brand"><h1>Kreiselglück</h1><span class="town" id="town"></span></div>
+    <div class="stats">
+      <button class="chip" id="c-time" type="button"><span id="i-clock"></span><b id="t-clock">07:30</b><span id="t-day" class="wide">Tag 1</span></button>
+      <div class="chip" id="c-money"><span id="i-coin"></span><b id="t-money">CHF 450</b></div>
+      <div class="chip mood" id="c-mood"><span id="i-face"></span><span class="meter"><i id="m-mood"></i></span></div>
+      <button class="chip lvl" id="c-level" type="button"><b id="t-level">Stufe 1</b><span class="meter wide"><i id="m-level"></i></span><span id="t-trips">0/12</span></button>
+    </div>
+    <div class="ctrl">
+      <button class="ib" id="b-pause" type="button"></button>
+      <button class="ib" id="b-speed" type="button">1×</button>
+      <button class="ib" id="b-heat" type="button" aria-pressed="false"></button>
+      <button class="ib" id="b-sound" type="button"></button>
+      <button class="ib" id="b-menu" type="button"></button>
+    </div>
+  </header>
+  <main id="stage">
+    <canvas id="cv" tabindex="0"></canvas>
+    <details id="goals"><summary id="g-sum">Stufe 1</summary><div id="g-body"></div></details>
+    <div class="zoom" id="zoom">
+      <button class="ib" id="b-zin" type="button"></button>
+      <button class="ib" id="b-zout" type="button"></button>
+      <button class="ib" id="b-fit" type="button"></button>
+    </div>
+    <aside id="inspector" class="panel" hidden aria-live="polite"></aside>
+    <div id="tutorial" class="panel" hidden></div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <div id="tip" aria-hidden="true"></div>
+  </main>
+  <nav id="tools" aria-label="Werkzeuge"><div class="row" id="tool-row"></div></nav>
+</div>
+<dialog id="dlg" aria-labelledby="dlg-title"></dialog>
+<div id="fatal" hidden></div>
+<noscript><p style="padding:24px;font:16px sans-serif">Kreiselglück braucht JavaScript.</p></noscript>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

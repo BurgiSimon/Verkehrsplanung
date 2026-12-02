@@ -1,0 +1,320 @@
+import { KIND, ROAD, T, TER, type Tool } from '../core/constants';
+import type { Vehicle } from '../core/types';
+import type { App } from './app';
+
+interface Ptr { x: number; y: number; sx: number; sy: number; type: string }
+
+interface EditDrag { tool: Tool; last: number; before: number; money: number; t0: number; moved: boolean; inspectTile: number; car: Vehicle | null }
+
+const PAN_KEYS: Record<string, [number, number]> = {
+  ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
+  a: [1, 0], d: [-1, 0], w: [0, 1], s: [0, -1],
+};
+
+/** Pointer, touch and keyboard handling: building with tools, camera gestures, shortcuts. */
+export class Input {
+  cameraMoved = false;
+  private ptrs = new Map<number, Ptr>();
+  private mode: 'none' | 'edit' | 'pan' | 'rclick' | 'pinch' = 'none';
+  private drag: EditDrag | null = null;
+  private pinch: { d: number; cx: number; cy: number } | null = null;
+  private keys = new Set<string>();
+  private spaceDown = false;
+  private spaceUsed = false;
+
+  constructor(private app: App, private cv: HTMLCanvasElement) {
+    cv.addEventListener('contextmenu', (e) => e.preventDefault());
+    cv.addEventListener('pointerdown', (e) => this.down(e));
+    cv.addEventListener('pointermove', (e) => this.move(e));
+    cv.addEventListener('pointerup', (e) => this.up(e));
+    cv.addEventListener('pointercancel', (e) => this.up(e, true));
+    cv.addEventListener('pointerleave', () => { if (this.mode === 'none') { this.app.r.hover = null; this.app.r.hoverCar = null; this.hideTip(); } });
+    cv.addEventListener('wheel', (e) => this.wheel(e), { passive: false });
+    addEventListener('keydown', (e) => this.keydown(e));
+    addEventListener('keyup', (e) => this.keyup(e));
+    addEventListener('blur', () => { this.keys.clear(); this.spaceDown = false; });
+  }
+
+  private local(e: PointerEvent | WheelEvent): [number, number] {
+    const r = this.cv.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  }
+
+  private tileAt(px: number, py: number): number {
+    const g = this.app.g, [wx, wy] = this.app.cam.toWorld(px, py);
+    const x = Math.floor(wx / T), y = Math.floor(wy / T);
+    return g.inb(x, y) ? g.I(x, y) : -1;
+  }
+
+  private carAt(px: number, py: number): Vehicle | null {
+    const [wx, wy] = this.app.cam.toWorld(px, py);
+    let best: Vehicle | null = null, bd = 9;
+    for (const c of this.app.g.cars) {
+      if (c.dead || c.st !== 'drive') continue;
+      const d = Math.hypot(c.x - wx, c.y - wy);
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best;
+  }
+
+  // ------------------------------------------------------------------ pointer
+  private down(e: PointerEvent): void {
+    const app = this.app;
+    app.audio.unlock();
+    if (app.dialogOpen) return;
+    this.cv.focus({ preventScroll: true });
+    try { this.cv.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    const [x, y] = this.local(e);
+    this.ptrs.set(e.pointerId, { x, y, sx: x, sy: y, type: e.pointerType });
+    if (this.ptrs.size === 2) {
+      // second finger: switch to pinch, revert a fresh accidental edit
+      if (this.mode === 'edit' && this.drag) {
+        if (performance.now() - this.drag.t0 < 350 && app.g.editN !== this.drag.before) app.g.undo();
+        else if (app.g.editN === this.drag.before) app.g.dropUndo();
+      }
+      this.drag = null;
+      this.startPinch();
+      return;
+    }
+    if (this.ptrs.size > 2) return;
+    if (e.button === 1 || (e.button === 0 && this.spaceDown)) {
+      this.mode = 'pan';
+      this.spaceUsed = true;
+      this.cv.classList.add('pan');
+      return;
+    }
+    if (e.button === 2) { this.mode = 'rclick'; return; }
+    if (e.button !== 0) return;
+    const i = this.tileAt(x, y), g = app.g, tool = app.tool;
+    const car = e.pointerType === 'mouse' ? this.carAt(x, y) : null;
+    this.mode = 'edit';
+    this.drag = { tool, last: -1, before: g.editN, money: g.s.money, t0: performance.now(), moved: false, inspectTile: -1, car };
+    if (i < 0) return;
+    if (!g.unlocked(tool)) { app.setTool(tool); this.mode = 'none'; this.drag = null; return; }
+    const bi = g.bld[i];
+    if (car && tool !== 'erase') return; // a click on a car inspects it on release
+    if (bi >= 0 && tool !== 'erase') { this.drag.inspectTile = i; return; }
+    g.pushUndo();
+    if (tool === 'kreisel') {
+      if (g.s.kind[i] === KIND.ROUNDABOUT) this.drag.inspectTile = i;
+      else g.toggleKreisel(i);
+    } else if (tool === 'ampel') {
+      const r = g.placeLight(i);
+      if (r === 'exists') this.drag.inspectTile = i;
+      else if (r === 'ok') app.inspect({ kind: 'tile', i });
+    } else if (tool === 'road' || tool === 'main') {
+      if (g.placeRoad(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) this.drag.last = i;
+    } else {
+      this.apply(tool, i);
+      this.drag.last = i;
+    }
+  }
+
+  private apply(tool: Tool, i: number): void {
+    const g = this.app.g;
+    if (tool === 'erase') g.erase(i);
+    else if (tool === 'tree') g.plant(i);
+  }
+
+  private move(e: PointerEvent): void {
+    const app = this.app;
+    const [x, y] = this.local(e);
+    const p = this.ptrs.get(e.pointerId);
+    if (p) {
+      const dx = x - p.x, dy = y - p.y;
+      p.x = x; p.y = y;
+      if (this.mode === 'pan') { app.cam.pan(dx, dy); this.cameraMoved = true; }
+      else if (this.mode === 'rclick' && Math.hypot(x - p.sx, y - p.sy) > 6) { this.mode = 'pan'; this.cv.classList.add('pan'); }
+      else if (this.mode === 'pinch') { this.updatePinch(); return; }
+    }
+    const i = this.tileAt(x, y);
+    const mouse = e.pointerType === 'mouse';
+    const car = mouse && this.mode === 'none' ? this.carAt(x, y) : null;
+    app.r.hoverCar = car;
+    app.r.hover = (mouse || this.mode === 'edit') && i >= 0 && !app.dialogOpen ? { tile: i, tool: app.tool, ok: this.valid(i) } : null;
+    if (this.mode === 'edit' && this.drag && p) {
+      if (Math.hypot(x - p.sx, y - p.sy) > 6) this.drag.moved = true;
+      this.dragTo(i);
+    }
+    if (mouse) this.showTip(e, i, car);
+  }
+
+  private dragTo(i: number): void {
+    const d = this.drag!, g = this.app.g;
+    if (i < 0 || i === d.last || d.tool === 'kreisel' || d.tool === 'ampel') return;
+    if (d.inspectTile >= 0 || d.car) {
+      if (!d.moved) return;
+      // started on a building or car but kept dragging: build from here on
+      d.inspectTile = -1;
+      d.car = null;
+      g.pushUndo();
+    }
+    if (d.last < 0) {
+      if (d.tool === 'road' || d.tool === 'main') { if (g.placeRoad(i, d.tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) d.last = i; }
+      else { this.apply(d.tool, i); d.last = i; }
+      return;
+    }
+    let u = d.last, guard = 0;
+    while (u !== i && guard++ < 200) {
+      const C = g.s.cols, ux = u % C, uy = Math.floor(u / C), dx = (i % C) - ux, dy = Math.floor(i / C) - uy;
+      const dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 1 : 3) : dy > 0 ? 2 : 0;
+      const v = g.nb(u, dir);
+      if (v < 0) break;
+      if (d.tool === 'road' || d.tool === 'main') {
+        if (!g.placeRoad(v, d.tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) break;
+        g.link(u, v);
+      } else this.apply(d.tool, v);
+      u = v;
+    }
+    d.last = u;
+  }
+
+  private up(e: PointerEvent, cancel = false): void {
+    const app = this.app, g = app.g;
+    const p = this.ptrs.get(e.pointerId);
+    this.ptrs.delete(e.pointerId);
+    try { this.cv.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
+    if (this.mode === 'pinch') {
+      if (this.ptrs.size < 2) { this.mode = this.ptrs.size ? 'pan' : 'none'; this.pinch = null; }
+      else this.startPinch();
+      return;
+    }
+    if (this.mode === 'rclick' && p && !cancel) {
+      const i = this.tileAt(p.x, p.y);
+      if (i >= 0) {
+        g.pushUndo();
+        const before = g.editN;
+        g.erase(i);
+        if (g.editN === before) g.dropUndo();
+      }
+    }
+    if (this.mode === 'edit' && this.drag) {
+      const d = this.drag;
+      const clicked = !d.moved && !cancel;
+      if (clicked && d.car && !d.car.dead) app.inspect({ kind: 'car', car: d.car });
+      else if (clicked && d.inspectTile >= 0) {
+        const bi = g.bld[d.inspectTile];
+        app.inspect(bi >= 0 ? { kind: 'building', id: bi } : { kind: 'tile', i: d.inspectTile });
+      } else if (clicked && p) {
+        const i = this.tileAt(p.x, p.y);
+        if (i >= 0 && g.s.kind[i] !== KIND.PLAIN && g.editN === d.before && (app.tool === 'road' || app.tool === 'main' || app.tool === 'tree')) {
+          app.inspect({ kind: 'tile', i });
+        } else if (app.inspectorOpen() && g.editN === d.before) app.closeInspector();
+      }
+      if (g.editN === d.before && d.inspectTile < 0 && !d.car) g.dropUndo();
+      if (d.moved && g.editN !== d.before && !g.s.sandbox) {
+        const spent = d.money - g.s.money;
+        if (spent > 0) app.toast(`− CHF ${spent}`, 1200);
+      }
+    }
+    this.drag = null;
+    if (this.ptrs.size === 0) { this.mode = 'none'; this.cv.classList.remove('pan'); }
+    this.hideTip();
+  }
+
+  private startPinch(): void {
+    const [a, b] = [...this.ptrs.values()];
+    this.mode = 'pinch';
+    this.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), cx: (a.x + b.x) / 2, cy: (a.y + b.y) / 2 };
+  }
+
+  private updatePinch(): void {
+    if (!this.pinch || this.ptrs.size < 2) return;
+    const [a, b] = [...this.ptrs.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
+    const cam = this.app.cam;
+    cam.pan(cx - this.pinch.cx, cy - this.pinch.cy);
+    if (this.pinch.d > 10) cam.zoomAt(cx, cy, d / this.pinch.d);
+    this.pinch = { d, cx, cy };
+    this.cameraMoved = true;
+  }
+
+  private wheel(e: WheelEvent): void {
+    e.preventDefault();
+    if (this.app.dialogOpen) return;
+    const [x, y] = this.local(e);
+    if (e.shiftKey && !e.ctrlKey) { this.app.cam.pan(-e.deltaY, 0); this.cameraMoved = true; return; }
+    const unit = e.deltaMode === 1 ? 0.05 : e.deltaMode === 2 ? 0.5 : 0.0015;
+    this.app.cam.zoomAt(x, y, Math.exp(-e.deltaY * unit * (e.ctrlKey ? 4 : 1)));
+    this.cameraMoved = true;
+  }
+
+  private valid(i: number): boolean {
+    const g = this.app.g, S = g.s;
+    switch (this.app.tool) {
+      case 'road': return g.roadPrice(i, ROAD.LOCAL) >= 0;
+      case 'main': return g.roadPrice(i, ROAD.MAIN) >= 0;
+      case 'kreisel': case 'ampel': return S.road[i] > 0 && g.deg(i) >= 3;
+      case 'tree': return S.ter[i] === TER.GRASS && !S.road[i] && g.bld[i] < 0;
+      case 'erase': return S.road[i] > 0 || S.ter[i] === TER.TREE;
+    }
+    return true;
+  }
+
+  private showTip(e: PointerEvent, i: number, car: Vehicle | null): void {
+    const tip = document.getElementById('tip')!;
+    const spent = this.mode === 'edit' && this.drag && this.drag.moved && !this.app.g.s.sandbox ? this.drag.money - this.app.g.s.money : null;
+    const s = this.app.dialogOpen ? '' : this.app.tipFor(i, car, spent);
+    if (!s) { tip.style.display = 'none'; return; }
+    tip.textContent = s;
+    tip.style.display = 'block';
+    const r = this.cv.getBoundingClientRect();
+    const x = e.clientX - r.left + 16, y = e.clientY - r.top + 18;
+    tip.style.left = `${Math.max(4, Math.min(x, r.width - tip.offsetWidth - 8))}px`;
+    tip.style.top = `${Math.min(y, r.height - tip.offsetHeight - 8)}px`;
+  }
+
+  private hideTip(): void { document.getElementById('tip')!.style.display = 'none'; }
+
+  // ------------------------------------------------------------------ keyboard
+  private typing(e: KeyboardEvent): boolean {
+    const el = e.target as HTMLElement | null;
+    return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+  }
+
+  private keydown(e: KeyboardEvent): void {
+    const app = this.app;
+    if (this.typing(e)) return;
+    if (app.dialogOpen) return; // the dialog handles Escape natively
+    const k = e.key;
+    if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); app.g.undo(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (k === 'Escape') { if (app.inspectorOpen()) app.closeInspector(); else app.openMenu(); return; }
+    if (k === ' ') {
+      e.preventDefault();
+      if (!this.spaceDown) { this.spaceDown = true; this.spaceUsed = false; }
+      return;
+    }
+    const tools: Tool[] = ['road', 'main', 'kreisel', 'ampel', 'tree', 'erase'];
+    const n = '123456'.indexOf(k);
+    if (n >= 0) { app.setTool(tools[n]); return; }
+    if (k === 'v' || k === 'V') { app.toggleHeat(); return; }
+    if (k === '+' || k === '=') { app.zoomCenter(1.25); return; }
+    if (k === '-' || k === '_') { app.zoomCenter(0.8); return; }
+    if (k === '0') { app.cam.fit(); return; }
+    if (k === 'h' || k === '?') { app.openHelp(); return; }
+    const key = k.length === 1 ? k.toLowerCase() : k;
+    if (PAN_KEYS[key]) {
+      if (k.startsWith('Arrow') && document.activeElement && document.activeElement !== this.cv && document.activeElement !== document.body) return;
+      e.preventDefault();
+      this.keys.add(key);
+    }
+  }
+
+  private keyup(e: KeyboardEvent): void {
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    this.keys.delete(key);
+    if (e.key === ' ' && this.spaceDown) {
+      this.spaceDown = false;
+      if (!this.spaceUsed && !this.typing(e) && !this.app.dialogOpen) this.app.setPaused(!this.app.paused);
+    }
+  }
+
+  /** Continuous keyboard panning. */
+  update(dt: number): void {
+    if (!this.keys.size || this.app.dialogOpen) return;
+    let dx = 0, dy = 0;
+    for (const k of this.keys) { const v = PAN_KEYS[k]; if (v) { dx += v[0]; dy += v[1]; } }
+    if (dx || dy) { this.app.cam.pan(dx * 520 * dt, dy * 520 * dt); this.cameraMoved = true; }
+  }
+}
