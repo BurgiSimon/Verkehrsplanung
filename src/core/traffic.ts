@@ -5,6 +5,8 @@
  * Vehicles follow the vehicle ahead in their lane. Junction tiles (three or more connections,
  * roundabouts and traffic lights) must be entered with a grant, handed out first-come-first-served
  * with a position-aware conflict check, a "don't block the box" exit check and a one-tile lookahead.
+ * A grant also claims the next tile when that is a junction or a street with driveways, so two
+ * neighbouring tiles are crossed as one: nobody gets stuck in between waiting for the other.
  */
 import { KIND, LIGHT_CLEAR, LIGHT_DEFAULT, MAIN_SPEED, OPP, ROAD, T, TAU, VMAX } from './constants';
 import { CONFS, DEL, PN, PR, RR, TH, posAt, type LanePath } from './geometry';
@@ -94,6 +96,7 @@ function enterTile(g: Game, c: Vehicle, ri: number): void {
   c.len = c.path.len;
   c.grant = -1;
   c.reqT = -1;
+  if (c.claim !== c.route[ri + 1]) c.claim = -1;
   bag(g.occ, c.tile).push(c);
 }
 
@@ -114,6 +117,7 @@ function exitRoom(g: Game, n: number, eout: number, c: Vehicle, G: Vehicle[]): b
   let k = 1;
   for (const o of g.occ.get(n) ?? []) if (o.eout === eout) k++;
   for (const o of G) if (o !== c && o.geout === eout) k++;
+  for (const o of g.cl.get(n) ?? []) if (o !== c && o.ceout === eout) k++;
   const last = laneLast(g, m, OPP(eout), null);
   return !last || last.s > 13 * k + (c.vlen - 10) + 2;
 }
@@ -133,7 +137,12 @@ export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number,
       if (o !== c && o.eout === c.eout && o.grant !== n && o.len - o.s < c.len - c.s) return why('order', 2);
     }
   }
-  for (const o of G) if (o !== c && o.gein === ein) return why('grantedSameEntry', 2);
+  // a grant or claim held by a vehicle behind us in the same lane (e.g. left over from a ghost) must not hold us up
+  const atEntry = c.st === 'drive' && c.tile === g.nb(n, ein);
+  const behind = (o: Vehicle): boolean => atEntry && (o.st !== 'drive' || o.tile !== c.tile || o.s < c.s);
+  for (const o of G) if (o !== c && o.gein === ein && !behind(o)) return why('grantedSameEntry', 2);
+  const CL = g.cl.get(n) ?? [];
+  for (const o of CL) if (o !== c && o.cein === ein && !behind(o)) return why('claimedSameEntry', 2);
   if (!exitRoom(g, n, eout, c, G)) return why('exitRoom', 2);
   if (!look && g.s.kind[n] === KIND.LIGHT && phase(g, n) !== (ein & 1)) return why('red', 2);
   if (g.s.kind[n] === KIND.ROUNDABOUT) {
@@ -153,6 +162,8 @@ export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number,
     if (z >= 0 && o.s < z + 7) return why('conflictInside', busy);
   }
   for (const o of G) if (o !== c && o.gein >= 0 && CONFS[o.gein * 4 + o.geout][mv] >= 0) return why('conflictGranted', busy);
+  // a claim holder is already committed to cross; it never waits for us, so don't reserve against it
+  for (const o of CL) if (o !== c && CONFS[o.cein * 4 + o.ceout][mv] >= 0) return why('conflictClaimed', 2);
   if (drive) {
     // turning into or out of a driveway: wait for a gap in the street traffic
     const S = g.s;
@@ -169,6 +180,17 @@ export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number,
   }
   for (const b of blk) if (CONFS[b][mv] >= 0) return why('reserved', 2);
   return 0;
+}
+
+/** Would a vehicle crossing tile n with movement mv have to give way to someone turning or committed there? */
+function mustYield(g: Game, c: Vehicle, n: number, mv: number): boolean {
+  for (const o of g.occ.get(n) ?? []) {
+    const z = CONFS[o.ein * 4 + o.eout][mv];
+    if (o !== c && z >= 0 && o.s < z + 7) return true;
+  }
+  for (const o of g.gr.get(n) ?? []) if (o !== c && o.gein >= 0 && CONFS[o.gein * 4 + o.geout][mv] >= 0) return true;
+  for (const o of g.cl.get(n) ?? []) if (o !== c && CONFS[o.cein * 4 + o.ceout][mv] >= 0) return true;
+  return false;
 }
 
 /**
@@ -188,6 +210,7 @@ function tryDetour(g: Game, c: Vehicle, n: number, nein: number, neout: number):
   if (!best) return false;
   c.route = [...c.route.slice(0, c.ri + 2), ...best];
   c.detourT = g.s.time;
+  c.claim = -1; // it was taken for the old movement
   return true;
 }
 
@@ -198,10 +221,12 @@ export function step(g: Game, dt: number): void {
   S.time += dt;
   g.occ.clear();
   g.gr.clear();
+  g.cl.clear();
   for (const c of g.cars) {
     if (c.dead) continue;
     if (c.st === 'drive') bag(g.occ, c.tile).push(c);
     if (c.grant >= 0) bag(g.gr, c.grant).push(c);
+    if (c.claim >= 0) bag(g.cl, c.claim).push(c);
   }
   const reqs = new Map<number, Req[]>();
   const req = (n: number, c: Vehicle, ein: number, eout: number) => {
@@ -243,20 +268,15 @@ export function step(g: Game, dt: number): void {
       if (c.grant === n && c.stuck > 10 && !c.hold && c.s > c.len - 7) {
         // holding a grant without being able to move blocks others: give it back and queue again
         c.grant = -1;
+        c.claim = -1;
         c.reqT = S.time;
         c.stuck = 6;
       }
+      if (c.claim >= 0 && c.stuck > 10) c.claim = -1; // same for a claim that cannot be used
       c.red = adm && S.kind[n] === KIND.LIGHT && c.grant !== n && phase(g, n) !== (nein & 1);
-      if (rule === THROUGH && !(c.ghost > 0)) {
+      if (rule === THROUGH && !(c.ghost > 0) && mustYield(g, c, n, nein * 4 + neout)) {
         // street traffic has priority but never drives into a car that is already turning
-        const mv = nein * 4 + neout;
-        let yieldTo = false;
-        for (const o of g.occ.get(n) ?? []) {
-          const z = CONFS[o.ein * 4 + o.eout][mv];
-          if (z >= 0 && o.s < z + 7) { yieldTo = true; break; }
-        }
-        if (!yieldTo) for (const o of g.gr.get(n) ?? []) if (o !== c && o.gein >= 0 && CONFS[o.gein * 4 + o.geout][mv] >= 0) { yieldTo = true; break; }
-        if (yieldTo) lim = Math.min(lim, c.len - 5.5);
+        lim = Math.min(lim, c.len - 5.5);
       }
       if (adm && c.grant !== n) {
         if (c.ghost > 0) { c.grant = n; c.gein = nein; c.geout = neout; }
@@ -266,7 +286,8 @@ export function step(g: Game, dt: number): void {
             // leaving a roundabout: ask early and with priority so the ring never jams
             c.reqT = Math.min(c.reqT < 0 ? S.time : c.reqT, S.time - 60);
             req(n, c, nein, neout);
-          } else if (c.s > c.len - 18 && (!g.mustStop(n) || (c.s > c.len - 8 && c.v < 4))) {
+          } else if (c.s > c.len - 18 && (!g.mustStop(n) || c.claim === n || (c.s > c.len - 8 && c.v < 4))) {
+            // everyone stops briefly at a plain junction, except a claim holder: it stopped at the one before
             if (c.stuck > 8 && !c.hold && S.time - c.detourT > 6 && c.s > c.len - 7 && tryDetour(g, c, n, nein, neout)) {
               req(n, c, nein, eoutAt(g, c, c.ri + 1));
             } else req(n, c, nein, neout);
@@ -305,18 +326,27 @@ export function step(g: Game, dt: number): void {
   }
 
   // 2. hand out junction grants, oldest request first
+  const prevBlk = g.blk;
+  g.blk = new Map();
   for (const [n, list] of reqs) {
     list.sort((a, b) => a.c.reqT - b.c.reqT);
     const blk: number[] = [];
+    g.blk.set(n, blk);
     for (const r of list) {
-      let res = admit(g, r.c, n, r.ein, r.eout, blk);
+      // a vehicle that claimed this tile together with the previous junction goes first
+      let res = admit(g, r.c, n, r.ein, r.eout, r.c.claim === n ? [] : blk);
+      let claim = -1, cein = -1, ceout = -1;
       if (res === 0) {
-        // don't stop inside a junction if the next one is blocked
+        // don't stop inside a junction if the next tile would hold us up (including the reservations
+        // of vehicles that have waited there), and claim that tile along with this one;
+        // lights and roundabouts keep their own discipline
         const k = r.c.st === 'pend' ? 0 : r.c.ri + 1;
         if (k + 1 < r.c.route.length) {
           const m = r.c.route[k + 1];
-          const m2 = eoutAt(g, r.c, k + 1);
-          if (entryRule(g, m, OPP(r.eout), m2) === GRANT && admit(g, r.c, m, OPP(r.eout), m2, [], n, true) !== 0) res = 2;
+          const m2 = eoutAt(g, r.c, k + 1), rule = entryRule(g, m, OPP(r.eout), m2);
+          if (rule === GRANT && admit(g, r.c, m, OPP(r.eout), m2, prevBlk.get(m) ?? [], n, true) !== 0) res = 2;
+          else if (rule === THROUGH && mustYield(g, r.c, m, OPP(r.eout) * 4 + m2)) res = 2;
+          else if (rule !== FREE && S.kind[m] === KIND.PLAIN) { claim = m; cein = OPP(r.eout); ceout = m2; }
         }
       }
       if (res === 0) {
@@ -326,6 +356,12 @@ export function step(g: Game, dt: number): void {
           r.c.gein = r.ein;
           r.c.geout = r.eout;
           bag(g.gr, n).push(r.c);
+        }
+        if (claim >= 0) {
+          r.c.claim = claim;
+          r.c.cein = cein;
+          r.c.ceout = ceout;
+          bag(g.cl, claim).push(r.c);
         }
       } else if (res === 1 && S.time - r.c.reqT > 2 && !isDrivewayMove(g, n, r.ein, r.eout)) blk.push(r.ein * 4 + r.eout);
     }
@@ -374,6 +410,7 @@ export function netChanged(g: Game): void {
   for (const c of g.cars) {
     if (c.dead) continue;
     c.grant = -1;
+    c.claim = -1;
     c.reqT = -1;
     if (c.st === 'park') continue;
     const tgt = c.ph === 'out' ? c.dest : c.home;

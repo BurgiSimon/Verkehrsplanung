@@ -46,6 +46,10 @@ export class Game {
   cars: Vehicle[] = [];
   occ = new Map<number, Vehicle[]>();
   gr = new Map<number, Vehicle[]>();
+  /** Vehicles holding a claim on each tile (see Vehicle.claim). */
+  cl = new Map<number, Vehicle[]>();
+  /** Movements reserved by long-waiting vehicles at each junction during the last step (fairness). */
+  blk = new Map<number, number[]>();
   netDirty = false;
   /** Incremented on every player edit; used to detect no-op gestures. */
   editN = 0;
@@ -76,6 +80,8 @@ export class Game {
     this.cars = [];
     this.occ.clear();
     this.gr.clear();
+    this.cl.clear();
+    this.blk.clear();
     this.updateDoors();
     this.lastDay = this.dayN();
     this.lastSeason = this.season();
@@ -223,15 +229,33 @@ export class Game {
       if (b.t === 'gate') {
         const d = this.gateDir(b);
         b.door = ok(d) ? d : -1;
-      } else if (b.door < 0 || !ok(b.door)) {
-        b.door = -1;
+      } else {
+        // Pick the side with the calmest street. Houses move their driveway when a junction grows
+        // around it; shops keep theirs, since moving a busy destination reroutes the whole town.
+        let best = b.door >= 0 && ok(b.door) ? b.door : -1;
+        let bp = best < 0 ? Infinity : b.t === 'house' ? this.doorPenalty(this.I(b.x + DX[best], b.y + DY[best])) : -1;
         for (let k = 0; k < 4; k++) {
           const d = (b.id + k) % 4;
-          if (ok(d)) { b.door = d; break; }
+          if (!ok(d)) continue;
+          const p = this.doorPenalty(this.I(b.x + DX[d], b.y + DY[d]));
+          if (p < bp) { best = d; bp = p; }
         }
+        b.door = best;
       }
       if (b.door >= 0) this.drive[this.I(b.x + DX[b.door], b.y + DY[b.door])] |= 1 << OPP(b.door);
     }
+  }
+
+  /**
+   * How much a driveway on road tile i gets in the way of traffic: driveways on junctions
+   * (and right next to them) make cars turn in and out where the junction queues are,
+   * which is where gridlocks start.
+   */
+  private doorPenalty(i: number): number {
+    if (!this.s.conn[i]) return 3; // a lone road tile leads nowhere
+    if (this.mustStop(i)) return 2;
+    for (let d = 0; d < 4; d++) if ((this.s.conn[i] >> d) & 1 && this.mustStop(this.nb(i, d))) return 1;
+    return 0;
   }
 
   /** Adds a town entrance on the border if the map has none (used for migrated saves). */
@@ -495,7 +519,7 @@ export class Game {
     const c: Vehicle = {
       id: ++this.carId, kind, vlen: def.len, vspd: def.speed, home, dest, serv, st: 'pend', ph: 'out',
       route: p.route, sein: p.sein, fout: p.fout, tile: -1, ri: 0, ein: p.sein, eout: 0, path: PN[0], len: 0,
-      s: 0, v: 0, lim: 0, reqT: -1, pendT: 0, grant: -1, gein: -1, geout: -1, ghost: 0, stuck: 0, detourT: -99, red: false,
+      s: 0, v: 0, lim: 0, reqT: -1, pendT: 0, grant: -1, gein: -1, geout: -1, claim: -1, cein: -1, ceout: -1, ghost: 0, stuck: 0, detourT: -99, red: false,
       hold: false, tt: 0, ideal: (p.route.length * T) / VMAX + 1, t: 0, paid: false,
       color: kind === 'truck' ? '#f4f1e8' : home.c, x: home.x * T + T / 2, y: home.y * T + T / 2, ang: 0, dead: false,
     };
@@ -539,7 +563,7 @@ export class Game {
     if (!p) { this.poof(c, c.dest); return; }
     if (c.kind === 'car') c.dest.vis = Math.max(0, c.dest.vis - 1);
     Object.assign(c, {
-      st: 'pend', ph: 'back', route: p.route, sein: p.sein, fout: p.fout, reqT: -1, pendT: 0, grant: -1,
+      st: 'pend', ph: 'back', route: p.route, sein: p.sein, fout: p.fout, reqT: -1, pendT: 0, grant: -1, claim: -1,
       ideal: c.ideal + (p.route.length * T) / VMAX,
     });
   }

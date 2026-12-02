@@ -122,6 +122,10 @@ export interface Vehicle {
   grant: number;
   gein: number;
   geout: number;
+  /** Tile right after a granted junction that is reserved together with it, or -1 (and the movement there). */
+  claim: number;
+  cein: number;
+  ceout: number;
   ghost: number;
   stuck: number;
   /** Time of the last detour, to avoid flip-flopping. */
