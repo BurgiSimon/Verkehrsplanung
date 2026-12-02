@@ -43,29 +43,72 @@ export function tileCost(g: Game, v: number): number {
   return c;
 }
 
-export interface Dijkstra { dist: Float64Array; prev: Int32Array }
+/** Direction to the right of a heading. */
+const rightOf = (h: number): number => (h + 1) & 3;
 
-export function dijkstra(g: Game, src: number): Dijkstra {
-  const N = g.s.cols * g.s.rows;
+/** A street tile with driveways but no real junction: "right in, right out" applies there. */
+const isDrivewayStreet = (g: Game, u: number): boolean => g.s.kind[u] === KIND.PLAIN && g.rdeg(u) < 3 && g.deg(u) >= 3;
+
+/**
+ * May a vehicle that entered tile u through edge `ein` leave through road edge `d`?
+ * Junctions allow everything (their admission control sorts out conflicts). On streets,
+ * vehicles leave driveways turning right and only turn around at dead ends.
+ */
+export function moveOK(g: Game, u: number, ein: number, d: number): boolean {
+  const S = g.s;
+  if (S.kind[u] !== KIND.PLAIN || g.rdeg(u) >= 3) return true;
+  if (!((S.conn[u] >> ein) & 1)) {
+    if (g.deg(u) < 3) return true;
+    const r = rightOf(OPP(ein));
+    return d === r || !((S.conn[u] >> r) & 1);
+  }
+  if (d === ein) return g.rdeg(u) === 1;
+  return true;
+}
+
+/** May a vehicle that entered tile t through `ein` turn into the building on edge `fout`? */
+export function finalOK(g: Game, t: number, ein: number, fout: number): boolean {
+  if (!isDrivewayStreet(g, t)) return true;
+  const from = (fout + 1) & 3; // arriving from this edge makes the turn a right turn
+  return ein === from || !((g.s.conn[t] >> from) & 1);
+}
+
+export interface Search { dist: Float64Array; prev: Int32Array }
+
+/** Dijkstra over (tile, entry edge) states, starting on tile `src` entered through `ein`. */
+export function search(g: Game, src: number, ein: number): Search {
+  const N = g.s.cols * g.s.rows * 4;
   const dist = new Float64Array(N).fill(Infinity), prev = new Int32Array(N).fill(-1);
-  const h: HeapItem[] = [[0, src]];
-  dist[src] = 0;
+  const s0 = src * 4 + ein;
+  const h: HeapItem[] = [[0, s0]];
+  dist[s0] = 0;
   while (h.length) {
-    const [d, u] = hpop(h);
-    if (d > dist[u]) continue;
-    const m = g.s.conn[u];
+    const [d, st] = hpop(h);
+    if (d > dist[st]) continue;
+    const u = st >> 2, e = st & 3, m = g.s.conn[u];
     for (let k = 0; k < 4; k++) {
-      if (!((m >> k) & 1)) continue;
-      const v = u + DX[k] + DY[k] * g.s.cols, w = d + tileCost(g, v);
-      if (w < dist[v]) { dist[v] = w; prev[v] = u; hpush(h, [w, v]); }
+      if (!((m >> k) & 1) || !moveOK(g, u, e, k)) continue;
+      const v = u + DX[k] + DY[k] * g.s.cols, ns = v * 4 + OPP(k), w = d + tileCost(g, v);
+      if (w < dist[ns]) { dist[ns] = w; prev[ns] = st; hpush(h, [w, ns]); }
     }
   }
   return { dist, prev };
 }
 
-export function recon(prev: Int32Array, t: number): number[] {
+/** Best arrival state at tile t that can turn into a building on edge fout, or -1. */
+export function bestArrival(g: Game, S: Search, t: number, fout: number): number {
+  let best = -1, bd = Infinity;
+  for (let e = 0; e < 4; e++) {
+    const st = t * 4 + e, d = S.dist[st];
+    if (d < bd && finalOK(g, t, e, fout)) { bd = d; best = st; }
+  }
+  return best;
+}
+
+/** Tile sequence from the search start to state `st`. */
+export function tilesTo(S: Search, st: number): number[] {
   const p: number[] = [];
-  for (let u = t; u >= 0; u = prev[u]) p.push(u);
+  for (let u = st; u >= 0; u = S.prev[u]) p.push(u >> 2);
   return p.reverse();
 }
 
@@ -73,9 +116,11 @@ export interface Plan { route: number[]; sein: number; fout: number }
 
 export function plan(g: Game, from: Building, to: Building): Plan | null {
   if (from.door < 0 || to.door < 0) return null;
-  const t = g.doorT(to), D = dijkstra(g, g.doorT(from));
-  if (!isFinite(D.dist[t])) return null;
-  return { route: recon(D.prev, t), sein: OPP(from.door), fout: OPP(to.door) };
+  const sein = OPP(from.door), fout = OPP(to.door);
+  const S = search(g, g.doorT(from), sein);
+  const st = bestArrival(g, S, g.doorT(to), fout);
+  if (st < 0) return null;
+  return { route: tilesTo(S, st), sein, fout };
 }
 
 export interface TripPlan extends Plan { dest: Building }
@@ -83,13 +128,14 @@ export interface TripPlan extends Plan { dest: Building }
 /** Nearest reachable building of the given service (by travel cost). */
 export function planTrip(g: Game, h: Building, serv: ServiceType): TripPlan | null {
   if (h.door < 0) return null;
-  const D = dijkstra(g, g.doorT(h));
-  let best: Building | null = null, bd = Infinity;
+  const sein = OPP(h.door);
+  const S = search(g, g.doorT(h), sein);
+  let best: Building | null = null, bst = -1, bd = Infinity;
   for (const b of g.s.b) {
     if (b.t !== serv || b.door < 0) continue;
-    const d = D.dist[g.doorT(b)];
-    if (d < bd) { bd = d; best = b; }
+    const st = bestArrival(g, S, g.doorT(b), OPP(b.door));
+    if (st >= 0 && S.dist[st] < bd) { bd = S.dist[st]; best = b; bst = st; }
   }
   if (!best) return null;
-  return { route: recon(D.prev, g.doorT(best)), dest: best, sein: OPP(h.door), fout: OPP(best.door) };
+  return { route: tilesTo(S, bst), dest: best, sein, fout: OPP(best.door) };
 }

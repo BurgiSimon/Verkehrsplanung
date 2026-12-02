@@ -23,6 +23,7 @@ Inspiriert vom Verkehrsplaner-Spiel *Trafficity* (Onramp Games), mit eigener Spi
 
 - Häuser wünschen sich Fahrten zu Läden (Sprechblase). Eine Hin- und Rückfahrt bringt ein **Herz** und ein paar **Franken**.
 - Herzen bringen **Stufen**: Stufe 2 Kreisel und Café, Stufe 3 Brücken, Hauptstrassen und Hofladen, Stufe 4 Ampeln und Post, Stufe 5 Badi, Stufe 6 Bibliothek, danach weitere Filialen.
+- **Einfahrten:** Rechts rein, rechts raus; Durchgangsverkehr hat Vortritt.
 - **Kreuzungen:** An normalen Kreuzungen gilt Rechtsvortritt, alle halten kurz an. Im Kreisel haben Autos im Kreis Vortritt, der Verkehr fliesst ohne Halt. Ampeln haben einstellbare Grünphasen.
 - **Ware:** Läden verkaufen Ware. Lieferwagen kommen über den **Ortseingang** (blaues Ortsschild am Kartenrand). Ein leerer Laden verdient nichts.
 - **Stimmung:** Lange Fahrten und Wartezeiten drücken die Stimmung. Unter 40 % zieht niemand mehr zu. Bäume beim Haus helfen.
@@ -79,7 +80,7 @@ tests/e2e      Playwright
 
 Die Simulation läuft mit festem Zeitschritt (30 Hz) und ist unabhängig von der Bildrate. Sie meldet Ereignisse (Geräusche, Herzen, Meldungen, geänderte Felder) an die Oberfläche; der Kern kennt weder DOM noch Canvas.
 
-**Verkehrsmodell:** Jedes Strassenfeld wird auf einem vorberechneten Spurpfad befahren, gewählt nach Ein- und Ausfahrkante (Rechtsverkehr). Fahrzeuge halten Abstand zum Vordermann. Kreuzungsfelder brauchen eine Freigabe: Wer zuerst wartet, fährt zuerst, sofern kein kreuzendes Fahrzeug die Konfliktstelle noch vor sich hat, die Ausfahrt frei ist und die nächste Kreuzung nicht blockiert ist. Kreisel geben Fahrzeugen im Ring Vortritt. Falls sich trotzdem etwas verkeilt, fährt ein Fahrzeug nach 16 Sekunden halbtransparent weiter. Der Belastungstest in `tests/unit/sim.test.ts` prüft Durchsatz, Abstände und dass Kreisel schneller sind als Rechtsvortritt-Kreuzungen.
+**Verkehrsmodell:** Jedes Strassenfeld wird auf einem vorberechneten Spurpfad befahren, gewählt nach Ein- und Ausfahrkante (Rechtsverkehr). Fahrzeuge halten Abstand zum Vordermann. Auf Strassen mit Hauseinfahrten hat der Durchgangsverkehr Vortritt; Einfahrten werden nach dem Prinzip «rechts rein, rechts raus» genutzt, gewendet wird an Kreuzungen, in Kreiseln oder am Ende von Sackgassen (die Routensuche läuft dafür über Feld und Fahrtrichtung). Kreuzungsfelder brauchen eine Freigabe: Wer zuerst wartet, fährt zuerst, sofern kein kreuzendes Fahrzeug die Konfliktstelle noch vor sich hat, die Ausfahrt frei ist und die nächste Kreuzung nicht blockiert ist. Kreisel geben Fahrzeugen im Ring Vortritt. Falls sich trotzdem etwas verkeilt, fährt ein Fahrzeug nach 16 Sekunden halbtransparent weiter. Wer zu Hause keine Lücke findet, verschiebt die Fahrt, und bei schlechter Stimmung wird seltener gefahren. Der Belastungstest in `tests/unit/sim.test.ts` prüft Durchsatz, Abstände und dass Kreisel schneller sind als Rechtsvortritt-Kreuzungen.
 
 ## Speicherstände
 

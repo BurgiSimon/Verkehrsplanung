@@ -9,10 +9,29 @@
 import { KIND, LIGHT_CLEAR, LIGHT_DEFAULT, MAIN_SPEED, OPP, ROAD, T, TAU, VMAX } from './constants';
 import { CONFS, DEL, PN, PR, RR, TH, posAt, type LanePath } from './geometry';
 import type { Game } from './game';
-import { dijkstra, recon } from './routing';
+import { bestArrival, search, tilesTo } from './routing';
 import type { Vehicle } from './types';
 
 const gapOf = (a: Vehicle, b: Vehicle): number => (a.vlen + b.vlen) / 2 + 2.5;
+
+/** How a vehicle may enter tile n with a movement. */
+const FREE = 0, THROUGH = 1, GRANT = 2;
+type Rule = typeof FREE | typeof THROUGH | typeof GRANT;
+
+/**
+ * FREE: plain road, only follow the vehicle ahead.
+ * THROUGH: road-to-road on a street with driveways; has priority but yields to vehicles already turning.
+ * GRANT: junctions, roundabouts, lights, and turning into or out of a driveway.
+ */
+export function entryRule(g: Game, n: number, ein: number, eout: number): Rule {
+  if (g.s.kind[n] !== KIND.PLAIN || g.rdeg(n) >= 3) return GRANT;
+  if (g.deg(n) < 3) return FREE;
+  const road = g.s.conn[n];
+  return (road >> ein) & 1 && (road >> eout) & 1 ? THROUGH : GRANT;
+}
+
+const isDrivewayMove = (g: Game, n: number, ein: number, eout: number): boolean =>
+  g.s.kind[n] === KIND.PLAIN && g.rdeg(n) < 3 && !((g.s.conn[n] >> ein) & 1 && (g.s.conn[n] >> eout) & 1);
 
 /** Current green axis of a traffic light: 0 = north–south, 1 = east–west, -1 = all red. */
 export function phase(g: Game, i: number): number {
@@ -95,37 +114,56 @@ function exitRoom(g: Game, n: number, eout: number, c: Vehicle, G: Vehicle[]): b
   return !last || last.s > 13 * k + (c.vlen - 10) + 2;
 }
 
+/** Why the last admission check failed (diagnostics). */
+export let admitReason = '';
+const why = (r: string, v: 1 | 2): 1 | 2 => { admitReason = r; return v; };
+
 /** 0 = admitted, 1 = blocked by a conflicting vehicle, 2 = not ready (space, signal, order). */
-function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number, blk: number[], skip = -1, look = false): 0 | 1 | 2 {
+export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number, blk: number[], skip = -1, look = false): 0 | 1 | 2 {
   const G = g.gr.get(n) ?? [], O0 = g.occ.get(n) ?? [];
   const O = skip < 0 ? O0 : O0.filter((o) => !(o.ri < o.route.length - 1 && o.route[o.ri + 1] === skip));
   const ll = laneLast(g, n, ein, c);
-  if (ll && ll.s < gapOf(c, ll)) return 2;
+  if (ll && ll.s < gapOf(c, ll)) return why('lane', 2);
   if (!look && c.st === 'drive') {
     for (const o of g.occ.get(c.tile) ?? []) {
-      if (o !== c && o.eout === c.eout && o.grant !== n && o.len - o.s < c.len - c.s) return 2;
+      if (o !== c && o.eout === c.eout && o.grant !== n && o.len - o.s < c.len - c.s) return why('order', 2);
     }
   }
-  for (const o of G) if (o !== c && o.gein === ein) return 2;
-  if (!exitRoom(g, n, eout, c, G)) return 2;
-  if (!look && g.s.kind[n] === KIND.LIGHT && phase(g, n) !== (ein & 1)) return 2;
+  for (const o of G) if (o !== c && o.gein === ein) return why('grantedSameEntry', 2);
+  if (!exitRoom(g, n, eout, c, G)) return why('exitRoom', 2);
+  if (!look && g.s.kind[n] === KIND.LIGHT && phase(g, n) !== (ein & 1)) return why('red', 2);
   if (g.s.kind[n] === KIND.ROUNDABOUT) {
-    if (O.length + G.length >= 4) return 2;
+    if (O.length + G.length >= 4) return why('ringFull', 2);
     const cx = (n % g.s.cols) * T + T / 2, cy = Math.floor(n / g.s.cols) * T + T / 2, ti = TH[ein] - DEL;
     for (const o of O) {
       if (o.path.r0 === undefined || o.path.r1 === undefined || o.s < o.path.r0 - 1 || o.s >= o.path.r1) continue;
       const d = (((Math.atan2(o.y - cy, o.x - cx) - ti) % TAU) + TAU) % TAU;
-      if (d < 1.35 || d > TAU - 0.6) return 1;
+      if (d < 1.35 || d > TAU - 0.6) return why('ringGap', 1);
     }
     return 0;
   }
   const mv = ein * 4 + eout;
+  const drive = isDrivewayMove(g, n, ein, eout), busy = drive ? 2 : 1;
   for (const o of O) {
     const z = CONFS[o.ein * 4 + o.eout][mv];
-    if (z >= 0 && o.s < z + 7) return 1;
+    if (z >= 0 && o.s < z + 7) return why('conflictInside', busy);
   }
-  for (const o of G) if (o !== c && o.gein >= 0 && CONFS[o.gein * 4 + o.geout][mv] >= 0) return 1;
-  for (const b of blk) if (CONFS[b][mv] >= 0) return 2;
+  for (const o of G) if (o !== c && o.gein >= 0 && CONFS[o.gein * 4 + o.geout][mv] >= 0) return why('conflictGranted', busy);
+  if (drive) {
+    // turning into or out of a driveway: wait for a gap in the street traffic
+    const S = g.s;
+    for (let e = 0; e < 4; e++) {
+      if (!((S.conn[n] >> e) & 1)) continue;
+      const m = g.nb(n, e);
+      for (const o of g.occ.get(m) ?? []) {
+        if (o === c || o.ri >= o.route.length - 1 || o.route[o.ri + 1] !== n) continue;
+        if (o.len - o.s > 26 || (o.v < 2 && o.len - o.s < 7)) continue;
+        if (CONFS[e * 4 + eoutAt(g, o, o.ri + 1)][mv] >= 0) return why('gap', 2);
+      }
+    }
+    return 0;
+  }
+  for (const b of blk) if (CONFS[b][mv] >= 0) return why('reserved', 2);
   return 0;
 }
 
@@ -161,8 +199,8 @@ export function step(g: Game, dt: number): void {
     if (c.st === 'pend') {
       const n = c.route[0];
       c.pendT += dt;
-      if (c.pendT > 18) { launch(g, c); c.ghost = 3; S.stats.ghosts++; continue; }
-      if (g.needAdm(n)) req(n, c, c.sein, eoutAt(g, c, 0));
+      if (c.pendT > 60) { g.giveUp(c); continue; } // waiting at the door blocks nobody: postpone instead of forcing in
+      if (entryRule(g, n, c.sein, eoutAt(g, c, 0)) === GRANT) req(n, c, c.sein, eoutAt(g, c, 0));
       else {
         const ll = laneLast(g, n, c.sein, null);
         if (!ll || ll.s > gapOf(c, ll) + 1) launch(g, c);
@@ -176,18 +214,30 @@ export function step(g: Game, dt: number): void {
       if (o !== c && o.ein === c.ein && o.s > c.s && o.s - gapOf(c, o) < lim) { lim = o.s - gapOf(c, o); lead = o; }
     }
     if (c.ri < c.route.length - 1) {
-      const n = c.route[c.ri + 1], nein = OPP(c.eout), adm = g.needAdm(n);
+      const n = c.route[c.ri + 1], nein = OPP(c.eout), neout = eoutAt(g, c, c.ri + 1);
+      const rule = entryRule(g, n, nein, neout), adm = rule === GRANT;
       c.red = adm && S.kind[n] === KIND.LIGHT && c.grant !== n && phase(g, n) !== (nein & 1);
+      if (rule === THROUGH && !(c.ghost > 0)) {
+        // street traffic has priority but never drives into a car that is already turning
+        const mv = nein * 4 + neout;
+        let yieldTo = false;
+        for (const o of g.occ.get(n) ?? []) {
+          const z = CONFS[o.ein * 4 + o.eout][mv];
+          if (z >= 0 && o.s < z + 7) { yieldTo = true; break; }
+        }
+        if (!yieldTo) for (const o of g.gr.get(n) ?? []) if (o !== c && o.gein >= 0 && CONFS[o.gein * 4 + o.geout][mv] >= 0) { yieldTo = true; break; }
+        if (yieldTo) lim = Math.min(lim, c.len - 5.5);
+      }
       if (adm && c.grant !== n) {
-        if (c.ghost > 0) { c.grant = n; c.gein = nein; c.geout = eoutAt(g, c, c.ri + 1); }
+        if (c.ghost > 0) { c.grant = n; c.gein = nein; c.geout = neout; }
         else {
           lim = Math.min(lim, c.len - 5.5);
           if (S.kind[c.tile] === KIND.ROUNDABOUT) {
             // leaving a roundabout: ask early and with priority so the ring never jams
             c.reqT = Math.min(c.reqT < 0 ? S.time : c.reqT, S.time - 60);
-            req(n, c, nein, eoutAt(g, c, c.ri + 1));
+            req(n, c, nein, neout);
           } else if (c.s > c.len - 18 && (!g.mustStop(n) || (c.s > c.len - 8 && c.v < 4))) {
-            req(n, c, nein, eoutAt(g, c, c.ri + 1));
+            req(n, c, nein, neout);
           }
         }
       }
@@ -233,7 +283,8 @@ export function step(g: Game, dt: number): void {
         const k = r.c.st === 'pend' ? 0 : r.c.ri + 1;
         if (k + 1 < r.c.route.length) {
           const m = r.c.route[k + 1];
-          if (g.needAdm(m) && admit(g, r.c, m, OPP(r.eout), eoutAt(g, r.c, k + 1), [], n, true) !== 0) res = 2;
+          const m2 = eoutAt(g, r.c, k + 1);
+          if (entryRule(g, m, OPP(r.eout), m2) === GRANT && admit(g, r.c, m, OPP(r.eout), m2, [], n, true) !== 0) res = 2;
         }
       }
       if (res === 0) {
@@ -244,7 +295,7 @@ export function step(g: Game, dt: number): void {
           r.c.geout = r.eout;
           bag(g.gr, n).push(r.c);
         }
-      } else if (res === 1 && S.time - r.c.reqT > 2) blk.push(r.ein * 4 + r.eout);
+      } else if (res === 1 && S.time - r.c.reqT > 2 && !isDrivewayMove(g, n, r.ein, r.eout)) blk.push(r.ein * 4 + r.eout);
     }
   }
 
@@ -271,7 +322,7 @@ export function step(g: Game, dt: number): void {
     while (c.s >= c.len) {
       if (c.ri === c.route.length - 1) { g.arrive(c); break; }
       const n = c.route[c.ri + 1];
-      if (g.needAdm(n) && c.grant !== n && !(c.ghost > 0)) { c.s = c.len; break; }
+      if (c.grant !== n && !(c.ghost > 0) && entryRule(g, n, OPP(c.eout), eoutAt(g, c, c.ri + 1)) === GRANT) { c.s = c.len; break; }
       const rest = c.s - c.len;
       enterTile(g, c, c.ri + 1);
       c.s = rest;
@@ -306,9 +357,9 @@ export function netChanged(g: Game): void {
     if (c.ri === c.route.length - 1) continue;
     const n = g.nb(c.tile, c.eout);
     if (n < 0 || !g.s.road[n] || tgt.door < 0) { g.poof(c, c.home); continue; }
-    const D = dijkstra(g, n), t = g.doorT(tgt);
-    if (!isFinite(D.dist[t])) { g.poof(c, c.home); continue; }
-    c.route = [c.tile, ...recon(D.prev, t)];
+    const R = search(g, n, OPP(c.eout)), st = bestArrival(g, R, g.doorT(tgt), OPP(tgt.door));
+    if (st < 0) { g.poof(c, c.home); continue; }
+    c.route = [c.tile, ...tilesTo(R, st)];
     c.ri = 0;
     c.sein = c.ein;
     c.fout = OPP(tgt.door);

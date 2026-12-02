@@ -702,7 +702,7 @@ export class App {
   openHelp(): void {
     this.openDialog(`
       <h2>${t('help.title')}</h2>
-      <div class="help">${['goal', 'build', 'junctions', 'goods', 'mood', 'camera', 'keys'].map((k) => `<p>${t('help.' + k)}</p>`).join('')}</div>
+      <div class="help">${['goal', 'build', 'junctions', 'driveways', 'goods', 'mood', 'camera', 'keys'].map((k) => `<p>${t('help.' + k)}</p>`).join('')}</div>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
     }, true);

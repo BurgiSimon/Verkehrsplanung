@@ -555,7 +555,8 @@ export class Game {
       return;
     }
     b.car = null;
-    b.wt = 5 + this.rand() * 12;
+    // jammed roads make people stay home a little more often
+    b.wt = (5 + this.rand() * 12) * (S.mood < 60 ? 1 + (60 - S.mood) / 30 : 1);
     S.trips++;
     b.visits++;
     b.log.unshift({ to: c.dest.t, secs: Math.round(c.tt), day: this.dayN() });
@@ -576,6 +577,18 @@ export class Game {
     this.emit({ type: 'heart', x: b.x * T + T / 2, y: b.y * T + 2, pay });
     this.emit({ type: 'sfx', name: 'trip' });
     while (S.trips >= tripsForLevel(S.level + 1)) this.levelUp();
+  }
+
+  /** A vehicle that never found a gap at the door: the trip is postponed (or the van heads back). */
+  giveUp(c: Vehicle): void {
+    if (c.ph === 'back') { c.pendT = 0; c.reqT = -1; return; } // keep waiting at the shop; it is off the road
+    c.dead = true;
+    const b = c.home;
+    if (c.kind === 'truck') { b.trucks = Math.max(0, b.trucks - 1); return; }
+    b.car = null;
+    b.want = null;
+    b.wt = 12 + this.rand() * 10;
+    if (this.s.mood > 30) this.s.mood -= 0.5;
   }
 
   poof(c: Vehicle, at: Building): void {

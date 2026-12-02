@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { KIND, ROAD, T, TER } from '../../src/core/constants';
 import { createGame } from '../../src/core/game';
-import { dijkstra } from '../../src/core/routing';
+import { search } from '../../src/core/routing';
 import { convertCrossings, grid, lay, run, sandbox } from './helpers';
 
 describe('routing', () => {
@@ -12,10 +12,12 @@ describe('routing', () => {
     for (let x = 1; x <= 10; x++) g.s.ter[g.I(x, y)] = TER.GRASS;
     lay(g, 1, y, 10, y);
     const a = g.I(1, y), b = g.I(10, y);
-    expect(isFinite(dijkstra(g, a).dist[b])).toBe(true);
-    const local = dijkstra(g, a).dist[b];
+    const east = 3; // entering the west end heading east
+    const cost = () => search(g, a, east).dist[b * 4 + east];
+    expect(isFinite(cost())).toBe(true);
+    const local = cost();
     for (let x = 1; x <= 10; x++) g.placeRoad(g.I(x, y), ROAD.MAIN);
-    expect(dijkstra(g, a).dist[b]).toBeLessThan(local);
+    expect(cost()).toBeLessThan(local);
   });
 });
 
@@ -116,4 +118,45 @@ describe('traffic simulation', () => {
     expect(r.trips).toBeGreaterThan(80);
     expect(T).toBe(32);
   }, 30_000);
+});
+
+describe('organic village growth', () => {
+  /** Connects every unconnected building to the nearest road, like a hurried player would. */
+  function autoConnect(g: ReturnType<typeof createGame>): void {
+    const S = g.s;
+    for (const b of S.b) {
+      if (b.door >= 0) continue;
+      const bridges = g.unlocked('bridge');
+      const ok = (i: number) => g.bld[i] < 0 && S.ter[i] !== TER.ROCK && (bridges || S.ter[i] !== TER.WATER);
+      const nbs = (i: number) => [0, 1, 2, 3].map((d) => g.nb(i, d)).filter((j) => j >= 0);
+      const bi = g.I(b.x, b.y);
+      const starts = b.t === 'gate' ? [g.nb(bi, g.gateDir(b))] : nbs(bi);
+      const prev = new Map<number, number>(), q: number[] = [];
+      for (const s of starts) if (s >= 0 && ok(s)) { prev.set(s, -1); q.push(s); }
+      let end = -1;
+      for (let h = 0; h < q.length && end < 0; h++) {
+        const u = q[h];
+        if (S.road[u] && S.conn[u]) { end = u; break; }
+        for (const v of nbs(u)) if (ok(v) && !prev.has(v)) { prev.set(v, u); q.push(v); }
+      }
+      if (end < 0) continue;
+      const path: number[] = [];
+      for (let u = end; u >= 0; u = prev.get(u)!) path.push(u);
+      for (let k = 0; k < path.length; k++) { g.placeRoad(path[k], ROAD.LOCAL); if (k) g.link(path[k - 1], path[k]); }
+    }
+  }
+
+  it('a quickly grown village with driveways everywhere stays free of gridlock for 15 minutes', () => {
+    for (const mapType of ['river', 'alps'] as const) {
+      const g = createGame({ seed: 4711, mapType, size: 'S', sandbox: false, portrait: false });
+      for (let sec = 0; sec < 900; sec++) {
+        for (let k = 0; k < 30; k++) g.tick(1 / 30);
+        if (sec % 5 === 0) autoConnect(g);
+        g.flush();
+      }
+      expect(g.s.level).toBeGreaterThanOrEqual(5);
+      expect(g.houses().length).toBeGreaterThan(35);
+      expect(g.s.stats.ghosts).toBeLessThan(10);
+    }
+  }, 60_000);
 });
