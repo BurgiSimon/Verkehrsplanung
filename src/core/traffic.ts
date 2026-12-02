@@ -244,7 +244,8 @@ function tryDetour(g: Game, c: Vehicle, n: number, nein: number, neout: number):
   return true;
 }
 
-interface Req { c: Vehicle; ein: number; eout: number }
+/** A request to enter tile n; `door` marks the extra place in the queue a car at its door keeps at the junction after its door tile. */
+interface Req { c: Vehicle; ein: number; eout: number; door?: boolean }
 
 export function step(g: Game, dt: number): void {
   const S = g.s;
@@ -259,11 +260,11 @@ export function step(g: Game, dt: number): void {
     if (c.claim >= 0) bag(g.cl, c.claim).push(c);
   }
   const reqs = new Map<number, Req[]>();
-  const req = (n: number, c: Vehicle, ein: number, eout: number) => {
+  const req = (n: number, c: Vehicle, ein: number, eout: number, door = false) => {
     if (c.reqT < 0) c.reqT = S.time;
     let a = reqs.get(n);
     if (!a) { a = []; reqs.set(n, a); }
-    a.push({ c, ein, eout });
+    a.push(door ? { c, ein, eout, door } : { c, ein, eout });
   };
 
   // 1. decide how far every vehicle may drive this step
@@ -284,7 +285,7 @@ export function step(g: Game, dt: number): void {
         req(n, c, c.sein, eout);
         // it only leaves when it can cross the junction after its door tile in the same go: it queues there too
         const m = c.route.length > 1 ? c.route[1] : -1;
-        if (m >= 0 && !inBox(g, n) && g.mustStop(m)) req(m, c, OPP(eout), eoutAt(g, c, 1));
+        if (m >= 0 && !inBox(g, n) && g.mustStop(m)) req(m, c, OPP(eout), eoutAt(g, c, 1), true);
       } else {
         const ll = laneLast(g, n, c.sein, null);
         if (!ll || ll.s > gapOf(c, ll) + 1) launch(g, c);
@@ -369,9 +370,11 @@ export function step(g: Game, dt: number): void {
     const blk: Hold[] = [];
     g.blk.set(n, blk);
     for (const r of list) {
-      if (r.c.st === 'pend' && r.c.route[0] !== n) {
+      if (r.door) {
         // a car at its door queueing for the junction after its door tile: once it could drive out but the
-        // junction keeps it waiting, it reserves its way across like the vehicles waiting at the junction
+        // junction keeps it waiting, it reserves its way across like the vehicles waiting at the junction.
+        // If it already drove off this step, this place in the queue has served its purpose.
+        if (r.c.st !== 'pend') continue;
         const out = admit(g, r.c, r.c.route[0], r.c.sein, eoutAt(g, r.c, 0), []) === 0;
         if (out && S.time - r.c.reqT > DOOR_PATIENCE && admit(g, r.c, n, r.ein, r.eout, blk) === 1) {
           blk.push({ mv: r.ein * 4 + r.eout, t: r.c.reqT });
