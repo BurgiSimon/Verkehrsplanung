@@ -14,7 +14,7 @@ addEventListener('unhandledrejection', (e) => showFatal(e.reason));
 function registerServiceWorker(app: App): void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
   // Sandboxed frames (embeds, previews) cannot use service workers; that's fine.
-  if (window.top !== window.self || location.protocol !== 'https:') return;
+  if (window.top !== window.self || !window.isSecureContext) return;
   navigator.serviceWorker.register('./sw.js').then((reg) => {
     reg.addEventListener('updatefound', () => {
       const w = reg.installing;
