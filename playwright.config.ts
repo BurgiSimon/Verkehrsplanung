@@ -10,6 +10,9 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:4173',
     trace: 'off',
+    // the full Chromium in headless mode: the stripped-down headless shell (Playwright's default)
+    // has no web app manifest support, so it cannot report the installed app's identity
+    channel: process.env.PW_CHROMIUM ? undefined : 'chromium',
     launchOptions: process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {},
   },
   webServer: {
