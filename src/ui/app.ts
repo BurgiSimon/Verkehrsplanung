@@ -4,7 +4,7 @@ import {
   type MapSize, type MapType, type Tool,
 } from '../core/constants';
 import { Game, createGame, isShop } from '../core/game';
-import { LEGACY_KEY, SAVE_KEY, deserialize, exportString, importString, serialize } from '../core/save';
+import { BACKUP_KEY, LEGACY_KEY, SAVE_KEY, deserialize, exportString, importString, serialize } from '../core/save';
 import type { Building, GameEvent, GameState, Vehicle } from '../core/types';
 import { AudioEngine } from '../audio/audio';
 import { Camera } from '../render/camera';
@@ -75,11 +75,18 @@ export class App {
     let state: GameState | null = null;
     const tryLoad = (raw: unknown) => { try { state = deserialize(raw); } catch { state = null; } };
     if (hotData && typeof hotData === 'object' && 'v' in (hotData as object)) tryLoad(hotData);
+    let broken = false;
     if (!state) {
+      let raw: string | null = null;
       try {
-        const raw = localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(LEGACY_KEY);
+        raw = localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(LEGACY_KEY);
         if (raw) tryLoad(JSON.parse(raw));
       } catch { state = null; }
+      if (raw && !state) {
+        // keep the unreadable save instead of overwriting it with the next autosave
+        broken = true;
+        try { localStorage.setItem(BACKUP_KEY, raw); } catch { /* ignore */ }
+      }
     }
     this.resize();
     if (state) {
@@ -95,6 +102,7 @@ export class App {
     this.resize();
     this.cam.fit();
     this.openMenu();
+    if (broken) this.toast(tt('toast.saveBroken'), 8000);
     window.claude?.hot?.snapshot?.(() => serialize(this.g.s));
     requestAnimationFrame((ts) => { this.lastTs = ts; this.loop(ts); });
   }
@@ -234,6 +242,12 @@ export class App {
     this.setPaused(false);
   }
 
+  /** Undo the last building step (ends any drag first so it can't keep building from removed tiles). */
+  undo(): void {
+    this.input.cancelDrag();
+    this.g.undo();
+  }
+
   zoomCenter(f: number): void {
     this.cam.zoomAt(this.cam.W / 2, this.cam.H / 2, f);
     this.input.cameraMoved = true;
@@ -246,7 +260,7 @@ export class App {
     for (const b of row.querySelectorAll<HTMLButtonElement>('.tool[data-tool]')) {
       b.addEventListener('click', () => { this.audio.unlock(); this.setTool(b.dataset.tool as Tool); });
     }
-    $('b-undo').addEventListener('click', () => { this.audio.unlock(); this.g.undo(); });
+    $('b-undo').addEventListener('click', () => { this.audio.unlock(); this.undo(); });
   }
 
   private applyStaticTexts(): void {
@@ -449,7 +463,7 @@ export class App {
     this.inspected = sel;
     this.r.selection = sel;
     this.inspT = 0;
-    this.renderInspector();
+    this.renderInspector(true);
   }
 
   closeInspector(): void {
@@ -458,71 +472,87 @@ export class App {
     const el = $('inspector');
     el.hidden = true;
     el.innerHTML = '';
+    el.dataset.key = '';
   }
 
   inspectorOpen(): boolean { return !!this.inspected; }
 
-  private renderInspector(): void {
-    const sel = this.inspected, el = $('inspector'), g = this.g, S = g.s;
-    if (!sel) return;
-    let html = '';
-    let iconType: string | null = null;
+  /** Inspector content: a structure key, HTML with live fields, and the live field values. */
+  private inspectorView(sel: NonNullable<Selection>): { key: string; html: string; vals: Record<string, string>; icon: string | null } | null {
+    const g = this.g, S = g.s, vals: Record<string, string> = {};
+    const V = (k: string, v: string | number, tag = 'span') => { vals[k] = String(v); return `<${tag} data-v="${k}">${v}</${tag}>`; };
     if (sel.kind === 'car') {
       const c = sel.car;
-      if (c.dead) { this.closeInspector(); return; }
-      html = `<h2>${t(c.kind === 'truck' ? 'insp.truck' : 'insp.car', { name: c.home.n })}</h2><p class="sub">${esc(this.carStatus(c))}</p><p>${t('insp.time', { n: Math.round(c.tt) })}</p>`;
-    } else if (sel.kind === 'building') {
+      if (c.dead) return null;
+      return { key: `car:${c.id}`, icon: null, vals, html: `<h2>${t(c.kind === 'truck' ? 'insp.truck' : 'insp.car', { name: c.home.n })}</h2><p class="sub">${V('st', esc(this.carStatus(c)))}</p><p>${V('time', t('insp.time', { n: Math.round(c.tt) }))}</p>` };
+    }
+    if (sel.kind === 'building') {
       const b = S.b[sel.id];
-      if (!b) { this.closeInspector(); return; }
-      iconType = b.t;
+      if (!b) return null;
       if (b.t === 'house') {
         const log = b.log.length
           ? `<ol>${b.log.map((l) => `<li><span>${esc(tt('svc.' + l.to))}</span><span>${t('stats.sec', { n: l.secs })}</span></li>`).join('')}</ol>`
           : `<p class="small">${t('insp.logEmpty')}</p>`;
-        html = `<h2>${t('insp.family', { name: b.n })}</h2><p class="sub">${esc(this.houseStatus(b))}</p><p class="small">${t('insp.trees', { n: g.treesNear(b) })}</p><h3>${t('insp.log')}</h3>${log}`;
-      } else if (b.t === 'gate') {
-        html = `<h2>${t('svc.gate')}</h2><p class="sub">${t('insp.gateD')}</p><div class="row2"><span>${t('stats.deliveries')}</span><b>${b.visits}</b></div><div class="row2"><span>${t('insp.gateTrucks')}</span><b>${b.trucks}</b></div>`;
-      } else {
-        const pct = (b.stock / STOCK_MAX) * 100;
-        html = `<h2>${t('svc.' + b.t)}</h2><p class="sub">${b.door < 0 ? t('insp.noDoor') : t('tip.shop', { shop: tt('svc.' + b.t), n: b.vis, stock: b.stock, max: STOCK_MAX })}</p>
-          <div class="row2"><span>${t('insp.stock')}</span><span class="bar"><i class="${b.stock < 4 ? 'low' : ''}" style="width:${pct}%"></i></span><b>${b.stock}/${STOCK_MAX}</b></div>
-          <div class="row2"><span>${t('insp.visits')}</span><b>${b.visits}</b></div><div class="row2"><span>${t('insp.deliveries')}</span><b>${b.deliveries}</b></div>`;
+        return { key: `b:${b.id}`, icon: 'house', vals, html: `<h2>${t('insp.family', { name: b.n })}</h2><p class="sub">${V('st', esc(this.houseStatus(b)))}</p><p class="small">${V('trees', t('insp.trees', { n: g.treesNear(b) }))}</p><h3>${t('insp.log')}</h3>${V('log', log, 'div')}` };
       }
-    } else if (sel.kind === 'tile') {
-      const i = sel.i, k = S.kind[i];
-      const waiting = (g.occ.get(i) ?? []).filter((c) => c.v < 2).length;
-      if (k === KIND.LIGHT) {
-        const a = S.lightA[i] || LIGHT_DEFAULT, b = S.lightB[i] || LIGHT_DEFAULT;
-        const stepper = (axis: number, v: number, label: string) => `<div class="row2"><span>${label}</span><span class="stepper"><button type="button" data-ax="${axis}" data-d="-1" aria-label="${t('insp.less')}">−</button><output>${v} s</output><button type="button" data-ax="${axis}" data-d="1" aria-label="${t('insp.more')}">+</button></span></div>`;
-        html = `<h2>${t('insp.light')}</h2><p class="sub">${t('insp.lightD')}</p>${stepper(0, a, t('insp.lightNS'))}${stepper(1, b, t('insp.lightEW'))}<div class="row2"><span>${t('insp.waiting')}</span><b>${waiting}</b></div><p><button class="btn" type="button" data-rm="1">${t('insp.remove')}</button></p>`;
-      } else if (k === KIND.ROUNDABOUT) {
-        html = `<h2>${t('insp.kreisel')}</h2><p class="sub">${t('insp.kreiselD')}</p><div class="row2"><span>${t('insp.waiting')}</span><b>${waiting}</b></div><p><button class="btn" type="button" data-rm="1">${t('insp.remove')}</button></p>`;
-      } else { this.closeInspector(); return; }
+      if (b.t === 'gate') {
+        return { key: `b:${b.id}`, icon: 'gate', vals, html: `<h2>${t('svc.gate')}</h2><p class="sub">${t('insp.gateD')}</p><div class="row2"><span>${t('stats.deliveries')}</span>${V('del', b.visits, 'b')}</div><div class="row2"><span>${t('insp.gateTrucks')}</span>${V('tr', b.trucks, 'b')}</div>` };
+      }
+      vals.stockW = `${(b.stock / STOCK_MAX) * 100}%`;
+      return {
+        key: `b:${b.id}:${b.stock < 4 ? 'low' : 'ok'}`, icon: b.t, vals,
+        html: `<h2>${t('svc.' + b.t)}</h2><p class="sub">${V('st', b.door < 0 ? t('insp.noDoor') : t('tip.shop', { shop: tt('svc.' + b.t), n: b.vis, stock: b.stock, max: STOCK_MAX }))}</p>
+          <div class="row2"><span>${t('insp.stock')}</span><span class="bar"><i class="${b.stock < 4 ? 'low' : ''}" data-w="stockW" style="width:${vals.stockW}"></i></span>${V('stock', `${b.stock}/${STOCK_MAX}`, 'b')}</div>
+          <div class="row2"><span>${t('insp.visits')}</span>${V('vis', b.visits, 'b')}</div><div class="row2"><span>${t('insp.deliveries')}</span>${V('dl', b.deliveries, 'b')}</div>`,
+      };
     }
-    const focusKey = (document.activeElement as HTMLElement | null)?.dataset?.focus ?? null;
-    const full = `<button class="x" type="button" data-close="1" aria-label="${t('insp.close')}">${ICON.close}</button>${html}`;
-    if (el.dataset.html === full && !el.hidden) return;
-    el.dataset.html = full;
-    el.innerHTML = full;
+    const i = sel.i, k = S.kind[i];
+    const waiting = (g.occ.get(i) ?? []).filter((c) => c.v < 2).length;
+    if (k === KIND.LIGHT) {
+      const stepper = (axis: number, v: number, label: string) => `<div class="row2"><span>${label}</span><span class="stepper"><button type="button" data-ax="${axis}" data-d="-1" aria-label="${t('insp.less')}">−</button><output>${V('ax' + axis, `${v} s`)}</output><button type="button" data-ax="${axis}" data-d="1" aria-label="${t('insp.more')}">+</button></span></div>`;
+      return { key: `t:${i}:light`, icon: null, vals, html: `<h2>${t('insp.light')}</h2><p class="sub">${t('insp.lightD')}</p>${stepper(0, S.lightA[i] || LIGHT_DEFAULT, t('insp.lightNS'))}${stepper(1, S.lightB[i] || LIGHT_DEFAULT, t('insp.lightEW'))}<div class="row2"><span>${t('insp.waiting')}</span>${V('wait', waiting, 'b')}</div><p><button class="btn" type="button" data-rm="1">${t('insp.remove')}</button></p>` };
+    }
+    if (k === KIND.ROUNDABOUT) {
+      return { key: `t:${i}:kreisel`, icon: null, vals, html: `<h2>${t('insp.kreisel')}</h2><p class="sub">${t('insp.kreiselD')}</p><div class="row2"><span>${t('insp.waiting')}</span>${V('wait', waiting, 'b')}</div><p><button class="btn" type="button" data-rm="1">${t('insp.remove')}</button></p>` };
+    }
+    return null;
+  }
+
+  /** Builds the inspector once per selection, then only updates its live fields (so buttons keep working). */
+  private renderInspector(rebuild = false): void {
+    const sel = this.inspected, el = $('inspector'), g = this.g, S = g.s;
+    if (!sel) return;
+    const view = this.inspectorView(sel);
+    if (!view) { this.closeInspector(); return; }
+    if (!rebuild && !el.hidden && el.dataset.key === view.key) {
+      for (const n of el.querySelectorAll<HTMLElement>('[data-v]')) {
+        const v = view.vals[n.dataset.v!];
+        if (v !== undefined && n.innerHTML !== v) n.innerHTML = v;
+      }
+      for (const n of el.querySelectorAll<HTMLElement>('[data-w]')) {
+        const v = view.vals[n.dataset.w!];
+        if (v !== undefined) n.style.width = v;
+      }
+      return;
+    }
+    el.dataset.key = view.key;
+    el.innerHTML = `<button class="x" type="button" data-close="1" aria-label="${t('insp.close')}">${ICON.close}</button>${view.html}`;
     el.hidden = false;
-    if (iconType) {
+    if (view.icon) {
       const cvs = document.createElement('canvas');
       cvs.className = 'ico';
       cvs.width = cvs.height = 88;
       const c2 = cvs.getContext('2d')!;
       c2.scale(88 / 32, 88 / 32);
-      c2.fillStyle = 'rgba(0,0,0,0)';
-      if (iconType === 'house') {
-        const b = S.b[(sel as { id: number }).id];
-        c2.fillStyle = b.c;
+      if (view.icon === 'house' && sel.kind === 'building') {
+        c2.fillStyle = S.b[sel.id].c;
         c2.beginPath(); c2.moveTo(3, 18); c2.lineTo(16, 5); c2.lineTo(29, 18); c2.fill();
         c2.fillStyle = '#f6ebd6'; c2.fillRect(7, 18, 18, 11);
-      } else drawIcon(c2, iconType as Building['t'], 16, 16, 13);
+      } else drawIcon(c2, view.icon as Building['t'], 16, 16, 13);
       el.querySelector('h2')?.before(cvs);
     }
     el.querySelector('[data-close]')?.addEventListener('click', () => this.closeInspector());
     for (const btn of el.querySelectorAll<HTMLButtonElement>('[data-ax]')) {
-      btn.dataset.focus = `${btn.dataset.ax}${btn.dataset.d}`;
       btn.addEventListener('click', () => {
         if (sel.kind !== 'tile') return;
         g.setLightTime(sel.i, Number(btn.dataset.ax) as 0 | 1, Number(btn.dataset.d));
@@ -536,13 +566,15 @@ export class App {
       g.erase(sel.i);
       this.closeInspector();
     });
-    if (focusKey) el.querySelector<HTMLElement>(`[data-focus="${focusKey}"]`)?.focus();
   }
 
   // ------------------------------------------------------------------ dialogs
   private openDialog(html: string, mount?: (root: HTMLElement) => void, small = false): void {
     const d = this.dlg;
-    d.innerHTML = `<form method="dialog" class="dlg"><button class="x" type="submit" aria-label="${t('btn.close')}" value="close">${ICON.close}</button>${html}</form>`;
+    d.innerHTML = `<form class="dlg" novalidate><button class="x" type="button" aria-label="${t('btn.close')}">${ICON.close}</button>${html}</form>`;
+    const form = d.querySelector('form')!;
+    form.addEventListener('submit', (e) => e.preventDefault());
+    form.querySelector('.x')!.addEventListener('click', () => this.closeDialog());
     const h = d.querySelector('h2');
     if (h) { h.id = 'dlg-title'; if (small) h.classList.add('sm'); }
     mount?.(d.querySelector('.dlg') as HTMLElement);
@@ -565,7 +597,7 @@ export class App {
         <li>${ICON.heart}<span>${t('menu.how2')}</span></li>
         <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="#22305e"/><path d="M21 8.5a9 9 0 1 0 4.5 13.2A7.2 7.2 0 0 1 21 8.5z" fill="#ffd77a"/></svg><span>${t('menu.how3')}</span></li>
       </ul>
-      <button class="btn primary" type="button" data-a="go" style="min-height:50px;font-size:18px">${primary}</button>
+      <button class="btn primary" type="submit" data-a="go" style="min-height:50px;font-size:18px">${primary}</button>
       <div class="grid2">${items.map(([a, k]) => `<button class="btn" type="button" data-a="${a}">${t(k)}</button>`).join('')}</div>
       <p class="small">${t('menu.foot')}</p>`, (root) => {
       root.querySelector('[data-a=go]')!.addEventListener('click', () => { this.audio.unlock(); this.closeDialog(); });
@@ -590,9 +622,9 @@ export class App {
       <fieldset><legend>${t('new.map')}</legend><div class="cards">${(['river', 'lake', 'alps'] as MapType[]).map((m) => radio('map', m, t('map.' + m), t(`map.${m}.d`), m === S.mapType)).join('')}</div></fieldset>
       <fieldset><legend>${t('new.size')}</legend><div class="seg">${(['S', 'M', 'L'] as MapSize[]).map((z) => radio('size', z, t('size.' + z), '', z === (S.size ?? 'S'))).join('')}</div></fieldset>
       <fieldset><legend>${t('new.mode')}</legend><div class="cards">${radio('mode', 'cozy', t('mode.cozy'), t('mode.cozy.d'), !S.sandbox)}${radio('mode', 'sandbox', t('mode.sandbox'), t('mode.sandbox.d'), S.sandbox)}</div></fieldset>
-      <label class="field" for="nv-seed">${t('new.seed')}<input class="input" id="nv-seed" inputmode="numeric" pattern="[0-9]*" maxlength="10" autocomplete="off"></label>
+      <label class="field" for="nv-seed">${t('new.seed')}<input class="input" id="nv-seed" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off"></label>
       ${this.hasProgress ? `<p class="warnbox">${t('new.replace', { town: S.town })}</p>` : ''}
-      <div class="btns"><button class="btn primary" type="button" data-a="go">${t('new.go')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
+      <div class="btns"><button class="btn primary" type="submit" data-a="go">${t('new.go')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       const val = (n: string) => (root.querySelector(`input[name=${n}]:checked`) as HTMLInputElement).value;
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
       root.querySelector('[data-a=go]')!.addEventListener('click', () => {
@@ -636,6 +668,9 @@ export class App {
           this.setPaused(this.paused);
           this.applyAudio();
           this.lastNight = null;
+          this.moneyShown = NaN;
+          this.cv.setAttribute('aria-label', tt('a11y.canvas', { town: this.g.s.town }));
+          if (this.inspected) this.renderInspector(true);
           this.hud();
           this.goals();
           $('tutorial').dataset.html = '';
@@ -710,6 +745,8 @@ export class App {
 
   openSave(): void {
     const code = exportString(this.g.s);
+    let backup: string | null = null;
+    try { backup = localStorage.getItem(BACKUP_KEY); } catch { backup = null; }
     this.openDialog(`
       <h2>${t('save.title')}</h2>
       <h3 style="margin:0;font:600 17px Fredoka,Nunito,sans-serif">${t('save.export')}</h3>
@@ -720,7 +757,8 @@ export class App {
       <p class="small">${t('save.importD')}</p>
       <textarea class="input" id="sv-in" aria-label="${t('save.import')}" spellcheck="false"></textarea>
       <p class="err" id="sv-err" hidden>${t('save.invalid')}</p>
-      <div class="btns"><button class="btn primary" type="button" data-a="load">${t('save.load')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
+      ${backup ? `<details><summary>${t('save.backup')}</summary><p class="small">${t('save.backupD')}</p><textarea class="input" readonly aria-label="${t('save.backup')}">${esc(backup)}</textarea></details>` : ''}
+      <div class="btns"><button class="btn primary" type="submit" data-a="load">${t('save.load')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       const out = root.querySelector('#sv-out') as HTMLTextAreaElement;
       root.querySelector('[data-a=copy]')!.addEventListener('click', async () => {
         out.select();

@@ -325,6 +325,7 @@ export class Game {
 
   /** Connect two adjacent road tiles. */
   link(a: number, b: number): boolean {
+    if (!this.s.road[a] || !this.s.road[b]) return false;
     const d = this.dirTo(a, b);
     if ((this.s.conn[a] >> d) & 1) return false;
     this.s.conn[a] |= 1 << d;
@@ -462,17 +463,21 @@ export class Game {
   undo(): boolean {
     const u = this.undoStack.pop();
     if (!u) { this.toast('toast.nothingUndo'); return false; }
-    const S = this.s;
+    const S = this.s, curTer = S.ter;
     S.ter = u.ter; S.road = u.road; S.conn = u.conn; S.kind = u.kind; S.lightA = u.lightA; S.lightB = u.lightB;
     S.money = u.money + (S.earned - u.earned);
     for (let i = 0; i < S.road.length; i++) {
-      if (S.road[i] && this.bld[i] >= 0) {
+      if (this.bld[i] < 0) continue;
+      // a building appeared here since the snapshot: it stays, and so does its ground
+      if (S.road[i]) {
+        this.refund(this.roadValue(i) + (S.kind[i] === KIND.ROUNDABOUT ? COST.kreisel : S.kind[i] === KIND.LIGHT ? COST.ampel : 0));
         for (let d = 0; d < 4; d++) if ((S.conn[i] >> d) & 1) S.conn[this.nb(i, d)] &= ~(1 << OPP(d));
         S.road[i] = 0;
         S.conn[i] = 0;
       }
-      if (!S.road[i]) S.kind[i] = 0;
+      S.ter[i] = curTer[i];
     }
+    for (let i = 0; i < S.road.length; i++) if (!S.road[i]) S.kind[i] = 0;
     for (let i = 0; i < S.road.length; i++) for (let d = 0; d < 4; d++) {
       if ((S.conn[i] >> d) & 1) {
         const j = this.nb(i, d);
@@ -762,7 +767,8 @@ export interface NewGameOptions {
 }
 
 export function createGame(o: NewGameOptions): Game {
-  const seed = o.seed && o.seed > 0 ? Math.floor(o.seed) : Math.floor(Math.random() * 1e9) + 1;
+  // seeds are kept within the generator's range so the same number always recreates the same map
+  const seed = o.seed && o.seed > 0 ? (Math.floor(o.seed) % 2147483646) || 1 : Math.floor(Math.random() * 1e9) + 1;
   const r = rng(seed);
   const m = generateMap(seed, o.mapType, o.size, o.portrait);
   const N = m.cols * m.rows;

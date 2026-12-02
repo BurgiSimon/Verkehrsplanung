@@ -12,13 +12,13 @@ export class Camera {
   private wh = 1;
 
   setViewport(W: number, H: number, insetL: number): void {
-    const first = this.W <= 1;
+    const first = this.W <= 1, wasZoomed = this.zoomed();
     const cx = (this.W / 2 - this.ox) / this.s, cy = (this.H / 2 - this.oy) / this.s;
     this.W = Math.max(1, W);
     this.H = Math.max(1, H);
     this.insetL = insetL;
     this.computeFit();
-    if (first) this.fit();
+    if (first || !wasZoomed) this.fit();
     else {
       this.s = Math.max(this.minS(), Math.min(this.maxS(), this.s));
       this.ox = this.W / 2 - cx * this.s;

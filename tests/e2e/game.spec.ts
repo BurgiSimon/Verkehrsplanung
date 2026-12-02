@@ -134,3 +134,31 @@ test('camera gestures, right-click erase and undo', async ({ page, isMobile }) =
   expect((await cam()).roads).toBe(fit.roads);
   expect(errors).toEqual([]);
 });
+
+test('Escape opens the menu, Enter founds a village', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'keyboard');
+  const errors = await start(page);
+  await page.getByRole('button', { name: 'Los geht’s' }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await page.locator('#cv').focus();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
+  await page.getByRole('button', { name: 'Neues Dorf' }).click();
+  await page.locator('#nv-name').fill('Enterwil');
+  await page.locator('#nv-name').press('Enter');
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page.locator('#town')).toHaveText('Enterwil');
+  expect(errors).toEqual([]);
+});
+
+test('switching language refreshes the funds label', async ({ page }) => {
+  await start(page);
+  await page.getByRole('button', { name: 'Neues Dorf' }).click();
+  await page.locator('label.card', { hasText: 'Freies Bauen' }).click();
+  await page.getByRole('button', { name: 'Dorf gründen' }).click();
+  await expect(page.locator('#t-money')).toHaveText('unbegrenzt');
+  await page.locator('#b-menu').click();
+  await page.getByRole('button', { name: 'Einstellungen' }).click();
+  await page.locator('label.card', { hasText: 'English' }).click();
+  await expect(page.locator('#t-money')).toHaveText('unlimited');
+});

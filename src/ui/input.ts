@@ -4,7 +4,7 @@ import type { App } from './app';
 
 interface Ptr { x: number; y: number; sx: number; sy: number; type: string }
 
-interface EditDrag { tool: Tool; last: number; before: number; money: number; t0: number; moved: boolean; inspectTile: number; car: Vehicle | null }
+interface EditDrag { tool: Tool; last: number; before: number; money: number; t0: number; moved: boolean; inspectTile: number; car: Vehicle | null; pushed: boolean }
 
 const PAN_KEYS: Record<string, [number, number]> = {
   ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
@@ -68,9 +68,10 @@ export class Input {
     this.ptrs.set(e.pointerId, { x, y, sx: x, sy: y, type: e.pointerType });
     if (this.ptrs.size === 2) {
       // second finger: switch to pinch, revert a fresh accidental edit
-      if (this.mode === 'edit' && this.drag) {
-        if (performance.now() - this.drag.t0 < 350 && app.g.editN !== this.drag.before) app.g.undo();
-        else if (app.g.editN === this.drag.before) app.g.dropUndo();
+      const d = this.drag;
+      if (this.mode === 'edit' && d?.pushed) {
+        if (app.g.editN === d.before) app.g.dropUndo();
+        else if (performance.now() - d.t0 < 350) app.g.undo();
       }
       this.drag = null;
       this.startPinch();
@@ -88,26 +89,45 @@ export class Input {
     const i = this.tileAt(x, y), g = app.g, tool = app.tool;
     const car = e.pointerType === 'mouse' ? this.carAt(x, y) : null;
     this.mode = 'edit';
-    this.drag = { tool, last: -1, before: g.editN, money: g.s.money, t0: performance.now(), moved: false, inspectTile: -1, car };
+    const d: EditDrag = { tool, last: -1, before: g.editN, money: g.s.money, t0: performance.now(), moved: false, inspectTile: -1, car, pushed: false };
+    this.drag = d;
     if (i < 0) return;
     if (!g.unlocked(tool)) { app.setTool(tool); this.mode = 'none'; this.drag = null; return; }
     const bi = g.bld[i];
     if (car && tool !== 'erase') return; // a click on a car inspects it on release
-    if (bi >= 0 && tool !== 'erase') { this.drag.inspectTile = i; return; }
-    g.pushUndo();
+    if (bi >= 0 && tool !== 'erase') { d.inspectTile = i; return; }
     if (tool === 'kreisel') {
-      if (g.s.kind[i] === KIND.ROUNDABOUT) this.drag.inspectTile = i;
-      else g.toggleKreisel(i);
+      if (g.s.kind[i] === KIND.ROUNDABOUT) d.inspectTile = i;
+      else { this.ensureUndo(d); g.toggleKreisel(i); }
     } else if (tool === 'ampel') {
-      const r = g.placeLight(i);
-      if (r === 'exists') this.drag.inspectTile = i;
-      else if (r === 'ok') app.inspect({ kind: 'tile', i });
+      if (g.s.kind[i] === KIND.LIGHT) d.inspectTile = i;
+      else {
+        this.ensureUndo(d);
+        if (g.placeLight(i) === 'ok') app.inspect({ kind: 'tile', i });
+      }
     } else if (tool === 'road' || tool === 'main') {
-      if (g.placeRoad(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) this.drag.last = i;
+      this.ensureUndo(d);
+      if (g.placeRoad(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) d.last = i;
     } else {
+      this.ensureUndo(d);
       this.apply(tool, i);
-      this.drag.last = i;
+      d.last = i;
     }
+  }
+
+  /** Saves one undo step per gesture, right before its first change. */
+  private ensureUndo(d: EditDrag): void {
+    if (d.pushed) return;
+    this.app.g.pushUndo();
+    d.pushed = true;
+  }
+
+  /** Ends a drag in progress (e.g. before an undo), keeping what it built. */
+  cancelDrag(): void {
+    const d = this.drag;
+    if (d?.pushed && this.app.g.editN === d.before) this.app.g.dropUndo();
+    this.drag = null;
+    if (this.mode === 'edit') this.mode = 'none';
   }
 
   private apply(tool: Tool, i: number): void {
@@ -147,8 +167,8 @@ export class Input {
       // started on a building or car but kept dragging: build from here on
       d.inspectTile = -1;
       d.car = null;
-      g.pushUndo();
     }
+    this.ensureUndo(d);
     if (d.last < 0) {
       if (d.tool === 'road' || d.tool === 'main') { if (g.placeRoad(i, d.tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) d.last = i; }
       else { this.apply(d.tool, i); d.last = i; }
@@ -201,7 +221,7 @@ export class Input {
           app.inspect({ kind: 'tile', i });
         } else if (app.inspectorOpen() && g.editN === d.before) app.closeInspector();
       }
-      if (g.editN === d.before && d.inspectTile < 0 && !d.car) g.dropUndo();
+      if (d.pushed && g.editN === d.before) g.dropUndo();
       if (d.moved && g.editN !== d.before && !g.s.sandbox) {
         const spent = d.money - g.s.money;
         if (spent > 0) app.toast(`− CHF ${spent}`, 1200);
@@ -274,12 +294,17 @@ export class Input {
 
   private keydown(e: KeyboardEvent): void {
     const app = this.app;
-    if (this.typing(e)) return;
+    if (typeof e.key !== 'string' || this.typing(e)) return;
     if (app.dialogOpen) return; // the dialog handles Escape natively
     const k = e.key;
-    if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); app.g.undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); app.undo(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (k === 'Escape') { if (app.inspectorOpen()) app.closeInspector(); else app.openMenu(); return; }
+    if (k === 'Escape') {
+      // the default action would cancel the dialog we are about to open
+      e.preventDefault();
+      if (app.inspectorOpen()) app.closeInspector(); else app.openMenu();
+      return;
+    }
     if (k === ' ') {
       e.preventDefault();
       if (!this.spaceDown) { this.spaceDown = true; this.spaceUsed = false; }
@@ -302,6 +327,7 @@ export class Input {
   }
 
   private keyup(e: KeyboardEvent): void {
+    if (typeof e.key !== 'string') return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     this.keys.delete(key);
     if (e.key === ' ' && this.spaceDown) {

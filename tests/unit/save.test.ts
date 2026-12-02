@@ -57,3 +57,32 @@ describe('save files', () => {
     expect(g.s.b.find((b) => b.t === 'bakery')!.door).toBe(2);
   });
 });
+
+describe('review regressions', () => {
+  it('a huge seed still recreates the same map after saving', () => {
+    const g = createGame({ seed: 9999999999, mapType: 'river', size: 'S', sandbox: false, portrait: false });
+    const again = createGame({ seed: deserialize(JSON.parse(JSON.stringify(serialize(g.s)))).seed, mapType: 'river', size: 'S', sandbox: false, portrait: false });
+    expect(Array.from(again.s.ter)).toEqual(Array.from(g.s.ter));
+  });
+
+  it('link refuses tiles without road', () => {
+    const g = sandbox(31);
+    const i = g.s.road.findIndex((r, k) => !r && g.bld[k] < 0 && g.s.ter[k] === 0 && !g.s.road[k + 1] && g.bld[k + 1] < 0 && g.s.ter[k + 1] === 0);
+    g.placeRoad(i);
+    expect(g.link(i, i + 1)).toBe(false);
+    expect(g.s.conn[i]).toBe(0);
+  });
+
+  it('undo keeps money consistent when a house was built on an erased road', () => {
+    const g = createGame({ seed: 12, mapType: 'river', size: 'S', sandbox: false, portrait: false });
+    const i = g.s.road.findIndex((r) => r > 0);
+    g.pushUndo();
+    g.erase(i);
+    const afterErase = g.s.money;
+    g.addBuilding(i % g.s.cols, Math.floor(i / g.s.cols), 'house');
+    g.undo();
+    expect(g.s.road[i]).toBe(0);
+    expect(g.s.money).toBe(afterErase);
+    expect(g.s.ter[i]).toBe(0);
+  });
+});

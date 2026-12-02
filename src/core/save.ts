@@ -7,6 +7,7 @@ import type { GameState, Stats } from './types';
 
 export const SAVE_KEY = 'kreiselglueck:save:v2';
 export const LEGACY_KEY = 'kreiselglueck-v1';
+export const BACKUP_KEY = 'kreiselglueck:save:backup';
 const EXPORT_PREFIX = 'KG2.';
 
 const BUILDING_TYPES: BuildingType[] = ['house', 'gate', ...SERVICE_TYPES];
