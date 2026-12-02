@@ -90,9 +90,15 @@ Die Simulation läuft mit festem Zeitschritt (30 Hz) und ist unabhängig von der
 
 ## Speicherstände
 
-- Automatisches Speichern alle 10 Sekunden und beim Verlassen der Seite (`localStorage`, Schlüssel `kreiselglueck:save:v2`).
+- Automatisches Speichern alle 10 Sekunden (echte Zeit, auch bei wenigen Bildern pro Sekunde), beim Wechsel in einen anderen Tab oder ein anderes Fenster und beim Verlassen der Seite (`localStorage`, Schlüssel `kreiselglueck:save:v2`).
+- Es speichert immer nur ein Tab: Der zuletzt geöffnete übernimmt (`kreiselglueck:owner`, gemeldet über das `storage`-Ereignis und einen `BroadcastChannel`). Ältere Tabs pausieren mit einem Hinweis und laden auf Wunsch den neusten Stand. Starten mehrere Tabs gleichzeitig, entscheidet der gespeicherte Besitzer, sodass genau einer weiterspeichert.
+- Klappt das Speichern nicht (Speicher voll, Speichern blockiert, abgeschotteter Frame ohne Host), sagt das Spiel das einmal deutlich und bietet den Export an. Die Fehlerseite verspricht dann kein gespeichertes Dorf, sondern zeigt den Spielstand zum Kopieren.
+- Ein unlesbarer Spielstand wird gesichert (`kreiselglueck:save:backup`). Passt die Sicherung nicht mehr in den Speicher, bleibt er stehen, bis man ihn kopiert oder verwirft.
+- Neues Dorf und Import fragen nach, wenn im aktuellen Dorf schon gebaut wurde, Geld ausgegeben oder eine Stufe erreicht ist, und legen es als «Vorheriges Dorf» ab (`kreiselglueck:save:prev`). Im Dialog Spielstand lässt es sich zurückholen. Ein Dorf, das man nur angeschaut hat, verdrängt kein anderes aus diesem Platz; würde ein Dorf verdrängt, nennt die Rückfrage es.
+- Abzeichen gehören zum Spieler, nicht zum Dorf (`kreiselglueck:badges`). Bestehende Spielstände geben ihre Abzeichen beim Start dazu.
 - Spielstände des Prototyps (`kreiselglueck-v1`) werden beim Laden übernommen.
 - Menü → Spielstand: Export als Text (zum Sichern oder Gerätewechsel) und Import mit Prüfung.
+- In eingebetteten Frames mit Host-API (`window.claude.hot`) bewahrt der Host Dorf und Einstellungen auf.
 
 ## Deployment
 

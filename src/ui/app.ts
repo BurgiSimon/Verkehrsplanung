@@ -12,6 +12,10 @@ import { Camera } from '../render/camera';
 import { Renderer, type Selection } from '../render/renderer';
 import { icon as drawIcon } from '../render/sprites';
 import { saveSettings, type Settings } from '../settings';
+import {
+  PREV_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, remove, storeBadges, tryWrite, worthKeeping as villageWorthKeeping, write,
+  type Badges,
+} from '../storage';
 import { ICON, badge, face } from './icons';
 import { cap, esc, list, money, num, pct, setLang, t, tt, type Lang } from './i18n';
 import { Input } from './input';
@@ -42,9 +46,13 @@ interface DialogOpts {
   keep?: boolean;
   /** Opened by the app itself at start-up: no focus, no showModal(). */
   boot?: boolean;
+  /** Cannot be dismissed: no ×, no Escape, no backdrop click (the "open in another tab" notice). */
+  fixed?: boolean;
 }
 
 let fatalShown = false;
+/** Set by the app: whether the village is saved, and its export code for the error screen. */
+let fatalHooks: { saved: () => boolean; code: () => string } | null = null;
 
 /** Sandboxed frames refuse focus() without a recent user gesture (and log an error), so check first. */
 export function focusAllowed(): boolean {
@@ -89,12 +97,12 @@ export class App {
   paused = false;
   speed = 1;
   dialogOpen = false;
+  /** The menu offers "continue" rather than "let's go". */
   hasProgress = false;
   private unsub: (() => void) | null = null;
   private acc = 0;
   private lastTs = 0;
   private hudT = 0;
-  private saveT = 0;
   private inspT = 0;
   private toastTimer = 0;
   private srTimer = 0;
@@ -103,7 +111,8 @@ export class App {
   private readonly toastBox = $('toast');
   private returnFocus: HTMLElement | null = null;
   private dlgKeep = false;
-  private bootNotice = '';
+  /** The open page cannot be dismissed (see DialogOpts.fixed). */
+  private dlgFixed = false;
   private tutStep = -1;
   private lastFace = '';
   private lastNight: boolean | null = null;
@@ -116,6 +125,30 @@ export class App {
   });
   private cv = $<HTMLCanvasElement>('cv');
   private stage = $('stage');
+  // saving
+  /** Only one tab saves; this one stops when a newer tab takes over. */
+  private readonly lock = new TabLock(() => this.onTabLost());
+  private lastSaveTs = 0;
+  private booted = false;
+  /** The last write to localStorage worked. */
+  private storeOk = true;
+  /** The last write failed because storage is full (not blocked). */
+  private storeFull = false;
+  private everSaved = false;
+  /** The embedding host keeps snapshots, so the village is safe without localStorage. */
+  private hostSaves = false;
+  /** The player was told that saving does not work. */
+  private saveWarned = false;
+  private warnPending = false;
+  /** An unreadable old save with no room for a backup: saving waits until it is copied or discarded. */
+  private brokenRaw: string | null = null;
+  /** An unreadable old save was backed up; the menu says so until the save dialog is opened. */
+  private brokenNotice = false;
+  /** The replaced village, also kept in memory in case storage could not take it. */
+  private prevMem: string | null = null;
+  private prevStored = false;
+  /** Badges earned in any village. */
+  private badges: Badges = {};
 
   /** True once the error screen is up: the game then takes no more input and opens no dialogs. */
   get halted(): boolean { return fatalShown; }
@@ -134,7 +167,10 @@ export class App {
     const goals = $<HTMLDetailsElement>('goals');
     goals.addEventListener('toggle', () => { this.resize(); $('c-level').setAttribute('aria-expanded', String(goals.open)); });
     addEventListener('pagehide', () => this.save());
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); });
+    // leaving for another window: save, so that window starts from the newest state
+    addEventListener('blur', () => this.save());
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); else this.onVisible(); });
+    addEventListener('pageshow', (e) => { if (e.persisted) this.onVisible(); });
     document.fonts?.ready.then(() => this.r.layer.invalidate(null)).catch(() => undefined);
   }
 
@@ -145,10 +181,18 @@ export class App {
 
   // ------------------------------------------------------------------ lifecycle
   boot(hotData: unknown): void {
+    this.hostSaves = typeof window.claude?.hot?.snapshot === 'function';
+    // claim first, so an older tab stops saving before this one reads the save
+    this.lock.claim();
+    this.badges = readBadges();
     let state: GameState | null = null;
     const tryLoad = (raw: unknown) => { try { state = deserialize(raw); } catch { state = null; } };
-    if (hotData && typeof hotData === 'object' && 'v' in (hotData as object)) tryLoad(hotData);
-    let broken = false;
+    if (hotData && typeof hotData === 'object' && 'v' in (hotData as object)) {
+      // the host snapshot also carries the settings; the save reader gets the village only
+      const game: Record<string, unknown> = { ...(hotData as Record<string, unknown>) };
+      delete game.settings;
+      tryLoad(game);
+    }
     if (!state) {
       let raw: string | null = null;
       try {
@@ -156,9 +200,9 @@ export class App {
         if (raw) tryLoad(JSON.parse(raw));
       } catch { state = null; }
       if (raw && !state) {
-        // keep the unreadable save instead of overwriting it with the next autosave
-        broken = true;
-        try { localStorage.setItem(BACKUP_KEY, raw); } catch { /* ignore */ }
+        // keep the unreadable save; without room for a backup, saving waits until the player copies it
+        if (write(BACKUP_KEY, raw)) this.brokenNotice = true;
+        else this.brokenRaw = raw;
       }
     }
     this.resize();
@@ -166,7 +210,8 @@ export class App {
       const g = new Game(state);
       g.addGateIfMissing();
       this.setGame(g, true);
-      this.hasProgress = g.s.trips > 0 || g.s.road.some((x) => x > 0);
+      // a loaded village is continued
+      this.hasProgress = true;
     } else {
       this.setGame(createGame({ mapType: 'river', size: 'S', sandbox: false, portrait: this.portrait() }), false);
       this.hasProgress = false;
@@ -174,11 +219,17 @@ export class App {
     $<HTMLDetailsElement>('goals').open = this.cam.W >= 900 && this.cam.W > this.cam.H;
     this.resize();
     this.cam.fit();
-    // shown inside the start menu: a toast would be gone before it is read
-    if (broken) this.bootNotice = tt('toast.saveBroken');
+    // a first save shows right away whether this browser keeps the village; the start menu reports it
+    // (also an unreadable old save: a toast would be gone before it is read)
+    if (this.brokenRaw === null) this.save();
+    else this.storeOk = canStore();
+    this.saveWarned = !this.hostSaves && !this.savingWorks();
+    this.booted = true;
+    fatalHooks = { saved: () => this.savingWorks(), code: () => exportString(this.g.s) };
     this.openMenu(true);
-    window.claude?.hot?.snapshot?.(() => serialize(this.g.s));
-    requestAnimationFrame((ts) => { this.lastTs = ts; this.loop(ts); });
+    // embeds without storage: the host keeps the village and the settings
+    window.claude?.hot?.snapshot?.(() => ({ ...serialize(this.g.s), settings: { ...this.settings } }));
+    requestAnimationFrame((ts) => { this.lastTs = ts; this.lastSaveTs = ts; this.loop(ts); });
   }
 
   portrait(): boolean { return this.cam.W < this.cam.H * 0.9; }
@@ -204,6 +255,7 @@ export class App {
     this.goals();
     this.tutStep = -1;
     this.tutorial();
+    this.syncBadges();
   }
 
   private loop(ts: number): void {
@@ -225,8 +277,8 @@ export class App {
       if (this.hudT <= 0) { this.hudT = 0.25; this.hud(); this.goals(); this.tutorial(); }
       this.inspT -= dt;
       if (this.inspT <= 0 && this.inspected) { this.inspT = 0.5; this.renderInspector(); }
-      this.saveT += dt;
-      if (this.saveT > 10) { this.saveT = 0; this.save(); }
+      // every 10 s of real time, however slow the frames are
+      if (ts - this.lastSaveTs >= 10000) { this.lastSaveTs = ts; this.save(); }
       this.audio.tick(this.g.dark() > 0.3, running);
     } catch (err) {
       showFatal(err);
@@ -235,9 +287,92 @@ export class App {
     requestAnimationFrame((t2) => this.loop(t2));
   }
 
-  save(): void {
+  /** Writes the village to localStorage. False when nothing was written. */
+  save(): boolean {
+    if (!this.g || !this.lock.check()) return false;
+    if (this.brokenRaw !== null) {
+      // the unreadable old save still sits in the save slot: back it up first, or keep waiting
+      if (!write(BACKUP_KEY, this.brokenRaw)) return false;
+      this.brokenRaw = null;
+      this.brokenNotice = true;
+    }
+    const r = tryWrite(SAVE_KEY, JSON.stringify(serialize(this.g.s)));
+    this.storeFull = r === 'full';
+    this.noteSave(r === 'ok');
+    return r === 'ok';
+  }
+
+  /** The village survives a reload. */
+  savingWorks(): boolean {
+    return this.hostSaves || (this.storeOk && this.brokenRaw === null);
+  }
+
+  /** Tells the player once when saving stops working, and when it works again. */
+  private noteSave(ok: boolean): void {
+    if (ok) this.everSaved = true;
+    this.storeOk = ok;
+    // at start-up the menu reports it; with a host, the host keeps the village
+    if (!this.booted || this.hostSaves) return;
+    if (!ok && !this.saveWarned) {
+      this.saveWarned = true;
+      this.warnPending = true;
+      this.showSaveTrouble();
+    } else if (ok && this.saveWarned) {
+      this.saveWarned = false;
+      this.warnPending = false;
+      if (!this.dialogOpen) this.toast(tt('save.resumed'), 4500);
+    }
+  }
+
+  private onVisible(): void {
     if (!this.g) return;
-    try { localStorage.setItem(SAVE_KEY, JSON.stringify(serialize(this.g.s))); } catch { /* storage full or blocked */ }
+    this.lock.check();
+    if (this.warnPending && !this.dialogOpen) this.showSaveTrouble();
+  }
+
+  /** Another tab took over: stop saving and say so. */
+  private onTabLost(): void {
+    this.setPaused(true);
+    this.input.cancelDrag();
+    this.closeInspector();
+    this.showTabLost();
+  }
+
+  private showTabLost(): void {
+    this.openDialog(`
+      <h2>${t('tab.title')}</h2>
+      <p>${t('tab.text')}</p>
+      <div class="btns"><button class="btn primary" type="button" data-primary data-a="here">${t('tab.here')}</button></div>`, (root) => {
+      // a fresh start loads the newest save and makes this tab the one that saves
+      root.querySelector('[data-a=here]')!.addEventListener('click', () => location.reload());
+    }, { small: true, fixed: true });
+  }
+
+  /** Shown once when saves start failing (for example, storage is full). */
+  private showSaveTrouble(): void {
+    if (this.storeOk || this.hostSaves) { this.warnPending = false; return; }
+    if (this.dialogOpen || document.hidden || this.lock.lost) { this.warnPending = true; return; }
+    this.warnPending = false;
+    this.openDialog(`
+      <h2>${t('save.troubleTitle')}</h2>
+      <p>${t('save.troubleText')}</p>
+      <div class="btns"><button class="btn primary" type="button" data-primary data-a="export">${t('save.troubleExport')}</button><button class="btn" type="button" data-a="play">${t('menu.continue')}</button></div>`, (root) => {
+      root.querySelector('[data-a=export]')!.addEventListener('click', () => this.openSave());
+      root.querySelector('[data-a=play]')!.addEventListener('click', () => this.closeDialog());
+    }, { small: true });
+  }
+
+  /** Merges the badges of the current village with those earned in other villages. */
+  private syncBadges(): void {
+    const S = this.g.s;
+    if (S.sandbox) return;
+    const grew = mergeBadges(this.badges, cleanBadges(S.achievements));
+    mergeBadges(S.achievements, this.badges);
+    if (grew) this.storeBadges();
+  }
+
+  private storeBadges(): void {
+    if (!this.lock.lost) storeBadges(this.badges);
   }
 
   resize(): void {
@@ -280,7 +415,10 @@ export class App {
         this.save();
         break;
       }
-      case 'achievement': this.toast(tt('toast.achievement', { name: tt('ach.' + e.id) }), 4500); break;
+      case 'achievement':
+        this.toast(tt('toast.achievement', { name: tt('ach.' + e.id) }), 4500);
+        if (!this.badges[e.id]) { this.badges[e.id] = this.g.s.achievements[e.id] || 1; this.storeBadges(); }
+        break;
       case 'heart': if (e.pay !== 0) this.hasProgress = true; break;
       default: break;
     }
@@ -787,6 +925,7 @@ export class App {
   private initDialog(): void {
     const d = this.dlg, scrim = $('scrim');
     d.addEventListener('close', () => this.onDialogClose());
+    d.addEventListener('cancel', (e) => { if (this.dlgFixed) e.preventDefault(); });
     // Backdrop: only a press that starts and ends outside the box closes, so a text selection
     // that ends outside does not. Pages with typed input never close this way.
     const outside = (e: MouseEvent) => {
@@ -806,7 +945,7 @@ export class App {
     // the start-up dialog is not a real modal and holds no focus: handle Escape, and Enter for its main action
     document.addEventListener('keydown', (e) => {
       if (!d.open || !d.classList.contains('nm')) return;
-      if (e.key === 'Escape') { e.preventDefault(); this.closeDialog(); }
+      if (e.key === 'Escape') { e.preventDefault(); if (!this.dlgFixed) this.closeDialog(); }
       else if (e.key === 'Enter' && (!document.activeElement || document.activeElement === document.body)) {
         const primary = d.querySelector<HTMLButtonElement>('[data-primary]');
         if (primary) { e.preventDefault(); primary.click(); }
@@ -819,14 +958,16 @@ export class App {
   private onDialogClose(): void {
     if (this.dlg.open) return; // opened again before this event arrived
     this.dialogOpen = false;
-    this.bootNotice = '';
     closeNonModal(this.dlg);
     this.placeToasts();
     if (fatalShown) return;
+    // the "open in another tab" notice cannot be dismissed: should a browser close it anyway, it comes back
+    if (this.lock.lost) { setTimeout(() => this.showTabLost(), 0); return; }
     // back to where the player was (the button that opened it), else the map
     const r = this.returnFocus;
     this.returnFocus = null;
     this.focusEl(r && r.isConnected && r.getClientRects().length && !r.closest('[inert]') ? r : this.cv);
+    if (this.warnPending) setTimeout(() => this.showSaveTrouble(), 0);
   }
 
   private openDialog(html: string, mount?: (root: HTMLElement) => void, opts: DialogOpts = {}): void {
@@ -839,16 +980,16 @@ export class App {
     const form = document.createElement('form');
     form.className = 'dlg';
     form.noValidate = true;
-    form.innerHTML = `<div class="dh"><button class="x" type="button" aria-label="${t('btn.close')}">${ICON.close}</button></div>${html}`;
+    form.innerHTML = `<div class="dh">${opts.fixed ? '' : `<button class="x" type="button" aria-label="${t('btn.close')}">${ICON.close}</button>`}</div>${html}`;
     form.addEventListener('submit', (e) => e.preventDefault());
-    // Enter triggers the dialog's main action (no real form submission: sandboxed frames block those)
+    // Enter in a field triggers the dialog's main action (no real form submission: sandboxed frames block those)
     form.addEventListener('keydown', (e) => {
       const tgt = e.target as HTMLElement;
-      if (e.key !== 'Enter' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'BUTTON' || tgt.tagName === 'SUMMARY') return;
+      if (e.key !== 'Enter' || tgt.tagName !== 'INPUT') return;
       const primary = form.querySelector<HTMLButtonElement>('[data-primary]');
       if (primary) { e.preventDefault(); primary.click(); }
     });
-    form.querySelector('.x')!.addEventListener('click', () => this.closeDialog());
+    form.querySelector('.x')?.addEventListener('click', () => this.closeDialog());
     // title and × share a sticky header, so they stay in view on long pages
     const h = form.querySelector('h2');
     if (h) {
@@ -860,7 +1001,10 @@ export class App {
     d.replaceChildren(form);
     this.dhObs.disconnect();
     this.dhObs.observe(form.querySelector('.dh')!);
-    this.dlgKeep = !!opts.keep;
+    this.dlgFixed = !!opts.fixed;
+    this.dlgKeep = !!opts.keep || this.dlgFixed;
+    // no close request (Escape, back gesture) for a fixed page; elsewhere the browser default
+    if (this.dlgFixed) d.setAttribute('closedby', 'none'); else d.removeAttribute('closedby');
     mount?.(form);
     if (!wasOpen) {
       if (!opts.boot && focusAllowed()) d.showModal();
@@ -882,8 +1026,8 @@ export class App {
     const items: [string, string][] = [['new', 'menu.new'], ['settings', 'menu.settings'], ['stats', 'menu.stats'], ['ach', 'menu.achievements'], ['help', 'menu.help'], ['save', 'menu.save']];
     this.openDialog(`
       <h2>Kreiselglück</h2>
+      ${this.saveNotices()}
       <p class="lead">${t('menu.lead', { town: g.s.town })}</p>
-      ${this.bootNotice ? `<p class="warnbox" role="alert">${esc(this.bootNotice)}</p>` : ''}
       <ul class="how">
         <li><svg viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="2" width="30" height="30" rx="9" fill="#5a616c"/><path d="M17 5v5M17 14.5v5M17 24v5" stroke="#f6f1e4" stroke-width="2.4" stroke-linecap="round"/></svg><span>${t('menu.how1')}</span></li>
         <li>${ICON.heart}<span>${t(g.s.sandbox ? 'menu.how2.sb' : 'menu.how2')}</span></li>
@@ -891,8 +1035,10 @@ export class App {
       </ul>
       <button class="btn primary" type="button" data-primary data-focus data-a="go" style="min-height:50px;font-size:18px">${primary}</button>
       <div class="grid2">${items.map(([a, k]) => `<button class="btn" type="button" data-a="${a}">${t(k)}</button>`).join('')}</div>
-      <p class="small">${t('menu.foot')} <span class="ver">${t('menu.version', { v: __APP_VERSION__ })}</span></p>`, (root) => {
+      <p class="small">${t(this.savingWorks() ? 'menu.foot' : 'menu.footNoSave')} <span class="ver">${t('menu.version', { v: __APP_VERSION__ })}</span></p>`, (root) => {
+      // sound starts on the first gesture of any kind (see the constructor), so the buttons need no unlock
       root.querySelector('[data-a=go]')!.addEventListener('click', () => this.closeDialog());
+      for (const b of root.querySelectorAll('[data-a=save-fix]')) b.addEventListener('click', () => this.openSave());
       const on = (a: string, f: () => void) => root.querySelector(`[data-a=${a}]`)!.addEventListener('click', f);
       on('new', () => this.openNewGame());
       on('settings', () => this.openSettings());
@@ -903,36 +1049,115 @@ export class App {
     }, { boot });
   }
 
+  /** Warnings about saving at the top of the menu. */
+  private saveNotices(): string {
+    const box = (k: string) => `<div class="warnbox" role="status" style="display:grid;gap:8px;justify-items:start"><p>${t(k)}</p><button class="btn" type="button" data-a="save-fix">${t('save.fix')}</button></div>`;
+    if (this.brokenRaw !== null) return box('save.heldNotice');
+    let out = this.brokenNotice ? box('toast.saveBroken') : '';
+    if (!this.savingWorks()) out += box(this.everSaved ? 'save.failNotice' : this.storeFull ? 'save.fullNotice' : 'save.blockedNotice');
+    return out;
+  }
+
+  /** The current village holds work worth keeping when something replaces it (a level, or anything built). */
+  private worthKeeping(): boolean {
+    return this.g.canUndo() || villageWorthKeeping(this.g.s);
+  }
+
+  /** Under a "replace?" question: names the village that would drop out of the "previous village" slot. */
+  private prevDropsHtml(): string {
+    const prev = this.previous();
+    return prev ? `<p class="small">${t('save.prevDrops', { town: prev.state.town, line: this.villageLine(prev.state) })}</p>` : '';
+  }
+
+  /** "Level 5 · 120 trips" (plain text) for confirmations. */
+  private villageLine(S: GameState): string {
+    return tt('save.villageLine', { level: num(S.level), count: S.trips });
+  }
+
+  /** Puts the current village into the "previous village" slot before it is replaced. */
+  private keepPrevious(): void {
+    if (!this.worthKeeping()) return;
+    const json = JSON.stringify(serialize(this.g.s));
+    this.prevMem = json;
+    this.prevStored = !this.lock.lost && write(PREV_KEY, json);
+  }
+
+  /** The village in the "previous village" slot, if any. `temp`: only in memory, gone after a reload. */
+  private previous(): { state: GameState; temp: boolean } | null {
+    const raw = this.prevMem ?? read(PREV_KEY);
+    if (!raw) return null;
+    try { return { state: deserialize(JSON.parse(raw)), temp: this.prevMem !== null && !this.prevStored }; } catch { return null; }
+  }
+
+  /** Swaps another village in and saves it. */
+  private swapIn(g: Game, warm: boolean, progress: boolean): void {
+    this.setGame(g, warm);
+    this.hasProgress = progress;
+    this.save();
+    this.closeDialog();
+  }
+
+  /** Brings back the previous village; the current one takes its place in the slot. */
+  private restorePrevious(state: GameState): void {
+    const cur = this.worthKeeping() ? JSON.stringify(serialize(this.g.s)) : null;
+    const g = new Game(state);
+    g.addGateIfMissing();
+    this.swapIn(g, true, true);
+    if (cur) {
+      this.prevMem = cur;
+      this.prevStored = !this.lock.lost && write(PREV_KEY, cur);
+    } else {
+      this.prevMem = null;
+      this.prevStored = false;
+      if (!this.lock.lost) remove(PREV_KEY);
+    }
+    this.toast(tt('toast.restored', { town: g.s.town }), undefined, 'now');
+  }
+
   openNewGame(): void {
-    const S = this.g.s;
+    const S = this.g.s, keep = this.worthKeeping();
     // with a mouse the name field gets focus; on touch screens that would pop up the keyboard
     const typeFirst = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
     const radio = (name: string, v: string, title: string, desc: string, checked: boolean, focus = false) =>
       `<label class="card"><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}${focus ? ' data-focus' : ''}><span class="cb"><b>${title}</b>${desc ? `<span>${desc}</span>` : ''}</span></label>`;
     this.openDialog(`
       <h2>${t('new.title')}</h2>
+      ${keep ? `<p class="warnbox">${t('new.replace', { town: S.town })}</p>` : ''}
       <label class="field" for="nv-name">${t('new.name')}<input class="input" id="nv-name" maxlength="28" autocomplete="off" placeholder="Mattenwil"${typeFirst ? ' data-focus' : ''}></label>
       <fieldset><legend>${t('new.map')}</legend><div class="cards">${(['river', 'lake', 'alps'] as MapType[]).map((m) => radio('map', m, t('map.' + m), t(`map.${m}.d`), m === S.mapType, m === S.mapType && !typeFirst)).join('')}</div></fieldset>
       <fieldset><legend>${t('new.size')}</legend><div class="seg">${(['S', 'M', 'L'] as MapSize[]).map((z) => radio('size', z, t('size.' + z), '', z === (S.size ?? 'S'))).join('')}</div></fieldset>
       <fieldset><legend>${t('new.mode')}</legend><div class="cards">${radio('mode', 'cozy', t('mode.cozy'), t('mode.cozy.d'), !S.sandbox)}${radio('mode', 'sandbox', t('mode.sandbox'), t('mode.sandbox.d'), S.sandbox)}</div></fieldset>
       <label class="field" for="nv-seed">${t('new.seed')}<input class="input" id="nv-seed" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off"></label>
-      ${this.hasProgress ? `<p class="warnbox">${t('new.replace', { town: S.town })}</p>` : ''}
-      <div class="btns"><button class="btn primary" type="button" data-primary data-a="go">${t('new.go')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
+      <div class="btns" id="nv-btns"><button class="btn primary" type="button" data-primary data-a="go">${t('new.go')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>
+      ${keep ? `<div class="warnbox" id="nv-confirm" hidden style="display:grid;gap:10px;scroll-margin-bottom:32px"><p tabindex="-1" style="outline:none"><b>${t('new.replaceQ', { town: S.town })}</b> ${esc(this.villageLine(S))}</p>${this.prevDropsHtml()}<div class="btns"><button class="btn primary" type="button" data-a="yes">${t('new.replaceYes')}</button><button class="btn" type="button" data-a="no">${t('new.cancel')}</button></div></div>` : ''}`, (root) => {
       const val = (n: string) => (root.querySelector(`input[name=${n}]:checked`) as HTMLInputElement).value;
-      root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
-      root.querySelector('[data-a=go]')!.addEventListener('click', () => {
+      const btns = root.querySelector('#nv-btns') as HTMLElement, confirm = root.querySelector<HTMLElement>('#nv-confirm');
+      const found = () => {
         const seedTxt = (root.querySelector('#nv-seed') as HTMLInputElement).value.replace(/\D/g, '');
         const g = createGame({
           mapType: val('map') as MapType, size: val('size') as MapSize, sandbox: val('mode') === 'sandbox',
           town: (root.querySelector('#nv-name') as HTMLInputElement).value, seed: seedTxt ? Number(seedTxt) : undefined,
           portrait: this.portrait(),
         });
+        this.keepPrevious();
         this.input.cameraMoved = false;
-        this.setGame(g, false);
-        this.hasProgress = false;
-        this.save();
-        this.closeDialog();
+        this.swapIn(g, false, false);
         if (g.s.sandbox) this.toast(tt('toast.sandbox'), undefined, 'now');
+      };
+      root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
+      // with progress at stake, "found" (also Enter in a field) only asks; the village is replaced on "yes"
+      root.querySelector('[data-a=go]')!.addEventListener('click', () => {
+        if (!confirm) { found(); return; }
+        btns.hidden = true;
+        confirm.hidden = false;
+        confirm.scrollIntoView({ block: 'nearest' });
+        this.focusEl(confirm.querySelector<HTMLElement>('p'));
+      });
+      confirm?.querySelector('[data-a=yes]')!.addEventListener('click', found);
+      confirm?.querySelector('[data-a=no]')!.addEventListener('click', () => {
+        confirm.hidden = true;
+        btns.hidden = false;
+        this.focusEl(root.querySelector<HTMLElement>('[data-a=go]'));
       });
     }, { keep: true });
   }
@@ -1035,12 +1260,14 @@ export class App {
 
   openAchievements(): void {
     const g = this.g, S = g.s;
-    const got = ACHIEVEMENTS.filter((a) => S.achievements[a.id]).length;
+    // badges belong to the player: free building shows the ones earned in other villages
+    const own = S.sandbox ? this.badges : S.achievements;
+    const got = ACHIEVEMENTS.filter((a) => own[a.id]).length, n = ACHIEVEMENTS.length;
     this.openDialog(`
       <h2>${t('ach.title')}</h2>
-      <p class="small">${S.sandbox ? t('ach.sandbox') : t('ach.count', { a: got, b: ACHIEVEMENTS.length })}</p>
+      <p class="small">${!S.sandbox ? t('ach.count', { a: got, b: n }) : got ? t('ach.sandboxKept', { a: got, b: n }) : t('ach.sandbox')}</p>
       <div class="badges">${ACHIEVEMENTS.map((a) => {
-        const on = !!S.achievements[a.id], v = Math.min(a.target, a.value(g));
+        const on = !!own[a.id], v = Math.min(a.target, a.value(g));
         const progress = !on && !S.sandbox && a.target > 1 ? ` ${t('ach.progress', { a: v, b: a.target })}` : '';
         return `<div class="badge${on ? '' : ' off'}">${badge(a.id, on)}<div><b>${t('ach.' + a.id)}</b><span>${t(`ach.${a.id}.d`)}${progress}</span></div></div>`;
       }).join('')}</div>
@@ -1058,69 +1285,122 @@ export class App {
     }, { small: true });
   }
 
-  openSave(): void {
-    const code = exportString(this.g.s);
-    let backup: string | null = null;
-    try { backup = localStorage.getItem(BACKUP_KEY); } catch { backup = null; }
+  /** Copies text: the clipboard API first, then the old way. True only if it really worked. */
+  private async copyText(text: string, area: HTMLTextAreaElement): Promise<boolean> {
+    area.focus();
+    area.select();
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* blocked or missing */ }
+    // keep the text selected, so the player can still copy it by hand
+    area.focus();
+    area.select();
+    try { return document.execCommand('copy'); } catch { return false; }
+  }
+
+  /** Export, import, the previous village and backups. `note` is a short status line at the top. */
+  openSave(note = ''): void {
+    const S = this.g.s, code = exportString(S), held = this.brokenRaw;
+    const backup = held ?? read(BACKUP_KEY), prev = this.previous();
+    this.brokenNotice = false;
+    const h3 = (k: string) => `<h3 style="margin:0;font:600 17px Fredoka,Nunito,sans-serif">${t(k)}</h3>`;
+    const backupHtml = backup === null ? '' : `<details${held !== null ? ' open' : ''}><summary>${t(held !== null ? 'save.backupHeld' : 'save.backup')}</summary><div style="display:grid;gap:10px;margin-top:10px">
+        <p class="small">${t(held !== null ? 'save.backupHeldD' : 'save.backupD')}</p>
+        <textarea class="input" id="sv-bak" readonly aria-label="${t('save.backup')}">${esc(backup)}</textarea>
+        ${held !== null ? `<div class="btns"><button class="btn" type="button" data-a="bak-copy">${t('save.copy')}</button><button class="btn" type="button" data-a="bak-drop">${t('save.discard')}</button></div><p class="small" id="sv-bak-st" role="status"></p>` : ''}
+      </div></details>`;
     this.openDialog(`
       <h2>${t('save.title')}</h2>
-      <h3 style="margin:0;font:600 17px Fredoka,Nunito,sans-serif">${t('save.export')}</h3>
+      ${note ? `<p class="small" id="sv-note" role="status" tabindex="-1" data-focus style="outline:none">${esc(note)}</p>` : ''}
+      ${this.savingWorks() || held !== null ? '' : `<p class="warnbox">${t('save.notSaved')}</p>`}
+      ${held !== null ? backupHtml : ''}
+      ${h3('save.export')}
       <p class="small">${t('save.exportD')}</p>
       <textarea class="input" id="sv-out" readonly aria-label="${t('save.export')}">${esc(code)}</textarea>
-      <div class="btns"><button class="btn" type="button" data-a="copy" data-focus>${t('save.copy')}</button></div>
-      <h3 style="margin:0;font:600 17px Fredoka,Nunito,sans-serif">${t('save.import')}</h3>
+      <div class="btns" style="align-items:center"><button class="btn" type="button" data-a="copy"${note ? '' : ' data-focus'}>${t('save.copy')}</button><span class="small" id="sv-copy" role="status" style="flex:1 1 220px"></span></div>
+      ${prev ? `${h3('save.prev')}
+      <p class="small">${t('save.prevD', { town: prev.state.town, line: this.villageLine(prev.state) })}${prev.temp ? ` ${t('save.prevTemp')}` : ''}</p>
+      <div class="btns"><button class="btn" type="button" data-a="restore">${t('save.restore', { town: prev.state.town })}</button></div>` : ''}
+      ${h3('save.import')}
       <p class="small">${t('save.importD')}</p>
       <textarea class="input" id="sv-in" aria-label="${t('save.import')}" spellcheck="false"></textarea>
       <p class="err" id="sv-err" role="alert" hidden></p>
-      ${backup ? `<details><summary>${t('save.backup')}</summary><p class="small">${t('save.backupD')}</p><textarea class="input" readonly aria-label="${t('save.backup')}">${esc(backup)}</textarea></details>` : ''}
-      <div class="btns"><button class="btn primary" type="button" data-primary data-a="load">${t('save.load')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
-      const out = root.querySelector('#sv-out') as HTMLTextAreaElement;
-      const copyBtn = root.querySelector<HTMLButtonElement>('[data-a=copy]')!;
+      <div class="warnbox" id="sv-confirm" hidden style="display:grid;gap:10px;scroll-margin-bottom:32px"><p tabindex="-1" style="outline:none"></p>${this.prevDropsHtml()}<div class="btns"><button class="btn primary" type="button" data-a="yes">${t('save.replaceYes')}</button><button class="btn" type="button" data-a="no">${t('new.cancel')}</button></div></div>
+      ${held === null ? backupHtml : ''}
+      <div class="btns" id="sv-btns"><button class="btn primary" type="button" data-primary data-a="load">${t('save.load')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
+      const $r = <E extends HTMLElement = HTMLElement>(sel: string) => root.querySelector(sel) as E;
+      const out = $r<HTMLTextAreaElement>('#sv-out'), inp = $r<HTMLTextAreaElement>('#sv-in');
+      const err = $r('#sv-err'), confirm = $r('#sv-confirm'), btns = $r('#sv-btns');
+      const copyBtn = $r<HTMLButtonElement>('[data-a=copy]'), copySt = $r('#sv-copy');
       let copyT = 0;
-      const copied = () => {
-        this.toast(tt('toast.copied'), undefined, 'now');
-        copyBtn.textContent = tt('save.copied');
-        clearTimeout(copyT);
-        copyT = window.setTimeout(() => { copyBtn.textContent = tt('save.copy'); }, 2000);
-      };
+      // the result shows in the dialog (it stays there) and as a toast right away
       copyBtn.addEventListener('click', async () => {
-        out.select();
-        try { await navigator.clipboard.writeText(code); copied(); } catch {
-          try { if (!document.execCommand('copy')) throw new Error('copy'); copied(); } catch { this.toast(tt('toast.copyFailed'), 6000, 'now'); }
-        }
+        const ok = await this.copyText(code, out);
+        copySt.textContent = tt(ok ? 'toast.copied' : 'toast.copyFailed');
+        this.toast(tt(ok ? 'toast.copied' : 'toast.copyFailed'), ok ? undefined : 6000, 'now');
+        clearTimeout(copyT);
+        if (!ok) return;
+        copyBtn.textContent = tt('save.copied');
+        copyT = window.setTimeout(() => { copyBtn.textContent = tt('save.copy'); }, 2000);
       });
-      const input = root.querySelector('#sv-in') as HTMLTextAreaElement, err = root.querySelector('#sv-err') as HTMLElement;
+      if (held !== null) {
+        // the old save may be overwritten once the player has copied it or let it go
+        const release = (msg: string) => {
+          this.brokenRaw = null;
+          const ok = this.save();
+          this.openSave([msg, ok ? tt('save.resumed') : ''].filter(Boolean).join(' '));
+        };
+        $r('[data-a=bak-copy]').addEventListener('click', async () => {
+          if (await this.copyText(held, $r<HTMLTextAreaElement>('#sv-bak'))) release(tt('toast.copied'));
+          else $r('#sv-bak-st').textContent = tt('toast.copyFailed');
+        });
+        $r('[data-a=bak-drop]').addEventListener('click', () => release(''));
+      }
+      root.querySelector('[data-a=restore]')?.addEventListener('click', () => { if (prev) this.restorePrevious(prev.state); });
+      let parsed: GameState | null = null;
+      const load = () => {
+        if (!parsed) return;
+        const g = new Game(parsed);
+        g.addGateIfMissing();
+        this.keepPrevious();
+        this.swapIn(g, true, true);
+        this.toast(tt('toast.imported', { town: g.s.town }), undefined, 'now');
+      };
       // the error is announced, tied to the field, and goes away once the text changes
-      const clearErr = () => {
+      const reset = () => {
+        parsed = null;
         err.hidden = true;
         err.textContent = '';
-        input.removeAttribute('aria-invalid');
-        input.removeAttribute('aria-describedby');
+        inp.removeAttribute('aria-invalid');
+        inp.removeAttribute('aria-describedby');
+        confirm.hidden = true;
+        btns.hidden = false;
       };
-      input.addEventListener('input', clearErr);
-      root.querySelector('[data-a=load]')!.addEventListener('click', () => {
-        const txt = input.value;
-        try {
-          const g = new Game(importString(txt));
-          g.addGateIfMissing();
-          this.setGame(g, true);
-          this.hasProgress = true;
-          this.save();
-          this.closeDialog();
-          this.toast(tt('toast.imported', { town: g.s.town }), undefined, 'now');
-        } catch {
+      inp.addEventListener('input', reset);
+      $r('[data-a=load]').addEventListener('click', () => {
+        try { parsed = importString(inp.value); } catch {
+          parsed = null;
           err.hidden = false;
           err.textContent = tt('save.invalid');
-          input.setAttribute('aria-invalid', 'true');
-          input.setAttribute('aria-describedby', 'sv-err');
+          inp.setAttribute('aria-invalid', 'true');
+          inp.setAttribute('aria-describedby', 'sv-err');
+          return;
         }
+        if (!this.worthKeeping()) { load(); return; }
+        // replacing a village with progress needs a clear "yes"
+        const q = confirm.querySelector('p')!;
+        q.innerHTML = `<b>${t('save.replaceQ', { town: S.town, other: parsed.town })}</b> ${esc(this.villageLine(S))}. ${t('save.replaceD')}`;
+        btns.hidden = true;
+        confirm.hidden = false;
+        confirm.scrollIntoView({ block: 'nearest' });
+        this.focusEl(q);
       });
-      root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
+      confirm.querySelector('[data-a=yes]')!.addEventListener('click', load);
+      confirm.querySelector('[data-a=no]')!.addEventListener('click', () => { reset(); this.focusEl(inp); });
+      $r('[data-a=back]').addEventListener('click', () => this.openMenu());
     }, { small: true, keep: true });
   }
 }
 
-/** Shows a friendly error screen above everything and stops the game loop; the game state is already in localStorage. */
+/** Shows a friendly error screen above everything and stops the game loop. It only promises a saved village when saving works. */
 export function showFatal(err: unknown): void {
   const el = document.getElementById('fatal') as HTMLDialogElement | null;
   if (!el || fatalShown) return;
@@ -1132,7 +1412,15 @@ export function showFatal(err: unknown): void {
     closeNonModal(d);
   }
   const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-  el.innerHTML = `<h2 id="fatal-t">${t('err.title')}</h2><p id="fatal-d">${t('err.text')}</p><details><summary>${t('err.details')}</summary><pre>${esc(msg)}</pre></details><button class="btn primary" type="button">${t('err.reload')}</button>`;
+  // promise a saved village only when saving works; otherwise offer the save code to copy
+  let text = t('err.text'), rescue = '';
+  if (fatalHooks && !fatalHooks.saved()) {
+    let code = '';
+    try { code = fatalHooks.code(); } catch { code = ''; }
+    text = t(code ? 'err.textUnsaved' : 'err.textNoSave');
+    if (code) rescue = `<textarea class="input" readonly aria-label="${t('save.export')}">${esc(code)}</textarea>`;
+  }
+  el.innerHTML = `<h2 id="fatal-t">${t('err.title')}</h2><p id="fatal-d">${text}</p>${rescue}<details><summary>${t('err.details')}</summary><pre>${esc(msg)}</pre></details><button class="btn primary" type="button">${t('err.reload')}</button>`;
   const btn = el.querySelector('button')!;
   btn.addEventListener('click', () => location.reload());
   const show = () => {

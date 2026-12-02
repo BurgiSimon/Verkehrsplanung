@@ -58,7 +58,7 @@ function registerServiceWorker(app: App): void {
 
 function start(hotData: unknown): void {
   try {
-    const app = new App(loadSettings());
+    const app = new App(loadSettings(hotData));
     app.boot(hotData);
     // hook for the end-to-end tests
     if (location.hash === '#e2e') (window as unknown as { __kg: App }).__kg = app;
