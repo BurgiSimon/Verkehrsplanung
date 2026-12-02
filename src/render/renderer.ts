@@ -228,6 +228,18 @@ export class Renderer {
       ctx.globalAlpha = 1;
     }
 
+    // honking: vehicles that have been standing in a jam for a while
+    for (const c of g.cars) {
+      if (c.dead || c.st !== 'drive' || c.stuck < 8 || c.hold || !inView(c.x, c.y)) continue;
+      const x = c.x, y = c.y - 9 + (rm ? 0 : Math.sin(t * 6 + c.id) * 0.6);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(x, y, 4.6, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#e0a526'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.fillStyle = '#c0392b';
+      ctx.fillRect(x - 0.7, y - 2.8, 1.4, 3.4);
+      ctx.beginPath(); ctx.arc(x, y + 2.2, 0.8, 0, TAU); ctx.fill();
+    }
+
     // wishes and shop states
     for (const b of S.b) {
       if (!inView(b.x * T + T / 2, b.y * T, 30)) continue;

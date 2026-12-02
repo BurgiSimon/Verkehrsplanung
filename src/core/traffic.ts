@@ -12,6 +12,10 @@ import type { Game } from './game';
 import { bestArrival, moveOK, search, tilesTo } from './routing';
 import type { Vehicle } from './types';
 
+/** Seconds without moving after which a vehicle squeezes through (gridlock safety net). */
+export let STUCK_LIMIT = 24;
+export const setStuckLimit = (v: number): void => { STUCK_LIMIT = v; };
+
 const gapOf = (a: Vehicle, b: Vehicle): number => (a.vlen + b.vlen) / 2 + 2.5;
 
 /** How a vehicle may enter tile n with a movement. */
@@ -341,7 +345,7 @@ export function step(g: Game, dt: number): void {
     else if (!c.hold) c.stuck += dt;
     if (c.v < 2) g.heatAcc[c.tile] += dt;
     if (c.stuck > 7 && g.rand() < dt * 0.05) g.emit({ type: 'sfx', name: 'honk' });
-    if (c.stuck > 16) {
+    if (c.stuck > STUCK_LIMIT) {
       c.ghost = 3;
       c.stuck = 0;
       S.mood = Math.max(0, S.mood - 0.5);
