@@ -1,5 +1,56 @@
 # Changelog
 
+## 1.1.0
+
+### Verkehr
+- Kreuzungen in Reihe verkeilen sich viel seltener. Drei Ursachen sind behoben: Autos, deren Wege sich auf einem Kreuzungsfeld trennen, stehen nicht mehr hintereinander an. Reservierungen wartender Autos halten niemanden mehr auf, der schon in der Kreuzung steht oder ihr gerade Platz macht. Wenden mitten auf einer Kreuzung kostet in der Routensuche etwas, darum fahren Autos lieber um den Block.
+- Autos, die aus einer Einfahrt kommen, fahren nicht mehr in Autos hinein, die am Ende einer Sackgasse wenden.
+- Wer lange an seiner Einfahrt wartet, kommt fair an die Reihe: Nach 20 Sekunden reserviert das Auto seinen Weg über die nächste Kreuzung wie die Autos, die dort warten. Wartezeiten über eine Minute an Ladeneinfahrten sind seltener geworden.
+
+### Spiel
+- Lieferwagen werden fair verteilt: Unterwegs befindliche Ware zählt mit, der Laden, der am längsten wartet, kommt zuerst dran, und zwei Wagen fahren nicht mehr zum selben Laden. Leere Läden im späten Spiel sind von rund fünf auf einen halben pro Dorf gesunken. Damit stimmt jetzt auch, was 1.0.1 schon versprochen hatte.
+- Neue Häuser und Läden entstehen nur dort, wo sie eine Strasse zum Ortseingang bekommen können, und der Ortseingang wird nie zugebaut.
+- Die Ziele nennen Läden, die keine Ware bekommen, weil ihre Strasse nicht zum Ortseingang führt.
+- Einen Baum fällen kostet CHF 2, gleich viel wie der Aufpreis, wenn eine Strasse über einen Baum gebaut wird; Abriss und Tooltip zeigen den Preis. Rückgängig nimmt auch Abzeichen-Fortschritt zurück, Abzeichen lassen sich nicht mehr durch Bauen und Abreissen sammeln.
+- Die Tagesstatistik übersteht Speichern und Laden. Das Abzeichen «Vier Jahreszeiten» kommt erst nach einem ganzen Jahr.
+
+### Speicherstände
+- Es speichert immer nur ein Tab; ältere Tabs pausieren mit einem Hinweis.
+- Klappt das Speichern nicht (Speicher voll oder blockiert), sagt das Spiel das deutlich und bietet den Export an. Die Fehlerseite zeigt dann den Spielstand zum Kopieren.
+- Neues Dorf und Import fragen nach, wenn im aktuellen Dorf schon etwas passiert ist, und legen es als «Vorheriges Dorf» ab. Im Dialog Spielstand lässt es sich zurückholen.
+- Abzeichen gehören zum Spieler und gelten über alle Dörfer.
+- Speichern alle 10 Sekunden echter Zeit, auch beim Wechsel in einen anderen Tab.
+
+### Bedienung und Barrierefreiheit
+- Dialoge setzen den Fokus sinnvoll und geben ihn beim Schliessen zurück; der Titel bleibt beim Scrollen sichtbar. Ein Klick neben ein Formular schliesst es nicht mehr.
+- Die Fehlerseite bleibt oben und lässt sich nicht wegklicken.
+- Meldungen stehen Schlange, statt sich gegenseitig zu verdrängen; Antworten auf eine Aktion erscheinen sofort.
+- Leertaste und Pfeiltasten bedienen Knöpfe und Felder, statt das Spiel zu pausieren oder die Karte zu verschieben. Statusleiste, Werkzeuge und Ampelknöpfe haben vollständige Namen für Screenreader.
+- Ton startet mit der ersten Berührung; die Regler spielen eine Hörprobe.
+- Alle Texte erreichen mindestens 4.5:1 Kontrast. Fehlt Geld, färbt sich die Vorschau rot und der Tooltip sagt es.
+
+### Handy und Tablet
+- Statusleiste und Werkzeuge passen ab 320 Pixel Breite, auch im Querformat mit Notch.
+- Das Infopanel ist auf dem Handy eine Tafel unten, im Querformat eine Seitenleiste; die Karte rückt die Auswahl daneben. Die Einführung klappt sich solange zu einer kleinen Pille zusammen.
+- Zoomen mit zwei Fingern klappt auch über Tafeln, die Seite selbst zoomt nicht mehr mit. Autos lassen sich antippen. Knöpfe sind mindestens 44 Pixel gross.
+
+### Darstellung
+- Scharfes Zoomen auf hochauflösenden Bildschirmen ohne Ruckeln, keine Nähte zwischen Kacheln, kein schwarzes Bild beim Drehen oder Vergrössern des Fensters.
+- Die Karte passt sich neben die Tafeln ein und bleibt während der Einführung ruhig. Rückgängig zeichnet sofort neu.
+
+### Texte
+- Deutsch und Englisch mit echten Mehrzahlformen, Schweizer Zahlenformat und Artikeln («Die Bäckerei bleibt stehen.»).
+- Anleitung und Hinweise beschreiben die echte Kreuzungsregel (kurz halten, wer zuerst da ist, fährt zuerst) statt Rechtsvortritt.
+- Freies Bauen erwähnt keine Freischaltungen mehr.
+
+### Technik
+- Offline spielbar ab dem ersten Besuch: Der Service Worker lädt beim Installieren das ganze Spiel. Eine neue Version meldet sich, alte Caches werden aufgeräumt, Weiterleitungen nach einem Umzug der Seite werden befolgt.
+- Die Einzeldatei heisst `dist-single/kreiselglueck.html` und lädt nichts nach; sie läuft auch per Doppelklick und im abgeschotteten Frame mit strenger CSP.
+- Ein Workflow für alles: Veröffentlicht wird auf GitHub Pages nur, wenn Build, Unit- und End-to-End-Tests grün sind.
+- Die Versionsnummer steht im Hauptmenü.
+- `npm run survey` misst Verkeilungen über viele planlos gewachsene Dörfer.
+- Deutlich mehr Tests: 153 Unit-Tests und über 130 End-to-End-Tests auf Desktop und Handy.
+
 ## 1.0.1
 
 - Verkehr: Wer an einer Kreuzung lange feststeckt, nimmt einen Umweg; blockierte Freigaben verfallen. In einem planlos gewachsenen Dorf mit 55 Familien gibt es über 40 Spielminuten kaum noch Verkeilungen.
