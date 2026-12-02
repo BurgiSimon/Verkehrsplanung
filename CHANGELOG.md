@@ -54,7 +54,7 @@
 - Ein Workflow für alles: Veröffentlicht wird auf GitHub Pages nur, wenn Build, Unit- und End-to-End-Tests grün sind.
 - Die Versionsnummer steht im Hauptmenü.
 - `npm run survey` misst Verkeilungen über viele planlos gewachsene Dörfer.
-- Deutlich mehr Tests: 154 Unit-Tests und 142 End-to-End-Läufe auf Desktop und Handy (1.0.1: 35 Unit-Tests).
+- Deutlich mehr Tests: 154 Unit-Tests und 142 End-to-End-Läufe auf Desktop und Handy.
 
 ## 1.0.1
 
