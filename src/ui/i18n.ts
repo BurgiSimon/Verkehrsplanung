@@ -145,6 +145,8 @@ const de: Dict = {
   'err.title': 'Hoppla, da ist etwas schiefgelaufen', 'err.text': 'Dein Dorf ist gespeichert. Lade die Seite neu, dann geht es weiter.',
   'err.reload': 'Neu laden', 'err.details': 'Details',
   'a11y.canvas': 'Karte von {town}. Werkzeuge mit den Tasten 1 bis 6 wählen.',
+  // platform
+  'toast.update': 'Eine neue Version von Kreiselglück ist bereit. Sie startet beim nächsten Öffnen des Spiels.',
 };
 
 const en: Dict = {
@@ -291,6 +293,8 @@ const en: Dict = {
   'err.title': 'Oops, something went wrong', 'err.text': 'Your village is saved. Reload the page to carry on.',
   'err.reload': 'Reload', 'err.details': 'Details',
   'a11y.canvas': 'Map of {town}. Choose tools with keys 1 to 6.',
+  // platform
+  'toast.update': 'A new version of Kreiselglück is ready. It starts next time you open the game.',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };

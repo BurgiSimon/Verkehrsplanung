@@ -11,18 +11,49 @@ import { tt } from './ui/i18n';
 addEventListener('error', (e) => showFatal(e.error ?? e.message));
 addEventListener('unhandledrejection', (e) => showFatal(e.reason));
 
+const UPDATE_CHECK_MS = 60 * 60 * 1000;
+
+/** Shows a toast once the player is free: tab visible, no dialog open, no other toast. */
+function toastWhenIdle(app: App, key: string, ms?: number): void {
+  const busy = () => document.hidden || app.dialogOpen || !!document.querySelector('#toast.show');
+  const attempt = () => { if (busy()) setTimeout(attempt, 1500); else app.toast(tt(key), ms); };
+  attempt();
+}
+
 function registerServiceWorker(app: App): void {
-  if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
+  if (!import.meta.env.PROD || !('serviceWorker' in navigator) || !('caches' in window)) return;
   // Sandboxed frames (embeds, previews) cannot use service workers; that's fine.
   if (window.top !== window.self || !window.isSecureContext) return;
-  navigator.serviceWorker.register('./sw.js').then((reg) => {
-    reg.addEventListener('updatefound', () => {
-      const w = reg.installing;
-      w?.addEventListener('statechange', () => {
-        if (w.state === 'activated' && !navigator.serviceWorker.controller) app.toast(tt('toast.offline'));
-      });
+  // The single-file build drops the manifest link and has no sw.js next to it.
+  if (!document.querySelector('link[rel="manifest"]')) return;
+  const sw = navigator.serviceWorker;
+  const hadController = !!sw.controller;
+  // A worker takes over only once its cache is complete; when it is fully active, older
+  // caches are gone. If its cache holds the script running here, this tab is up to date,
+  // and on the first visit that means "works offline". If not, a newer version was
+  // deployed meanwhile and starts on the next launch.
+  const check = () => caches.match(import.meta.url).then((hit) => {
+    if (!hit) toastWhenIdle(app, 'toast.update', 6000);
+    else if (!hadController) toastWhenIdle(app, 'toast.offline');
+  }, () => undefined);
+  sw.addEventListener('controllerchange', () => {
+    const w = sw.controller;
+    if (w?.state === 'activated') void check();
+    else w?.addEventListener('statechange', () => { if (w.state === 'activated') void check(); });
+  });
+  // updateViaCache 'none': the browser always asks the server for a new sw.js
+  const register = () => sw.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+    // Tabs and installed apps can stay open for days: look for a new version on return.
+    let checked = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || Date.now() - checked < UPDATE_CHECK_MS) return;
+      checked = Date.now();
+      reg.update().catch(() => undefined);
     });
   }).catch(() => undefined);
+  // after the page has loaded, so these downloads do not compete with the game's own
+  if (document.readyState === 'complete') register();
+  else addEventListener('load', register, { once: true });
 }
 
 function start(hotData: unknown): void {

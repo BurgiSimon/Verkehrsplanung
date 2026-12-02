@@ -50,10 +50,14 @@ npm run dev
 | `npm run build:single` | Zusätzlich `dist-single/kreiselglueck.html`: eine einzige Datei mit eingebettetem Skript, Stil und Schriften, für eingebettete Frames oder zum Öffnen per Doppelklick |
 | `npm run typecheck` | TypeScript (strict) für App, Tests und Konfiguration |
 | `npm test` | Unit-Tests (Vitest): Geometrie, Kartengenerator, Routing, Verkehr, Speicherstände |
-| `npm run e2e` | End-to-End-Tests (Playwright) auf Desktop- und Handy-Viewport gegen `npm run preview` |
+| `npm run e2e` | Baut zuerst (`build:single`) und testet dann End-to-End (Playwright) auf Desktop- und Handy-Viewport gegen `npm run preview`: Spiel, Offline-Betrieb, Einzeldatei im abgeschotteten Frame |
+| `npm run survey` | Stau-Erhebung über viele Karten (Vitest, `tests/bench`), gibt die Messwerte aus |
 | `npm run icons` | App-Icons aus `public/icons/favicon.svg` rendern |
+| `node scripts/make-og.mjs` | Vorschaubild `public/icons/og.png` (1200×630) aus einer echten Spielszene; braucht `npm run preview` |
 
-Für `npm run e2e` und `npm run icons` kann mit `PW_CHROMIUM=/pfad/zu/chrome` ein vorhandenes Chromium verwendet werden.
+Für `npm run e2e`, `npm run icons` und `make-og` kann mit `PW_CHROMIUM=/pfad/zu/chrome` ein vorhandenes Chromium verwendet werden.
+
+Die Versionsnummer aus `package.json` steht unten im Hauptmenü.
 
 ## Architektur
 
@@ -74,7 +78,8 @@ src/
     sprites.ts     Häuser, Läden, Ortseingang, Bäume, Berge, Strassen, Fahrzeuge
   ui/          Oberfläche: app.ts (Statusleiste, Dialoge, Infopanel, Einführung), input.ts, i18n.ts (DE/EN), icons.ts
   audio/       Web-Audio-Musik und Geräusche (synthetisiert, keine Audiodateien)
-public/        Manifest, Service Worker, Icons
+public/        Manifest, Icons
+scripts/       Einzeldatei-Build, Vorlage und Precache-Liste für den Service Worker, Icons und Vorschaubild
 tests/unit     Vitest
 tests/e2e      Playwright
 ```
@@ -91,9 +96,11 @@ Die Simulation läuft mit festem Zeitschritt (30 Hz) und ist unabhängig von der
 
 ## Deployment
 
-Der Build in `dist/` ist statisch und nutzt relative Pfade (`base: './'`). Er läuft auf jedem Webserver und in Unterordnern. Der Workflow `.github/workflows/pages.yml` veröffentlicht ihn bei jedem Push auf `main` auf GitHub Pages; `.github/workflows/ci.yml` führt Typprüfung, Unit-Tests, Build und End-to-End-Tests aus.
+Der Build in `dist/` ist statisch und nutzt relative Pfade (`base: './'`). Er läuft auf jedem Webserver und in Unterordnern. Der Workflow `.github/workflows/ci.yml` führt bei jedem Push und Pull Request Typprüfung, Build, Unit-Tests und End-to-End-Tests aus. Nur wenn alles grün ist, veröffentlicht er einen Push auf `main` auf GitHub Pages.
 
-Über HTTPS installiert sich das Spiel als Progressive Web App und funktioniert danach offline. In eingebetteten Frames (iframes) wird kein Service Worker registriert.
+Mit `SITE_URL=https://…/ npm run build` bekommen die Vorschau-Links (`og:image`, `og:url`) absolute Adressen; der Pages-Workflow setzt das automatisch.
+
+Über HTTPS installiert sich das Spiel als Progressive Web App: Schon beim ersten Besuch lädt der Service Worker das ganze Spiel in den Cache, danach läuft es offline. Der Build schreibt dafür `dist/sw.js` mit der Liste aller Dateien und einem Cache-Namen aus ihrem Inhalt. Nach einem neuen Deployment übernimmt beim nächsten Start die neue Version, alte Caches werden gelöscht; ein noch offenes Spiel meldet, dass eine neue Version bereit ist. In eingebetteten Frames (iframes) und im Einzeldatei-Build wird kein Service Worker registriert; die Einzeldatei lädt nichts nach.
 
 ## Barrierefreiheit
 
