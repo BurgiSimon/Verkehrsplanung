@@ -5,3 +5,6 @@ playwright-report/
 *.log
 .DS_Store
 dist-single/
+kreiselglueck-*.zip
+kreiselglueck-*.gitbundle
+kreiselglueck-spiel.html
