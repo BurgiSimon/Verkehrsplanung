@@ -4,6 +4,7 @@ import {
   type MapSize, type MapType, type Tool,
 } from '../core/constants';
 import { Game, createGame, isShop } from '../core/game';
+import { planTrip } from '../core/routing';
 import { BACKUP_KEY, LEGACY_KEY, SAVE_KEY, deserialize, exportString, importString, serialize } from '../core/save';
 import type { Building, GameEvent, GameState, Vehicle } from '../core/types';
 import { AudioEngine } from '../audio/audio';
@@ -101,7 +102,7 @@ export class App {
     $<HTMLDetailsElement>('goals').open = this.cam.W >= 900 && this.cam.W > this.cam.H;
     this.resize();
     this.cam.fit();
-    this.openMenu();
+    this.openMenu(false);
     if (broken) this.toast(tt('toast.saveBroken'), 8000);
     window.claude?.hot?.snapshot?.(() => serialize(this.g.s));
     requestAnimationFrame((ts) => { this.lastTs = ts; this.loop(ts); });
@@ -382,7 +383,7 @@ export class App {
     const g = this.g, S = g.s, el = $('tutorial');
     if (S.tutorial < 0 || S.sandbox) { el.hidden = true; return; }
     const done = [
-      () => g.houses().every((b) => b.door >= 0),
+      () => g.houses().every((b) => b.door >= 0 && planTrip(g, b, 'bakery') !== null),
       () => S.trips >= 5,
       () => this.input.cameraMoved,
       () => S.level >= 2,
@@ -574,6 +575,13 @@ export class App {
     d.innerHTML = `<form class="dlg" novalidate><button class="x" type="button" aria-label="${t('btn.close')}">${ICON.close}</button>${html}</form>`;
     const form = d.querySelector('form')!;
     form.addEventListener('submit', (e) => e.preventDefault());
+    // Enter triggers the dialog's main action (no real form submission: sandboxed frames block those)
+    form.addEventListener('keydown', (e) => {
+      const tgt = e.target as HTMLElement;
+      if (e.key !== 'Enter' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'BUTTON' || tgt.tagName === 'SUMMARY') return;
+      const primary = form.querySelector<HTMLButtonElement>('[data-primary]');
+      if (primary) { e.preventDefault(); primary.click(); }
+    });
     form.querySelector('.x')!.addEventListener('click', () => this.closeDialog());
     const h = d.querySelector('h2');
     if (h) { h.id = 'dlg-title'; if (small) h.classList.add('sm'); }
@@ -586,7 +594,7 @@ export class App {
 
   closeDialog(): void { if (this.dlg.open) this.dlg.close(); }
 
-  openMenu(): void {
+  openMenu(focusPrimary = true): void {
     const g = this.g, primary = this.hasProgress ? t('menu.continue') : t('menu.start');
     const items: [string, string][] = [['new', 'menu.new'], ['settings', 'menu.settings'], ['stats', 'menu.stats'], ['ach', 'menu.achievements'], ['help', 'menu.help'], ['save', 'menu.save']];
     this.openDialog(`
@@ -597,7 +605,7 @@ export class App {
         <li>${ICON.heart}<span>${t('menu.how2')}</span></li>
         <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="#22305e"/><path d="M21 8.5a9 9 0 1 0 4.5 13.2A7.2 7.2 0 0 1 21 8.5z" fill="#ffd77a"/></svg><span>${t('menu.how3')}</span></li>
       </ul>
-      <button class="btn primary" type="submit" data-a="go" style="min-height:50px;font-size:18px">${primary}</button>
+      <button class="btn primary" type="button" data-primary data-a="go" style="min-height:50px;font-size:18px">${primary}</button>
       <div class="grid2">${items.map(([a, k]) => `<button class="btn" type="button" data-a="${a}">${t(k)}</button>`).join('')}</div>
       <p class="small">${t('menu.foot')}</p>`, (root) => {
       root.querySelector('[data-a=go]')!.addEventListener('click', () => { this.audio.unlock(); this.closeDialog(); });
@@ -608,7 +616,7 @@ export class App {
       on('ach', () => this.openAchievements());
       on('help', () => this.openHelp());
       on('save', () => this.openSave());
-      setTimeout(() => (root.querySelector('[data-a=go]') as HTMLButtonElement).focus(), 0);
+      if (focusPrimary) setTimeout(() => (root.querySelector('[data-a=go]') as HTMLButtonElement).focus(), 0);
     });
   }
 
@@ -624,7 +632,7 @@ export class App {
       <fieldset><legend>${t('new.mode')}</legend><div class="cards">${radio('mode', 'cozy', t('mode.cozy'), t('mode.cozy.d'), !S.sandbox)}${radio('mode', 'sandbox', t('mode.sandbox'), t('mode.sandbox.d'), S.sandbox)}</div></fieldset>
       <label class="field" for="nv-seed">${t('new.seed')}<input class="input" id="nv-seed" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off"></label>
       ${this.hasProgress ? `<p class="warnbox">${t('new.replace', { town: S.town })}</p>` : ''}
-      <div class="btns"><button class="btn primary" type="submit" data-a="go">${t('new.go')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
+      <div class="btns"><button class="btn primary" type="button" data-primary data-a="go">${t('new.go')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       const val = (n: string) => (root.querySelector(`input[name=${n}]:checked`) as HTMLInputElement).value;
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
       root.querySelector('[data-a=go]')!.addEventListener('click', () => {
@@ -758,7 +766,7 @@ export class App {
       <textarea class="input" id="sv-in" aria-label="${t('save.import')}" spellcheck="false"></textarea>
       <p class="err" id="sv-err" hidden>${t('save.invalid')}</p>
       ${backup ? `<details><summary>${t('save.backup')}</summary><p class="small">${t('save.backupD')}</p><textarea class="input" readonly aria-label="${t('save.backup')}">${esc(backup)}</textarea></details>` : ''}
-      <div class="btns"><button class="btn primary" type="submit" data-a="load">${t('save.load')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
+      <div class="btns"><button class="btn primary" type="button" data-primary data-a="load">${t('save.load')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       const out = root.querySelector('#sv-out') as HTMLTextAreaElement;
       root.querySelector('[data-a=copy]')!.addEventListener('click', async () => {
         out.select();
