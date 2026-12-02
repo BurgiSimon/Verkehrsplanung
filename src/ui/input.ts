@@ -29,6 +29,9 @@ export class Input {
   /** Fingers that went down on a panel over the map (client coordinates), so they can join a pinch. */
   private overlay = new Map<number, { x: number; y: number }>();
 
+  /** True while a finger or mouse button is down on the map. */
+  get busy(): boolean { return this.ptrs.size > 0; }
+
   constructor(private app: App, private cv: HTMLCanvasElement) {
     // once the error screen is up the game is stopped: ignore all input, so no key can open a dialog over it
     const live = <E extends Event>(f: (e: E) => void) => (e: E) => { if (!app.halted) f(e); };

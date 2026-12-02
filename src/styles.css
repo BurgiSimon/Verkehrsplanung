@@ -335,6 +335,6 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   #stage.insp #tutorial.open .tut-min{display:grid}
 }
 @media(prefers-reduced-motion:reduce){.toast,.meter i,.switch,.switch::after,dialog .dh{transition:none}}
-:root.reduce-motion .toast,:root.reduce-motion .meter i{transition:none}
+:root.reduce-motion .toast,:root.reduce-motion .meter i,:root.reduce-motion .switch,:root.reduce-motion .switch::after,:root.reduce-motion dialog .dh{transition:none}
 /* platform */
 .ver{white-space:nowrap}

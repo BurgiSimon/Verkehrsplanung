@@ -7,7 +7,7 @@ import type { GameEvent, Vehicle } from '../core/types';
 import type { Camera } from './camera';
 import { StaticLayer } from './chunks';
 import { PAL } from './palette';
-import { drawCar, drawTruck, icon, rr } from './sprites';
+import { NOSE, drawCar, drawTruck, icon, makeBeam, rr } from './sprites';
 
 interface Particle { k: 'h' | 'c' | 'p'; x: number; y: number; t: number; life: number; v: number; dx: number; dy: number; r: number; col: string }
 interface Ambient { x: number; y: number; s: number; p: number; r: number }
@@ -23,6 +23,7 @@ export class Renderer {
   private parts: Particle[] = [];
   private amb: Ambient[] = [];
   private glow: HTMLCanvasElement;
+  private beam: HTMLCanvasElement;
   hover: HoverInfo | null = null;
   hoverCar: Vehicle | null = null;
   selection: Selection = null;
@@ -39,6 +40,7 @@ export class Renderer {
     rg.addColorStop(1, 'rgba(255,196,110,0)');
     gc.fillStyle = rg;
     gc.fillRect(0, 0, 64, 64);
+    this.beam = makeBeam();
     this.initAmbient();
   }
 
@@ -51,11 +53,18 @@ export class Renderer {
     this.initAmbient();
   }
 
-  resize(w: number, h: number, dpr: number): void {
+  /**
+   * Sizes the backing store. Returns true if it changed, which also clears it: the caller
+   * must draw a frame right away, or the canvas shows black until the next one.
+   * Cached chunks stay; they follow the scale on their own.
+   */
+  resize(w: number, h: number, dpr: number): boolean {
+    const pw = Math.max(1, Math.round(w * dpr)), ph = Math.max(1, Math.round(h * dpr));
     this.dpr = dpr;
-    this.canvas.width = Math.max(1, Math.round(w * dpr));
-    this.canvas.height = Math.max(1, Math.round(h * dpr));
-    this.layer.invalidate(null);
+    if (this.canvas.width === pw && this.canvas.height === ph) return false;
+    this.canvas.width = pw;
+    this.canvas.height = ph;
+    return true;
   }
 
   initAmbient(): void {
@@ -113,29 +122,12 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // traffic view
-    if (this.opts.showHeat) {
-      ctx.fillStyle = 'rgba(20,30,25,.3)';
-      ctx.fillRect(0, 0, S.cols * T, S.rows * T);
-      ctx.lineCap = 'round';
-      ctx.lineWidth = 7;
-      for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) {
-        const i = y * S.cols + x;
-        if (!S.road[i]) continue;
-        const h = Math.min(1, g.heat[i] / 1.4), cx = x * T + T / 2, cy = y * T + T / 2;
-        ctx.strokeStyle = h < 0.5 ? `rgba(${Math.round(80 + 340 * h)},205,95,.9)` : `rgba(235,${Math.round(205 - (h - 0.5) * 320)},70,.95)`;
-        ctx.beginPath();
-        const m = S.conn[i];
-        let arms = 0;
-        for (let d = 0; d < 4; d++) {
-          if (!((m >> d) & 1)) continue;
-          arms++;
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(cx + DX[d] * T / 2, cy + DY[d] * T / 2);
-        }
-        if (!arms) { ctx.moveTo(cx - 0.1, cy); ctx.lineTo(cx + 0.1, cy); }
-        ctx.stroke();
-      }
+    const heat = this.opts.showHeat;
+    if (heat) {
+      // traffic view: darken the map for the night first, so the jam colours stay bright
+      this.drawNight(dk, du);
+      this.drawWindows(dk, inView);
+      this.drawHeat(tx0, ty0, tx1, ty1);
     }
     if (this.opts.showGrid) {
       ctx.strokeStyle = 'rgba(255,255,255,.22)';
@@ -151,41 +143,22 @@ export class Renderer {
       if (c.dead) continue;
       if (c.st === 'drive') {
         if (!inView(c.x, c.y)) continue;
-        if (c.kind === 'truck') drawTruck(ctx, c.x, c.y, c.ang, c.ghost > 0 ? 0.5 : 1, dk);
-        else drawCar(ctx, c.x, c.y, c.ang, c.color, c.ghost > 0 ? 0.5 : 1, dk);
+        if (c.kind === 'truck') drawTruck(ctx, c.x, c.y, c.ang, c.ghost > 0 ? 0.5 : 1);
+        else drawCar(ctx, c.x, c.y, c.ang, c.color, c.ghost > 0 ? 0.5 : 1);
       } else if (c.st === 'pend') {
-        const n = c.route[0], h = OPP(c.sein), e = edgePt(c.sein, h);
-        const x = (n % S.cols) * T + e[0] - DX[h] * 5, y = Math.floor(n / S.cols) * T + e[1] - DY[h] * 5;
+        const [x, y, a] = this.pendPose(c);
         if (!inView(x, y)) continue;
-        if (c.kind === 'truck') drawTruck(ctx, x, y, Math.atan2(DY[h], DX[h]), 1, dk);
-        else drawCar(ctx, x, y, Math.atan2(DY[h], DX[h]), c.color, 1, dk);
+        if (c.kind === 'truck') drawTruck(ctx, x, y, a, 1);
+        else drawCar(ctx, x, y, a, c.color, 1);
       }
     }
 
-    // night
-    if (dk > 0 || du > 0) {
-      ctx.save();
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (dk > 0) { ctx.fillStyle = `rgba(20,24,62,${dk})`; ctx.fillRect(0, 0, cam.W, cam.H); }
-      if (du > 0) { ctx.fillStyle = `rgba(255,128,64,${du * 0.12})`; ctx.fillRect(0, 0, cam.W, cam.H); }
-      ctx.restore();
-    }
-    if (dk > 0.12) {
-      const wa = Math.min(1, (dk - 0.1) * 2.4);
-      for (const b of S.b) {
-        if (b.t === 'gate' || !inView(b.x * T + T / 2, b.y * T + T / 2, 40)) continue;
-        if (b.t === 'house' && hash(b.id, g.dayN()) < 0.15) continue;
-        const x = b.x * T, y = b.y * T;
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.globalAlpha = wa * 0.5;
-        ctx.drawImage(this.glow, x - 8, y - 2, 48, 40);
-        ctx.globalCompositeOperation = 'source-over';
-        ctx.globalAlpha = wa;
-        ctx.fillStyle = '#ffd77a';
-        if (b.t === 'house') { ctx.fillRect(x + 8.5, y + 18.5, 4, 4); ctx.fillRect(x + 20, y + 18.5, 4, 4); }
-        else { rr(ctx, x + 5, y + 21, 10, 5.5, 1); ctx.fill(); }
-      }
-      ctx.globalAlpha = 1;
+    // night: tint first, then the lights on top so they stay bright
+    // (the traffic view has no headlight beams: they would wash out the jam colours)
+    if (!heat) {
+      this.drawNight(dk, du);
+      this.drawWindows(dk, inView);
+      this.drawBeams(dk, inView);
     }
 
     // traffic lights
@@ -261,19 +234,19 @@ export class Renderer {
       }
     }
 
-    // particles
+    // particles; with reduced motion they stay in place and only fade
     for (const p of this.parts) p.t += dt;
     this.parts = this.parts.filter((p) => p.t < p.life);
     for (const p of this.parts) {
       if (p.t < 0) continue;
-      const k = p.t / p.life;
+      const k = p.t / p.life, km = rm ? 0 : k;
       if (p.k === 'p') {
         ctx.globalAlpha = (1 - k) * 0.8;
         ctx.fillStyle = p.col;
-        ctx.beginPath(); ctx.arc(p.x + p.dx * k * 9, p.y + p.dy * k * 9, p.r * (1 + k), 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.arc(p.x + p.dx * km * 9, p.y + p.dy * km * 9, p.r * (1 + km), 0, TAU); ctx.fill();
         continue;
       }
-      const y = p.y - k * 16;
+      const y = p.y - (rm ? 8 : k * 16);
       ctx.globalAlpha = 1 - k * k;
       if (p.k === 'h') {
         heart(ctx, p.x, y, 4.2);
@@ -293,11 +266,94 @@ export class Renderer {
     }
     ctx.globalAlpha = 1;
 
-    this.drawSelection(t);
+    this.drawSelection(t, rm);
     return pending;
   }
 
-  private drawSelection(t: number): void {
+  /** Where a car waiting to leave its driveway stands: x, y and heading. */
+  private pendPose(c: Vehicle): [number, number, number] {
+    const S = this.g.s, n = c.route[0], h = OPP(c.sein), e = edgePt(c.sein, h);
+    return [(n % S.cols) * T + e[0] - DX[h] * 5, Math.floor(n / S.cols) * T + e[1] - DY[h] * 5, Math.atan2(DY[h], DX[h])];
+  }
+
+  /** Darkens the whole screen for the night and tints it at dusk. */
+  private drawNight(dk: number, du: number): void {
+    if (dk <= 0 && du <= 0) return;
+    const ctx = this.ctx, cam = this.cam;
+    ctx.save();
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (dk > 0) { ctx.fillStyle = `rgba(20,24,62,${dk})`; ctx.fillRect(0, 0, cam.W, cam.H); }
+    if (du > 0) { ctx.fillStyle = `rgba(255,128,64,${du * 0.12})`; ctx.fillRect(0, 0, cam.W, cam.H); }
+    ctx.restore();
+  }
+
+  /** Lit windows and their glow. */
+  private drawWindows(dk: number, inView: (x: number, y: number, m?: number) => boolean): void {
+    if (dk <= 0.12) return;
+    const ctx = this.ctx, g = this.g, wa = Math.min(1, (dk - 0.1) * 2.4);
+    for (const b of g.s.b) {
+      if (b.t === 'gate' || !inView(b.x * T + T / 2, b.y * T + T / 2, 40)) continue;
+      if (b.t === 'house' && hash(b.id, g.dayN()) < 0.15) continue;
+      const x = b.x * T, y = b.y * T;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = wa * 0.5;
+      ctx.drawImage(this.glow, x - 8, y - 2, 48, 40);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = wa;
+      ctx.fillStyle = '#ffd77a';
+      if (b.t === 'house') { ctx.fillRect(x + 8.5, y + 18.5, 4, 4); ctx.fillRect(x + 20, y + 18.5, 4, 4); }
+      else { rr(ctx, x + 5, y + 21, 10, 5.5, 1); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Headlight beams, added on top of the night tint. */
+  private drawBeams(dk: number, inView: (x: number, y: number, m?: number) => boolean): void {
+    const a = Math.min(0.5, (dk - 0.2) * 1.5);
+    if (a <= 0) return;
+    const ctx = this.ctx, cam = this.cam, k = cam.s * this.dpr;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const c of this.g.cars) {
+      if (c.dead || (c.st !== 'drive' && c.st !== 'pend')) continue;
+      const [x, y, ang] = c.st === 'drive' ? [c.x, c.y, c.ang] : this.pendPose(c);
+      if (!inView(x, y)) continue;
+      const cs = Math.cos(ang) * k, sn = Math.sin(ang) * k, truck = c.kind === 'truck';
+      ctx.setTransform(cs, sn, -sn, cs, (x * cam.s + cam.ox) * this.dpr, (y * cam.s + cam.oy) * this.dpr);
+      ctx.globalAlpha = c.st === 'drive' && c.ghost > 0 ? a * 0.5 : a;
+      ctx.drawImage(this.beam, truck ? NOSE.truck : NOSE.car, truck ? -6 : -5.5, 11, truck ? 12 : 11);
+    }
+    ctx.restore();
+  }
+
+  /** Traffic view: every road tile coloured by how jammed it is. */
+  private drawHeat(tx0: number, ty0: number, tx1: number, ty1: number): void {
+    const ctx = this.ctx, g = this.g, S = g.s;
+    ctx.fillStyle = 'rgba(20,30,25,.3)';
+    ctx.fillRect(0, 0, S.cols * T, S.rows * T);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = 7;
+    for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) {
+      const i = y * S.cols + x;
+      if (!S.road[i]) continue;
+      const h = Math.min(1, g.heat[i] / 1.4), cx = x * T + T / 2, cy = y * T + T / 2;
+      ctx.strokeStyle = h < 0.5 ? `rgba(${Math.round(80 + 340 * h)},205,95,.9)` : `rgba(235,${Math.round(205 - (h - 0.5) * 320)},70,.95)`;
+      ctx.beginPath();
+      const m = S.conn[i];
+      let arms = 0;
+      for (let d = 0; d < 4; d++) {
+        if (!((m >> d) & 1)) continue;
+        arms++;
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + DX[d] * T / 2, cy + DY[d] * T / 2);
+      }
+      if (!arms) { ctx.moveTo(cx - 0.1, cy); ctx.lineTo(cx + 0.1, cy); }
+      ctx.stroke();
+    }
+  }
+
+  /** Selection and hover outlines; the selection pulses unless motion is reduced. */
+  private drawSelection(t: number, rm: boolean): void {
     const ctx = this.ctx, S = this.g.s, sel = this.selection;
     const car = this.hoverCar ?? (sel?.kind === 'car' ? sel.car : null);
     if (car && !car.dead && car.st === 'drive') {
@@ -321,7 +377,7 @@ export class Renderer {
     if (sel?.kind === 'building' || sel?.kind === 'tile') {
       const i = sel.kind === 'tile' ? sel.i : (() => { const b = S.b[sel.id]; return b ? b.y * S.cols + b.x : -1; })();
       if (i >= 0) {
-        const x = (i % S.cols) * T, y = Math.floor(i / S.cols) * T, pulse = 1.5 + Math.sin(t * 4) * 0.6;
+        const x = (i % S.cols) * T, y = Math.floor(i / S.cols) * T, pulse = rm ? 1.8 : 1.5 + Math.sin(t * 4) * 0.6;
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = pulse;
         rr(ctx, x + 0.5, y + 0.5, T - 1, T - 1, 7);

@@ -5,7 +5,7 @@ import { Camera } from '../../src/render/camera';
 function phoneCam(): Camera {
   const cam = new Camera();
   cam.setWorld(24 * 32, 32 * 32);
-  cam.setViewport(390, 500, 0);
+  cam.setViewport(390, 500);
   cam.fit();
   return cam;
 }
@@ -45,7 +45,7 @@ describe('camera panel cover', () => {
   it('lets a zoomed map slide left from under a side panel, within limits', () => {
     const cam = new Camera();
     cam.setWorld(24 * 32, 18 * 32);
-    cam.setViewport(750, 290, 0);
+    cam.setViewport(750, 290);
     cam.zoomAt(375, 145, 3);
     cam.pan(-5000, 0);
     const right = cam.ox;
