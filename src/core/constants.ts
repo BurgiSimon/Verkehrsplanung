@@ -95,6 +95,10 @@ export const DELIVERY_AMOUNT = 12;
 export const START_MONEY = 450;
 export const LEVEL_BONUS = 150;
 export const MAX_HOUSES: Record<MapSize, number> = { S: 55, M: 95, L: 140 };
+/** Below this mood (in %) no new families move in (cozy mode). */
+export const MOOD_GROWTH = 40;
+/** How many homes the village may have at a level. */
+export const houseCap = (size: MapSize, level: number): number => Math.min(MAX_HOUSES[size], 4 + level * 5);
 
 export const MAP_SIZES: Record<MapSize, [number, number]> = { S: [24, 15], M: [32, 20], L: [40, 25] };
 

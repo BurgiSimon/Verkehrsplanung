@@ -18,7 +18,7 @@ Erste vollständige Version, aufgebaut aus dem Einzeldatei-Prototyp (`prototype/
 - Gemütlicher Modus mit Stufen, Franken, Einführung in sechs Schritten und 16 Abzeichen; freies Bauen ohne Geldgrenze.
 - Hauptstrassen (schneller), Brücken, Kreisel, Ampeln mit einstellbaren Grünphasen, Bäume.
 - Ortseingang mit Lieferwagen; Läden brauchen Ware, sonst verdienen sie nichts.
-- Verkehr: Rechtsvortritt an Kreuzungen, Vortritt im Kreisel, Ampelphasen, «rechts rein, rechts raus» an Einfahrten, richtungsbewusste Routensuche mit Stau-Gedächtnis.
+- Verkehr: Vortritt nach Ankunft an Kreuzungen, Vortritt im Kreisel, Ampelphasen, «rechts rein, rechts raus» an Einfahrten, richtungsbewusste Routensuche mit Stau-Gedächtnis.
 - Infopanel mit Fahrtenbuch pro Haus, Lagerstand der Läden und Ampelsteuerung; Auto anklicken zeigt die Route.
 - Statistik pro Tag, Verkehrsansicht (Stau-Heatmap), Tag und Nacht, vier Jahreszeiten.
 

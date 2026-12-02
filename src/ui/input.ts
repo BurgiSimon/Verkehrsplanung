@@ -1,6 +1,7 @@
 import { KIND, ROAD, T, TER, type Tool } from '../core/constants';
 import type { Vehicle } from '../core/types';
 import type { App } from './app';
+import { money, tt } from './i18n';
 
 interface Ptr { x: number; y: number; sx: number; sy: number; type: string }
 
@@ -224,7 +225,7 @@ export class Input {
       if (d.pushed && g.editN === d.before) g.dropUndo();
       if (d.moved && g.editN !== d.before && !g.s.sandbox) {
         const spent = d.money - g.s.money;
-        if (spent > 0) app.toast(`− CHF ${spent}`, 1200);
+        if (spent > 0) app.toast(tt('toast.spent', { n: money(spent) }), 1200);
       }
     }
     this.drag = null;

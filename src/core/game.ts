@@ -1,8 +1,8 @@
 import { checkAchievements } from './achievements';
 import {
   COST, DAY, DELIVERY_AMOUNT, DX, DY, FAMILY_NAMES, HOUSE_COLORS, KIND, LEVEL_BONUS, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN,
-  MAX_HOUSES, OPP, ROAD, SEASON_DAYS, SERVICES, SERVICE_TYPES, START_MONEY, STOCK_MAX, STOCK_START, T, TER, TOWN_NAMES,
-  UNLOCK, VEHICLES, VMAX, LEVELS, tripsForLevel,
+  MOOD_GROWTH, OPP, ROAD, SEASON_DAYS, SERVICES, SERVICE_TYPES, START_MONEY, STOCK_MAX, STOCK_START, T, TER, TOWN_NAMES,
+  UNLOCK, VEHICLES, VMAX, LEVELS, houseCap, tripsForLevel,
   type BuildingType, type MapSize, type MapType, type ServiceType, type Tool, type VehicleKind,
 } from './constants';
 import { PN } from './geometry';
@@ -705,7 +705,7 @@ export class Game {
     if (S.hT <= 0) {
       S.hT = Math.max(8, 22 - S.level * 2.2);
       const nh = S.b.filter((b) => b.t === 'house').length;
-      if (nh < Math.min(MAX_HOUSES[S.size], 4 + S.level * 5) && (S.mood >= 40 || S.sandbox)) {
+      if (nh < houseCap(S.size, S.level) && (S.mood >= MOOD_GROWTH || S.sandbox)) {
         const b = this.placeBuilding('house');
         if (b) {
           b.wt = 2 + this.rand() * 4;

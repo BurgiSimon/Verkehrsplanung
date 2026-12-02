@@ -17,14 +17,14 @@ Inspiriert vom Verkehrsplaner-Spiel *Trafficity* (Onramp Games), mit eigener Spi
 | Werkzeuge | `1` Strasse · `2` Hauptstrasse · `3` Kreisel · `4` Ampel · `5` Baum · `6` Abriss | Werkzeugleiste |
 | Infos zu Haus, Laden, Auto, Ampel | Anklicken | Antippen |
 | Pause / Verkehrsansicht / Menü | Leertaste / `V` / `Esc` | Knöpfe oben |
-| Rückgängig | `Strg+Z` | «Zurück» |
+| Rückgängig | `Strg+Z` (Mac: `⌘Z`) | «Rückgängig» |
 
 ### Regeln in Kürze
 
 - Häuser wünschen sich Fahrten zu Läden (Sprechblase). Eine Hin- und Rückfahrt bringt ein **Herz** und ein paar **Franken**.
 - Herzen bringen **Stufen**: Stufe 2 Kreisel und Café, Stufe 3 Brücken, Hauptstrassen und Hofladen, Stufe 4 Ampeln und Post, Stufe 5 Badi, Stufe 6 Bibliothek, danach weitere Filialen.
 - **Einfahrten:** Rechts rein, rechts raus; Durchgangsverkehr hat Vortritt.
-- **Kreuzungen:** An normalen Kreuzungen gilt Rechtsvortritt, alle halten kurz an. Im Kreisel haben Autos im Kreis Vortritt, der Verkehr fliesst ohne Halt. Ampeln haben einstellbare Grünphasen.
+- **Kreuzungen:** An normalen Kreuzungen halten alle kurz an, und wer zuerst da ist, fährt zuerst. Im Kreisel haben Autos im Kreis Vortritt, der Verkehr fliesst ohne Halt. Ampeln haben einstellbare Grünphasen.
 - **Ware:** Läden verkaufen Ware. Lieferwagen kommen über den **Ortseingang** (blaues Ortsschild am Kartenrand). Ein leerer Laden verdient nichts.
 - **Stimmung:** Lange Fahrten und Wartezeiten drücken die Stimmung. Unter 40 % zieht niemand mehr zu. Bäume beim Haus helfen.
 - Drei Landschaften (Flusstal, Seeufer, Bergtal), drei Grössen, Startnummer für identische Landschaften, freies Bauen ohne Geldgrenze.
@@ -81,7 +81,7 @@ tests/e2e      Playwright
 
 Die Simulation läuft mit festem Zeitschritt (30 Hz) und ist unabhängig von der Bildrate. Sie meldet Ereignisse (Geräusche, Herzen, Meldungen, geänderte Felder) an die Oberfläche; der Kern kennt weder DOM noch Canvas.
 
-**Verkehrsmodell:** Jedes Strassenfeld wird auf einem vorberechneten Spurpfad befahren, gewählt nach Ein- und Ausfahrkante (Rechtsverkehr). Fahrzeuge halten Abstand zum Vordermann. Auf Strassen mit Hauseinfahrten hat der Durchgangsverkehr Vortritt; Einfahrten werden nach dem Prinzip «rechts rein, rechts raus» genutzt, gewendet wird an Kreuzungen, in Kreiseln oder am Ende von Sackgassen (die Routensuche läuft dafür über Feld und Fahrtrichtung). Kreuzungsfelder brauchen eine Freigabe: Wer zuerst wartet, fährt zuerst, sofern kein kreuzendes Fahrzeug die Konfliktstelle noch vor sich hat, die Ausfahrt frei ist und die nächste Kreuzung nicht blockiert ist. Kreisel geben Fahrzeugen im Ring Vortritt. Wer an einer Kreuzung lange feststeckt, sucht sich einen Umweg über eine andere Ausfahrt, und blockierte Freigaben verfallen. Wer länger als 8 Sekunden im Stau steht, hupt (Sprechblase mit Ausrufezeichen). Verkeilt sich trotzdem etwas, zwängt sich nach 24 Sekunden ein Fahrzeug halbtransparent durch. Gemessen über 15 Karten mit planlos auf 55 Familien gewachsenen Dörfern geschieht das im Schnitt rund zehnmal in 40 Spielminuten, fast nur in der Endphase mit voller Auslastung. Wer zu Hause keine Lücke findet, verschiebt die Fahrt, und bei schlechter Stimmung wird seltener gefahren. Der Belastungstest in `tests/unit/sim.test.ts` prüft Durchsatz, Abstände und dass Kreisel schneller sind als Rechtsvortritt-Kreuzungen.
+**Verkehrsmodell:** Jedes Strassenfeld wird auf einem vorberechneten Spurpfad befahren, gewählt nach Ein- und Ausfahrkante (Rechtsverkehr). Fahrzeuge halten Abstand zum Vordermann. Auf Strassen mit Hauseinfahrten hat der Durchgangsverkehr Vortritt; Einfahrten werden nach dem Prinzip «rechts rein, rechts raus» genutzt, gewendet wird an Kreuzungen, in Kreiseln oder am Ende von Sackgassen (die Routensuche läuft dafür über Feld und Fahrtrichtung). Kreuzungsfelder brauchen eine Freigabe: Wer zuerst wartet, fährt zuerst, sofern kein kreuzendes Fahrzeug die Konfliktstelle noch vor sich hat, die Ausfahrt frei ist und die nächste Kreuzung nicht blockiert ist. Kreisel geben Fahrzeugen im Ring Vortritt. Wer an einer Kreuzung lange feststeckt, sucht sich einen Umweg über eine andere Ausfahrt, und blockierte Freigaben verfallen. Wer länger als 8 Sekunden im Stau steht, hupt (Sprechblase mit Ausrufezeichen). Verkeilt sich trotzdem etwas, zwängt sich nach 24 Sekunden ein Fahrzeug halbtransparent durch. Gemessen über 15 Karten mit planlos auf 55 Familien gewachsenen Dörfern geschieht das im Schnitt rund zehnmal in 40 Spielminuten, fast nur in der Endphase mit voller Auslastung. Wer zu Hause keine Lücke findet, verschiebt die Fahrt, und bei schlechter Stimmung wird seltener gefahren. Der Belastungstest in `tests/unit/sim.test.ts` prüft Durchsatz, Abstände und dass Kreisel schneller sind als normale Kreuzungen.
 
 ## Speicherstände
 

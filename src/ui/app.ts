@@ -1,6 +1,6 @@
 import { ACHIEVEMENTS } from '../core/achievements';
 import {
-  COST, KIND, LIGHT_DEFAULT, ROAD, SIM_DT, STOCK_MAX, T, TER, UNLOCK, tripsForLevel,
+  COST, KIND, LEVEL_BONUS, LIGHT_DEFAULT, MAX_HOUSES, MOOD_GROWTH, ROAD, SIM_DT, STOCK_MAX, T, TER, UNLOCK, houseCap, tripsForLevel,
   type MapSize, type MapType, type Tool,
 } from '../core/constants';
 import { Game, createGame, isShop } from '../core/game';
@@ -13,11 +13,20 @@ import { Renderer, type Selection } from '../render/renderer';
 import { icon as drawIcon } from '../render/sprites';
 import { saveSettings, type Settings } from '../settings';
 import { ICON, badge, face } from './icons';
-import { esc, getLang, money, setLang, t, tt, type Lang } from './i18n';
+import { cap, esc, list, money, num, pct, setLang, t, tt, type Lang } from './i18n';
 import { Input } from './input';
 
 const TOOLS: Tool[] = ['road', 'main', 'kreisel', 'ampel', 'tree', 'erase'];
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
+/** Apple keyboards use ⌘ for undo (Ctrl works too). */
+const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
+const undoKey = (): string => tt(isMac() ? 'key.undo.mac' : 'key.undo');
+/** Shops for a sentence, with articles: 'die Bäckerei und 2 Cafés' / 'the bakery and 2 cafés'. */
+function shopList(shops: Building[]): string {
+  const n = new Map<string, number>();
+  for (const b of shops) n.set(b.t, (n.get(b.t) ?? 0) + 1);
+  return cap(list([...n].map(([k, c]) => tt('the.' + k, { count: c }))));
+}
 
 declare global {
   interface Window {
@@ -185,16 +194,18 @@ export class App {
     switch (e.type) {
       case 'toast': {
         const p = { ...(e.params ?? {}) };
-        if (typeof p.shop === 'string') p.shop = tt('svc.' + p.shop);
+        if (typeof p.shop === 'string') p.shop = cap(tt('the.' + p.shop, { count: 1 }));
         this.toast(tt(e.key, p), e.ms);
         break;
       }
       case 'sfx': this.audio.sfx(e.name); break;
       case 'season': this.toast(tt('toast.season', { season: tt('season.' + e.season), town: this.g.s.town })); break;
       case 'level': {
-        const base = e.level <= 6 && e.added ? tt('toast.level.' + e.level)
+        // sandbox has everything unlocked already, so it only announces the new shop
+        const sb = this.g.s.sandbox;
+        const base = e.level <= 6 && e.added && !sb ? tt('toast.level.' + e.level)
           : e.added ? tt('toast.level.n', { n: e.level, shop: tt('svc.' + e.added) }) : tt('toast.levelPlain', { n: e.level });
-        this.toast(this.g.s.sandbox ? base : `${base} ${tt('toast.bonus', { n: 150 })}`, 6500);
+        this.toast(sb ? base : `${base} ${tt('toast.bonus', { n: money(LEVEL_BONUS) })}`, 6500);
         this.hasProgress = true;
         this.refreshTools();
         this.save();
@@ -256,8 +267,9 @@ export class App {
 
   private buildTools(): void {
     const row = $('tool-row');
-    row.innerHTML = TOOLS.map((k) => `<button class="tool" type="button" data-tool="${k}">${ICON[k]}<span>${esc(tt('tool.' + k))}</span><span class="s">${esc(tt('tool.' + k + '.s'))}</span><small></small></button>`).join('')
-      + `<span class="gap"></span><button class="tool" type="button" id="b-undo">${ICON.undo}<span>${esc(tt('tool.undo'))}</span><span class="s">${esc(tt('tool.undo.s'))}</span><small>${getLang() === 'de' ? 'Strg+Z' : 'Ctrl+Z'}</small></button>`;
+    // the short label (phones) is only visual: the full name is the accessible name, price and tip describe it
+    row.innerHTML = TOOLS.map((k, n) => `<button class="tool" type="button" data-tool="${k}" aria-label="${esc(tt('tool.' + k))}" aria-describedby="cost-${k} tip-${k}" aria-keyshortcuts="${n + 1}">${ICON[k]}<span>${esc(tt('tool.' + k))}</span><span class="s">${esc(tt('tool.' + k + '.s'))}</span><small id="cost-${k}"></small><span id="tip-${k}" hidden>${esc(tt('tool.' + k + '.tip'))}</span></button>`).join('')
+      + `<span class="gap"></span><button class="tool" type="button" id="b-undo" aria-label="${esc(tt('tool.undo'))}" aria-keyshortcuts="${isMac() ? 'Meta+Z' : 'Control+Z'}">${ICON.undo}<span>${esc(tt('tool.undo'))}</span><span class="s">${esc(tt('tool.undo.s'))}</span><small>${esc(undoKey())}</small></button>`;
     for (const b of row.querySelectorAll<HTMLButtonElement>('.tool[data-tool]')) {
       b.addEventListener('click', () => { this.audio.unlock(); this.setTool(b.dataset.tool as Tool); });
     }
@@ -275,14 +287,14 @@ export class App {
     set('c-time', 'hud.clock');
     set('c-money', 'hud.money');
     set('c-level', 'hud.levelTip');
-    $('tools').setAttribute('aria-label', getLang() === 'de' ? 'Werkzeuge' : 'Tools');
+    $('tools').setAttribute('aria-label', tt('a11y.tools'));
     for (const b of document.querySelectorAll<HTMLButtonElement>('.tool[data-tool]')) b.title = tt(`tool.${b.dataset.tool}.tip`);
-    $('b-undo').title = tt('tool.undo.tip');
+    $('b-undo').title = tt('tool.undo.tip', { key: undoKey() });
   }
 
   setTool(k: Tool): void {
     if (!this.g.unlocked(k)) {
-      this.toast(tt('toast.toolLocked', { tool: tt('tool.' + k), n: UNLOCK[k] }));
+      this.toast(tt('toast.locked.' + k, { n: UNLOCK[k] }));
       this.audio.sfx('error');
       return;
     }
@@ -299,7 +311,7 @@ export class App {
       b.classList.toggle('on', k === this.tool);
       b.setAttribute('aria-pressed', String(k === this.tool));
       const sm = b.querySelector('small')!;
-      sm.textContent = !ok ? tt('cost.locked', { n: UNLOCK[k] }) : k === 'erase' || this.g.s.sandbox ? tt('cost.free') : tt('cost', { n: COST[k === 'road' ? 'road' : k] });
+      sm.textContent = !ok ? tt('cost.locked', { n: UNLOCK[k] }) : k === 'erase' || this.g.s.sandbox ? tt('cost.free') : tt('cost', { n: money(COST[k]) });
     }
   }
 
@@ -341,13 +353,13 @@ export class App {
     if (S.money !== this.moneyShown) {
       if (S.money > this.moneyShown) { cm.classList.add('money-flash'); setTimeout(() => cm.classList.remove('money-flash'), 500); }
       this.moneyShown = S.money;
-      $('t-money').textContent = S.sandbox ? tt('hud.unlimited') : `CHF ${money(S.money)}`;
+      $('t-money').textContent = S.sandbox ? tt('hud.unlimited') : tt('cost', { n: money(S.money) });
       cm.classList.toggle('money-low', !S.sandbox && S.money < COST.road);
     }
     const m = Math.round(S.mood), mb = $('m-mood');
     mb.style.width = `${Math.max(4, m)}%`;
-    mb.style.background = m >= 60 ? 'var(--leaf)' : m >= 40 ? 'var(--warn)' : 'var(--red)';
-    const f = m >= 60 ? 'h' : m >= 40 ? 'n' : 's';
+    mb.style.background = m >= 60 ? 'var(--leaf)' : m >= MOOD_GROWTH ? 'var(--warn)' : 'var(--red)';
+    const f = m >= 60 ? 'h' : m >= MOOD_GROWTH ? 'n' : 's';
     if (f !== this.lastFace) { this.lastFace = f; $('i-face').innerHTML = face(f); }
     $('c-mood').title = tt('hud.mood', { n: m });
     const a = tripsForLevel(S.level), b = tripsForLevel(S.level + 1);
@@ -359,21 +371,22 @@ export class App {
 
   private goals(): void {
     const g = this.g, S = g.s, a = tripsForLevel(S.level), b = tripsForLevel(S.level + 1), st = g.status();
-    $('g-sum').textContent = tt('goals.sum', { n: S.level, a: Math.max(0, S.trips - a), b: b - a });
+    $('g-sum').textContent = tt('goals.sum', { n: S.level, a: num(Math.max(0, S.trips - a)), b: num(b - a) });
     const li: [string, string][] = [];
-    li.push(['', t('goals.next', { what: tt(S.level + 1 <= 6 ? 'next.' + (S.level + 1) : 'next.n') })]);
-    if (st.shopsNoDoor.length) {
-      const names = [...new Set(st.shopsNoDoor.map((x) => tt('svc.' + x.t)))].join(', ');
-      li.push(['warn', t(st.shopsNoDoor.length > 1 ? 'warn.shopN' : 'warn.shop1', { shops: names })]);
-    }
-    if (st.noDoor) li.push(['warn', t(st.noDoor === 1 ? 'warn.noDoor1' : 'warn.noDoorN', { n: st.noDoor })]);
-    if (st.lost) li.push(['warn', t(st.lost === 1 ? 'warn.lost1' : 'warn.lostN', { n: st.lost })]);
+    // sandbox has everything unlocked, so its next level only brings a shop
+    const nl = S.level + 1, next = S.sandbox && nl <= 4 ? 'next.sb.' + nl : nl <= 6 ? 'next.' + nl : 'next.n';
+    li.push(['', t('goals.next', { what: tt(next) })]);
+    if (st.shopsNoDoor.length) li.push(['warn', t('warn.shops', { count: st.shopsNoDoor.length, shops: shopList(st.shopsNoDoor) })]);
+    if (st.noDoor) li.push(['warn', t('warn.noDoor', { count: st.noDoor })]);
+    if (st.lost) li.push(['warn', t('warn.lost', { count: st.lost })]);
     if (st.gate && st.gate.door < 0 && (S.level >= 2 || st.emptyShops)) li.push(['warn', t('warn.gate')]);
-    if (st.emptyShops) li.push(['warn', t(st.emptyShops === 1 ? 'warn.empty1' : 'warn.emptyN', { n: st.emptyShops })]);
-    if (S.mood < 45) li.push(['warn', t('warn.mood')]);
+    if (st.emptyShops) li.push(['warn', t('warn.empty', { count: st.emptyShops })]);
+    // low mood only stops growth in cozy mode, and only while there is room for more homes
+    if (S.mood < MOOD_GROWTH) li.push(['warn', t(!S.sandbox && st.houses < houseCap(S.size, S.level) ? 'warn.mood' : 'warn.moodLow')]);
+    if (st.houses >= MAX_HOUSES[S.size]) li.push(['', t('goals.full')]);
     li.push(['', t(S.sandbox ? 'hint.sandbox' : 'hint.' + Math.min(5, S.level))]);
-    const pct = Math.max(0, Math.min(100, ((S.trips - a) / (b - a)) * 100));
-    const html = `<span class="meter"><i style="width:${pct}%"></i></span><p>${t('goals.hearts', { n: S.trips, f: st.houses })}</p><ul>${li.map(([c, s]) => `<li class="${c}">${s}</li>`).join('')}</ul>`;
+    const w = Math.max(0, Math.min(100, ((S.trips - a) / (b - a)) * 100));
+    const html = `<span class="meter"><i style="width:${w}%"></i></span><p>${t('goals.hearts', { count: S.trips })} · ${t('goals.families', { count: st.houses })}</p><ul>${li.map(([c, s]) => `<li class="${c}">${s}</li>`).join('')}</ul>`;
     const body = $('g-body');
     if (body.innerHTML !== html) body.innerHTML = html;
   }
@@ -406,14 +419,14 @@ export class App {
   // ------------------------------------------------------------------ tooltip text
   tipFor(i: number, car: Vehicle | null, spent: number | null): string {
     const g = this.g, S = g.s;
-    if (spent !== null) return spent > 0 ? tt('tip.spent', { n: spent }) : '';
+    if (spent !== null) return spent > 0 ? tt('tip.spent', { n: money(spent) }) : '';
     if (car) return this.carStatus(car);
     if (i < 0) return '';
     const bi = g.bld[i];
     if (bi >= 0) return this.buildingLine(S.b[bi]);
     if (S.kind[i] === KIND.LIGHT) return tt('tip.light', { a: S.lightA[i] || LIGHT_DEFAULT, b: S.lightB[i] || LIGHT_DEFAULT });
-    const tool = this.tool, free = S.sandbox;
-    const c = (n: number) => (free ? 0 : n);
+    const tool = this.tool;
+    const price = (n: number) => (S.sandbox ? tt('cost.free') : tt('cost', { n: money(n) }));
     switch (tool) {
       case 'road':
       case 'main': {
@@ -421,17 +434,17 @@ export class App {
         if (S.ter[i] === TER.WATER && !g.unlocked('bridge')) return tt('tip.bridgeLocked', { n: UNLOCK.bridge });
         if (p < 0) return tt('tip.blocked');
         if (p === 0) return S.kind[i] === KIND.ROUNDABOUT ? tt('tip.kreiselTile') : '';
-        if (S.road[i]) return tt('tip.upgrade', { n: c(p) });
-        if (S.ter[i] === TER.WATER) return tt('tip.bridge', { n: c(p) });
-        return tt(tool === 'main' ? 'tip.main' : 'tip.road', { n: c(p) });
+        if (S.road[i]) return tt('tip.upgrade', { price: price(p) });
+        if (S.ter[i] === TER.WATER) return tt('tip.bridge', { price: price(p) });
+        return tt(tool === 'main' ? 'tip.main' : 'tip.road', { price: price(p) });
       }
       case 'kreisel':
         if (S.kind[i] === KIND.ROUNDABOUT) return tt('tip.kreiselTile');
-        return S.road[i] && g.deg(i) >= 3 ? tt('tip.kreisel', { n: c(COST.kreisel) }) : tt('tip.needs3');
+        return S.road[i] && g.deg(i) >= 3 ? tt('tip.kreisel', { price: price(COST.kreisel) }) : tt('tip.needs3');
       case 'ampel':
-        return S.road[i] && g.deg(i) >= 3 ? tt('tip.ampel', { n: c(COST.ampel) }) : tt('tip.needs3');
+        return S.road[i] && g.deg(i) >= 3 ? tt('tip.ampel', { price: price(COST.ampel) }) : tt('tip.needs3');
       case 'tree':
-        return S.ter[i] === TER.GRASS && !S.road[i] ? tt('tip.tree', { n: c(COST.tree) }) : '';
+        return S.ter[i] === TER.GRASS && !S.road[i] ? tt('tip.tree', { price: price(COST.tree) }) : '';
       case 'erase':
         return S.road[i] || S.ter[i] === TER.TREE ? tt('tip.erase') : '';
     }
@@ -440,23 +453,27 @@ export class App {
 
   private buildingLine(b: Building): string {
     if (b.t === 'house') return tt('tip.house', { name: b.n, status: this.houseStatus(b) });
-    if (b.t === 'gate') return tt('tip.gate', { n: b.visits });
+    if (b.t === 'gate') return tt('tip.gate', { count: b.visits });
     return tt('tip.shop', { shop: tt('svc.' + b.t), n: b.vis, stock: b.stock, max: STOCK_MAX });
   }
 
   private houseStatus(b: Building): string {
-    if (b.car) {
-      if (b.car.st === 'park') return tt('status.visit');
-      return b.car.ph === 'out' ? tt('status.out', { to: tt('to.' + b.car.dest.t) }) : tt('status.back');
-    }
+    if (b.car) return this.vehicleStatus(b.car);
     if (b.door < 0) return tt('status.noRoad');
     if (b.want) return tt('status.wants', { to: tt('to.' + b.want) });
     return tt('status.home');
   }
 
+  /** What a vehicle is doing, e.g. 'unterwegs zur Bäckerei', or 'in der Bäckerei' while parked there. */
+  private vehicleStatus(c: Vehicle): string {
+    if (c.kind === 'truck') return c.ph === 'out' ? tt('status.deliver', { to: tt('to.' + c.dest.t) }) : tt('status.return');
+    if (c.st === 'park') return tt('at.' + c.dest.t);
+    return c.ph === 'out' ? tt('status.out', { to: tt('to.' + c.dest.t) }) : tt('status.back');
+  }
+
   private carStatus(c: Vehicle): string {
-    if (c.kind === 'truck') return tt('tip.truck', { status: c.ph === 'out' ? tt('status.deliver', { to: tt('to.' + c.dest.t) }) : tt('status.return') });
-    return tt('tip.car', { name: c.home.n, status: c.ph === 'out' ? tt('status.out', { to: tt('to.' + c.dest.t) }) : tt('status.back') });
+    const status = this.vehicleStatus(c);
+    return c.kind === 'truck' ? tt('tip.truck', { status }) : tt('tip.car', { name: c.home.n, status });
   }
 
   // ------------------------------------------------------------------ inspector
@@ -485,7 +502,9 @@ export class App {
     if (sel.kind === 'car') {
       const c = sel.car;
       if (c.dead) return null;
-      return { key: `car:${c.id}`, icon: null, vals, html: `<h2>${t(c.kind === 'truck' ? 'insp.truck' : 'insp.car', { name: c.home.n })}</h2><p class="sub">${V('st', esc(this.carStatus(c)))}</p><p>${V('time', t('insp.time', { n: Math.round(c.tt) }))}</p>` };
+      // the heading names the family, so the subtitle is just the status; no trip timer while parked
+      const parked = c.st === 'park';
+      return { key: `car:${c.id}:${parked ? 'p' : 'd'}`, icon: null, vals, html: `<h2>${t(c.kind === 'truck' ? 'insp.truck' : 'insp.car', { name: c.home.n })}</h2><p class="sub">${V('st', esc(cap(this.vehicleStatus(c))))}</p>${parked ? '' : `<p>${V('time', t('insp.time', { n: Math.round(c.tt) }))}</p>`}` };
     }
     if (sel.kind === 'building') {
       const b = S.b[sel.id];
@@ -494,15 +513,16 @@ export class App {
         const log = b.log.length
           ? `<ol>${b.log.map((l) => `<li><span>${esc(tt('svc.' + l.to))}</span><span>${t('stats.sec', { n: l.secs })}</span></li>`).join('')}</ol>`
           : `<p class="small">${t('insp.logEmpty')}</p>`;
-        return { key: `b:${b.id}`, icon: 'house', vals, html: `<h2>${t('insp.family', { name: b.n })}</h2><p class="sub">${V('st', esc(this.houseStatus(b)))}</p><p class="small">${V('trees', t('insp.trees', { n: g.treesNear(b) }))}</p><h3>${t('insp.log')}</h3>${V('log', log, 'div')}` };
+        return { key: `b:${b.id}`, icon: 'house', vals, html: `<h2>${t('insp.family', { name: b.n })}</h2><p class="sub">${V('st', esc(cap(this.houseStatus(b))))}</p><p class="small">${V('trees', t('insp.trees', { n: g.treesNear(b) }))}</p><h3>${t('insp.log')}</h3>${V('log', log, 'div')}` };
       }
       if (b.t === 'gate') {
-        return { key: `b:${b.id}`, icon: 'gate', vals, html: `<h2>${t('svc.gate')}</h2><p class="sub">${t('insp.gateD')}</p><div class="row2"><span>${t('stats.deliveries')}</span>${V('del', b.visits, 'b')}</div><div class="row2"><span>${t('insp.gateTrucks')}</span>${V('tr', b.trucks, 'b')}</div>` };
+        const open = b.door >= 0;
+        return { key: `b:${b.id}:${open ? 'ok' : 'x'}`, icon: 'gate', vals, html: `<h2>${t('svc.gate')}</h2><p class="sub">${t('insp.gateD')}${open ? '' : ` ${t('insp.gateConnect')}`}</p><div class="row2"><span>${t('stats.deliveries')}</span>${V('del', b.visits, 'b')}</div><div class="row2"><span>${t('insp.gateTrucks')}</span>${V('tr', b.trucks, 'b')}</div>` };
       }
       vals.stockW = `${(b.stock / STOCK_MAX) * 100}%`;
       return {
         key: `b:${b.id}:${b.stock < 4 ? 'low' : 'ok'}`, icon: b.t, vals,
-        html: `<h2>${t('svc.' + b.t)}</h2><p class="sub">${V('st', b.door < 0 ? t('insp.noDoor') : t('tip.shop', { shop: tt('svc.' + b.t), n: b.vis, stock: b.stock, max: STOCK_MAX }))}</p>
+        html: `<h2>${t('svc.' + b.t)}</h2><p class="sub">${V('st', b.door < 0 ? t('insp.noDoor') : t('insp.shopSub', { n: b.vis }))}</p>
           <div class="row2"><span>${t('insp.stock')}</span><span class="bar"><i class="${b.stock < 4 ? 'low' : ''}" data-w="stockW" style="width:${vals.stockW}"></i></span>${V('stock', `${b.stock}/${STOCK_MAX}`, 'b')}</div>
           <div class="row2"><span>${t('insp.visits')}</span>${V('vis', b.visits, 'b')}</div><div class="row2"><span>${t('insp.deliveries')}</span>${V('dl', b.deliveries, 'b')}</div>`,
       };
@@ -510,7 +530,7 @@ export class App {
     const i = sel.i, k = S.kind[i];
     const waiting = (g.occ.get(i) ?? []).filter((c) => c.v < 2).length;
     if (k === KIND.LIGHT) {
-      const stepper = (axis: number, v: number, label: string) => `<div class="row2"><span>${label}</span><span class="stepper"><button type="button" data-ax="${axis}" data-d="-1" aria-label="${t('insp.less')}">−</button><output>${V('ax' + axis, `${v} s`)}</output><button type="button" data-ax="${axis}" data-d="1" aria-label="${t('insp.more')}">+</button></span></div>`;
+      const stepper = (axis: number, v: number, label: string) => `<div class="row2"><span>${label}</span><span class="stepper"><button type="button" data-ax="${axis}" data-d="-1" aria-label="${t('insp.less')}">−</button><output>${V('ax' + axis, t('stats.sec', { n: v }))}</output><button type="button" data-ax="${axis}" data-d="1" aria-label="${t('insp.more')}">+</button></span></div>`;
       return { key: `t:${i}:light`, icon: null, vals, html: `<h2>${t('insp.light')}</h2><p class="sub">${t('insp.lightD')}</p>${stepper(0, S.lightA[i] || LIGHT_DEFAULT, t('insp.lightNS'))}${stepper(1, S.lightB[i] || LIGHT_DEFAULT, t('insp.lightEW'))}<div class="row2"><span>${t('insp.waiting')}</span>${V('wait', waiting, 'b')}</div><p><button class="btn" type="button" data-rm="1">${t('insp.remove')}</button></p>` };
     }
     if (k === KIND.ROUNDABOUT) {
@@ -602,7 +622,7 @@ export class App {
       <p class="lead">${t('menu.lead', { town: g.s.town })}</p>
       <ul class="how">
         <li><svg viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="2" width="30" height="30" rx="9" fill="#5a616c"/><path d="M17 5v5M17 14.5v5M17 24v5" stroke="#f6f1e4" stroke-width="2.4" stroke-linecap="round"/></svg><span>${t('menu.how1')}</span></li>
-        <li>${ICON.heart}<span>${t('menu.how2')}</span></li>
+        <li>${ICON.heart}<span>${t(g.s.sandbox ? 'menu.how2.sb' : 'menu.how2')}</span></li>
         <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="#22305e"/><path d="M21 8.5a9 9 0 1 0 4.5 13.2A7.2 7.2 0 0 1 21 8.5z" fill="#ffd77a"/></svg><span>${t('menu.how3')}</span></li>
       </ul>
       <button class="btn primary" type="button" data-primary data-a="go" style="min-height:50px;font-size:18px">${primary}</button>
@@ -647,7 +667,7 @@ export class App {
         this.hasProgress = false;
         this.save();
         this.closeDialog();
-        this.toast(tt(g.s.sandbox ? 'toast.sandbox' : 'toast.welcome', { town: g.s.town }));
+        if (g.s.sandbox) this.toast(tt('toast.sandbox'));
       });
     });
   }
@@ -716,10 +736,10 @@ export class App {
       : `<p class="small">${t('stats.empty')}</p>`;
     this.openDialog(`
       <h2>${t('stats.title')}</h2>
-      <div class="kpis">${kpi(money(S.trips), 'stats.trips')}${kpi(t('stats.sec', { n: avg }), 'stats.avg')}${kpi(g.houses().length, 'stats.families')}${kpi(Math.round(S.mood) + ' %', 'stats.mood')}</div>
+      <div class="kpis">${kpi(num(S.trips), 'stats.trips')}${kpi(tt('stats.sec', { n: num(avg) }), 'stats.avg')}${kpi(num(g.houses().length), 'stats.families')}${kpi(pct(S.mood), 'stats.mood')}</div>
       <h3 style="margin:0;font:600 16px Fredoka,Nunito,sans-serif">${t('stats.days')}</h3>
       ${chart}
-      <div class="kpis">${kpi(roads, 'stats.roads')}${kpi(kreisel, 'stats.kreisel')}${kpi(lights, 'stats.lights')}${kpi(bridges, 'stats.bridges')}${kpi(S.stats.deliveries, 'stats.deliveries')}</div>
+      <div class="kpis">${kpi(num(roads), 'stats.roads')}${kpi(num(kreisel), 'stats.kreisel')}${kpi(num(lights), 'stats.lights')}${kpi(num(bridges), 'stats.bridges')}${kpi(num(S.stats.deliveries), 'stats.deliveries')}</div>
       <p class="small">${esc(S.town)} · ${t('map.' + S.mapType)} · ${t('size.' + S.size)} · ${t('stats.seed', { seed: S.seed })}</p>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
@@ -745,7 +765,7 @@ export class App {
   openHelp(): void {
     this.openDialog(`
       <h2>${t('help.title')}</h2>
-      <div class="help">${['goal', 'build', 'junctions', 'driveways', 'goods', 'mood', 'camera', 'keys'].map((k) => `<p>${t('help.' + k)}</p>`).join('')}</div>
+      <div class="help">${['goal', 'build', 'junctions', 'driveways', 'goods', 'mood', 'camera', 'keys'].map((k) => `<p>${t('help.' + k, { key: undoKey(), pct: pct(MOOD_GROWTH) })}</p>`).join('')}</div>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
     }, true);
