@@ -219,6 +219,17 @@ const de: Dict = {
   'err.textNoSave': 'Leider konnte dein Dorf hier nicht gespeichert werden. Lade die Seite neu, dann beginnt ein neues Dorf.',
   'save.fullNotice': 'Der Speicher deines Browsers ist voll, darum kann dein Dorf hier nicht gespeichert werden. Sichere es unter «Spielstand» als Text, wenn du es behalten möchtest.',
   'save.prevDrops': 'Unter «Vorheriges Dorf» wartet noch «{town}» ({line}). Es wird dabei überschrieben. Hol es vorher zurück, wenn du es behalten möchtest.',
+  // uiB: phones, touch hints and panel polish
+  'cost.lockedShort': 'Stufe {n}',
+  'tut.pill': 'Einführung {a}/{b}',
+  'tut.collapse': 'Einführung einklappen',
+  'tut.2.touch': 'Zieh zwei Finger auseinander, um hineinzuzoomen. Mit zwei Fingern verschiebst du die Karte.',
+  'help.build.touch': '<b>Bauen:</b> Mit dem Finger ziehen. Zum Entfernen wählst du «Abriss». «Rückgängig» nimmt Bauschritte zurück.',
+  'help.junctions.touch': '<b>Kreuzungen:</b> An normalen Kreuzungen halten alle kurz an, und wer zuerst da ist, fährt zuerst. Im Kreisel haben Autos im Kreis Vortritt, der Verkehr fliesst ohne Halt. Ampeln regeln sehr volle Kreuzungen. Tipp eine Ampel an, um die Grünphasen einzustellen.',
+  'help.camera.touch': '<b>Karte:</b> Mit zwei Fingern zoomen und verschieben. Tipp Häuser, Läden, Autos, Kreisel oder Ampeln an, um mehr über sie zu erfahren.',
+  'hint.4.touch': 'Ampeln lohnen sich an sehr vollen Kreuzungen, sonst ist ein Kreisel meist flüssiger. Tipp eine Ampel an, um die Grünphasen einzustellen.',
+  'hint.5.touch': 'Die Verkehrsansicht oben in der Leiste zeigt, wo es staut. Zwei Bäume neben einem Haus machen die Familie zufriedener.',
+  'ach.levelNow': 'Aktuell: Stufe {n}',
 };
 
 const en: Dict = {
@@ -439,6 +450,17 @@ const en: Dict = {
   'err.textNoSave': 'Sadly your village could not be saved here. Reload the page to start a new one.',
   'save.fullNotice': 'Your browser’s storage is full, so your village can’t be saved here. Back it up as text under “Save file” if you want to keep it.',
   'save.prevDrops': '“{town}” ({line}) is still waiting under “Previous village”. It will be replaced. Bring it back first if you want to keep it.',
+  // uiB: phones, touch hints and panel polish
+  'cost.lockedShort': 'Level {n}',
+  'tut.pill': 'Tutorial {a}/{b}',
+  'tut.collapse': 'Collapse the tutorial',
+  'tut.2.touch': 'Spread two fingers to zoom in. Drag with two fingers to move the map.',
+  'help.build.touch': '<b>Building:</b> Drag with your finger. To take something away, pick Remove. Undo takes back building steps.',
+  'help.junctions.touch': '<b>Junctions:</b> At plain junctions everyone stops briefly, and whoever arrives first goes first. On roundabouts, cars on the ring have priority and traffic flows without stopping. Traffic lights handle very busy junctions; tap them to set the green phases.',
+  'help.camera.touch': '<b>Map:</b> Zoom and pan with two fingers. Tap homes, shops, cars, roundabouts or lights to learn more about them.',
+  'hint.4.touch': 'Traffic lights pay off at very busy junctions; otherwise a roundabout usually flows better. Tap lights to set green phases.',
+  'hint.5.touch': 'The traffic view button at the top shows where it jams. Two trees next to a home make the family happier.',
+  'ach.levelNow': 'Currently level {n}',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };

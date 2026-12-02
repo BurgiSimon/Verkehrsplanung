@@ -5,7 +5,11 @@ import { money, tt } from './i18n';
 
 interface Ptr { x: number; y: number; sx: number; sy: number; type: string }
 
-interface EditDrag { tool: Tool; last: number; before: number; money: number; t0: number; moved: boolean; inspectTile: number; car: Vehicle | null; pushed: boolean }
+interface EditDrag {
+  tool: Tool; last: number; before: number; money: number; t0: number; moved: boolean; inspectTile: number; car: Vehicle | null; pushed: boolean;
+  /** Touch tap while the inspector is open: build here only once the finger really drags. */
+  deferred: number;
+}
 
 const PAN_KEYS: Record<string, [number, number]> = {
   ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
@@ -22,11 +26,20 @@ export class Input {
   private keys = new Set<string>();
   private spaceDown = false;
   private spaceUsed = false;
+  /** Fingers that went down on a panel over the map (client coordinates), so they can join a pinch. */
+  private overlay = new Map<number, { x: number; y: number }>();
 
   constructor(private app: App, private cv: HTMLCanvasElement) {
     // once the error screen is up the game is stopped: ignore all input, so no key can open a dialog over it
     const live = <E extends Event>(f: (e: E) => void) => (e: E) => { if (!app.halted) f(e); };
     cv.addEventListener('contextmenu', (e) => e.preventDefault());
+    // fingers on a panel over the map can join a pinch (uiB); nothing reacts once the error screen is up (uiA)
+    cv.parentElement?.addEventListener('pointerdown', live((e) => this.overlayDown(e)), true);
+    addEventListener('pointermove', (e) => { const o = this.overlay.get(e.pointerId); if (o) { o.x = e.clientX; o.y = e.clientY; } }, true);
+    addEventListener('pointerup', (e) => this.overlay.delete(e.pointerId), true);
+    addEventListener('pointercancel', (e) => this.overlay.delete(e.pointerId), true);
+    // iOS Safari: pinching on the header, tools or dialogs must not zoom the whole page
+    document.addEventListener('gesturestart', (e) => e.preventDefault());
     cv.addEventListener('pointerdown', live((e) => this.down(e)));
     cv.addEventListener('pointermove', live((e) => this.move(e)));
     cv.addEventListener('pointerup', live((e) => this.up(e)));
@@ -49,9 +62,9 @@ export class Input {
     return g.inb(x, y) ? g.I(x, y) : -1;
   }
 
-  private carAt(px: number, py: number): Vehicle | null {
+  private carAt(px: number, py: number, radius = 9): Vehicle | null {
     const [wx, wy] = this.app.cam.toWorld(px, py);
-    let best: Vehicle | null = null, bd = 9;
+    let best: Vehicle | null = null, bd = radius;
     for (const c of this.app.g.cars) {
       if (c.dead || c.st !== 'drive') continue;
       const d = Math.hypot(c.x - wx, c.y - wy);
@@ -60,12 +73,33 @@ export class Input {
     return best;
   }
 
+  /** A tap on the map with a finger: is there a car to inspect instead of building? */
+  private touchCar(x: number, y: number, i: number, tool: Tool): Vehicle | null {
+    const g = this.app.g, S = g.s;
+    if (i < 0 || !S.road[i]) return null;
+    // only where the tap would not build anything anyway
+    const idle = tool === 'tree' || ((tool === 'road' || tool === 'main') && g.roadPrice(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL) === 0);
+    if (!idle) return null;
+    // fingers are less exact than a mouse, but junction tiles stay easy to inspect
+    const r = S.kind[i] === KIND.PLAIN ? Math.max(9, Math.min(24, 18 / this.app.cam.s)) : 9;
+    return this.carAt(x, y, r);
+  }
+
+  /** A finger on a panel over the map: remember it, or make it part of a two-finger gesture on the map. */
+  private overlayDown(e: PointerEvent): void {
+    if (e.target === this.cv || e.pointerType === 'mouse' || this.app.dialogOpen) return;
+    if (this.ptrs.size === 0) this.adoptOverlayFinger();
+    if (this.ptrs.size > 0) this.down(e);
+    else this.overlay.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+
   // ------------------------------------------------------------------ pointer
   private down(e: PointerEvent): void {
     const app = this.app;
     app.audio.unlock();
     if (app.dialogOpen) return;
     app.focusEl(this.cv);
+    if (e.pointerType !== 'mouse' && this.ptrs.size === 0) this.adoptOverlayFinger();
     try { this.cv.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     const [x, y] = this.local(e);
     this.ptrs.set(e.pointerId, { x, y, sx: x, sy: y, type: e.pointerType });
@@ -89,25 +123,29 @@ export class Input {
     }
     if (e.button === 2) { this.mode = 'rclick'; return; }
     if (e.button !== 0) return;
-    const i = this.tileAt(x, y), g = app.g, tool = app.tool;
-    const car = e.pointerType === 'mouse' ? this.carAt(x, y) : null;
+    const i = this.tileAt(x, y), g = app.g, tool = app.tool, touch = e.pointerType !== 'mouse';
+    const car = touch ? this.touchCar(x, y, i, tool) : this.carAt(x, y);
     this.mode = 'edit';
-    const d: EditDrag = { tool, last: -1, before: g.editN, money: g.s.money, t0: performance.now(), moved: false, inspectTile: -1, car, pushed: false };
+    const d: EditDrag = { tool, last: -1, before: g.editN, money: g.s.money, t0: performance.now(), moved: false, inspectTile: -1, car, pushed: false, deferred: -1 };
     this.drag = d;
     if (i < 0) return;
     if (!g.unlocked(tool)) { app.setTool(tool); this.mode = 'none'; this.drag = null; return; }
     const bi = g.bld[i];
     if (car && tool !== 'erase') return; // a click on a car inspects it on release
     if (bi >= 0 && tool !== 'erase') { d.inspectTile = i; return; }
-    if (tool === 'kreisel') {
-      if (g.s.kind[i] === KIND.ROUNDABOUT) d.inspectTile = i;
-      else { this.ensureUndo(d); g.toggleKreisel(i); }
-    } else if (tool === 'ampel') {
-      if (g.s.kind[i] === KIND.LIGHT) d.inspectTile = i;
-      else {
-        this.ensureUndo(d);
-        if (g.placeLight(i) === 'ok') app.inspect({ kind: 'tile', i });
-      }
+    if ((tool === 'kreisel' && g.s.kind[i] === KIND.ROUNDABOUT) || (tool === 'ampel' && g.s.kind[i] === KIND.LIGHT)) { d.inspectTile = i; return; }
+    // on touch the inspector is a big sheet: a tap on the map just closes it, only a drag builds
+    if (touch && app.inspectorOpen()) { d.deferred = i; return; }
+    this.build(d, i);
+  }
+
+  /** The first building step of a gesture, on tile i. */
+  private build(d: EditDrag, i: number): void {
+    const app = this.app, g = app.g, tool = d.tool;
+    if (tool === 'kreisel') { this.ensureUndo(d); g.toggleKreisel(i); }
+    else if (tool === 'ampel') {
+      this.ensureUndo(d);
+      if (g.placeLight(i) === 'ok') app.inspect({ kind: 'tile', i });
     } else if (tool === 'road' || tool === 'main') {
       this.ensureUndo(d);
       if (g.placeRoad(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) d.last = i;
@@ -115,6 +153,17 @@ export class Input {
       this.ensureUndo(d);
       this.apply(tool, i);
       d.last = i;
+    }
+  }
+
+  /** Turns a finger resting on a panel into the first finger of a pinch on the map. */
+  private adoptOverlayFinger(): void {
+    for (const [id, o] of this.overlay) {
+      this.overlay.delete(id);
+      try { this.cv.setPointerCapture(id); } catch { continue; }
+      const r = this.cv.getBoundingClientRect(), x = o.x - r.left, y = o.y - r.top;
+      this.ptrs.set(id, { x, y, sx: x, sy: y, type: 'touch' });
+      return;
     }
   }
 
@@ -164,6 +213,13 @@ export class Input {
 
   private dragTo(i: number): void {
     const d = this.drag!, g = this.app.g;
+    if (d.deferred >= 0) {
+      // a deferred tap became a drag: build where the finger started, then follow it
+      if (!d.moved) return;
+      const s = d.deferred;
+      d.deferred = -1;
+      if (d.tool !== 'kreisel' && d.tool !== 'ampel') this.build(d, s);
+    }
     if (i < 0 || i === d.last || d.tool === 'kreisel' || d.tool === 'ampel') return;
     if (d.inspectTile >= 0 || d.car) {
       if (!d.moved) return;
@@ -225,7 +281,8 @@ export class Input {
         } else if (app.inspectorOpen() && g.editN === d.before) app.closeInspector();
       }
       if (d.pushed && g.editN === d.before) g.dropUndo();
-      if (d.moved && g.editN !== d.before && !g.s.sandbox) {
+      // fingers get no price tooltip, so a tap also confirms what it cost
+      if ((d.moved || (p && p.type !== 'mouse')) && g.editN !== d.before && !g.s.sandbox) {
         const spent = d.money - g.s.money;
         if (spent > 0) app.toast(tt('toast.spent', { n: money(spent) }), 1200, 'low');
       }
