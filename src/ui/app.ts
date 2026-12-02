@@ -8,7 +8,7 @@ import { planTrip } from '../core/routing';
 import { BACKUP_KEY, LEGACY_KEY, SAVE_KEY, deserialize, exportString, importString, serialize } from '../core/save';
 import type { Building, GameEvent, GameState, Vehicle } from '../core/types';
 import { AudioEngine } from '../audio/audio';
-import { Camera } from '../render/camera';
+import { Camera, type Box, type Panels } from '../render/camera';
 import { Renderer, type Selection } from '../render/renderer';
 import { icon as drawIcon } from '../render/sprites';
 import { saveSettings, type Settings } from '../settings';
@@ -47,20 +47,25 @@ export class App {
   private lastNight: boolean | null = null;
   private moneyShown = NaN;
   private inspected: Selection = null;
+  /** Last measured tutorial panel, kept while the tutorial runs (dialogs hide it for a while). */
+  private tutBox: Box | null = null;
   private dlg = $<HTMLDialogElement>('dlg');
   private cv = $<HTMLCanvasElement>('cv');
   private stage = $('stage');
 
   constructor(public settings: Settings) {
     setLang(settings.lang);
-    this.applyMotion();
     this.r = new Renderer(this.cv, this.placeholderGame(), this.cam);
+    this.applyMotion();
     this.input = new Input(this, this.cv);
     this.buildChrome();
     this.dlg.addEventListener('close', () => { this.dialogOpen = false; this.cv.focus({ preventScroll: true }); });
     this.dlg.addEventListener('click', (e) => { if (e.target === this.dlg) this.dlg.close(); });
-    new ResizeObserver(() => this.resize()).observe(this.stage);
+    // the stage size and the panels floating over the map decide the camera fit
+    const ro = new ResizeObserver(() => this.resize());
+    for (const el of [this.stage, $('goals'), $('tutorial')]) ro.observe(el);
     $('goals').addEventListener('toggle', () => this.resize());
+    this.watchDpr();
     addEventListener('pagehide', () => this.save());
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.save(); });
     document.fonts?.ready.then(() => this.r.layer.invalidate(null)).catch(() => undefined);
@@ -130,13 +135,18 @@ export class App {
     this.hud();
     this.goals();
     this.tutorial();
+    // the tutorial panel may have come or gone with the new game
+    this.resize(false);
   }
 
   private loop(ts: number): void {
     const dt = Math.min(0.1, Math.max(0, (ts - this.lastTs) / 1000));
     this.lastTs = ts;
     try {
+      // safety net for DPR changes that no media query reports
+      if (this.dpr() !== this.r.dpr) this.resize();
       this.input.update(dt);
+      this.cam.step(dt);
       const running = !this.paused && !this.dialogOpen;
       if (running) {
         this.acc += dt * this.speed;
@@ -165,13 +175,37 @@ export class App {
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(serialize(this.g.s))); } catch { /* storage full or blocked */ }
   }
 
-  resize(): void {
+  /** Canvas resolution: device pixels per CSS pixel, at most 2. */
+  private dpr(): number { return Math.min(2, window.devicePixelRatio || 1); }
+
+  /** Re-measures on DPR changes (e.g. moving the window to another screen), where no resize event comes. */
+  private watchDpr(): void {
+    if (typeof matchMedia !== 'function') return;
+    matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`).addEventListener('change', () => { this.resize(); this.watchDpr(); }, { once: true });
+  }
+
+  /** Fits canvas and camera to the stage. With `smooth`, a change of panels only glides the view. */
+  resize(smooth = true): void {
     const r = this.stage.getBoundingClientRect();
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const sized = this.r.resize(r.width, r.height, this.dpr());
+    this.cam.setViewport(r.width, r.height, this.panels(r), smooth && !sized && !this.settings.reducedMotion);
+    // a resized canvas is blank: draw now, before the browser shows it
+    if (this.g) this.r.frame(performance.now() / 1000, 0);
+  }
+
+  /** Panels floating over the map that the camera fit keeps clear. */
+  private panels(stage: DOMRect): Panels {
+    const box = (el: HTMLElement): Box => {
+      const b = el.getBoundingClientRect();
+      return { x0: Math.round(b.left - stage.left), y0: Math.round(b.top - stage.top), x1: Math.round(b.right - stage.left), y1: Math.round(b.bottom - stage.top) };
+    };
     const goals = $<HTMLDetailsElement>('goals');
-    const inset = r.width >= 900 && r.width > r.height && goals.open ? goals.offsetWidth + 24 : 0;
-    this.r.resize(r.width, r.height, dpr);
-    this.cam.setViewport(r.width, r.height, inset);
+    // wide screens dock the open goals panel; elsewhere only its summary row stays on the map
+    const docked = stage.width >= 900 && stage.width > stage.height && goals.open;
+    const tut = $('tutorial'), S = this.g?.s;
+    if (!S || S.tutorial < 0 || S.sandbox) this.tutBox = null;
+    else if (!tut.hidden) this.tutBox = box(tut);
+    return { need: [box(docked ? goals : $('g-sum'))], nice: this.tutBox ? [this.tutBox] : [] };
   }
 
   applyMotion(): void {

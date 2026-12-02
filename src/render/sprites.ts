@@ -317,15 +317,14 @@ export function drawRoads(g: Ctx, game: Game, tiles: number[], se: number): void
   }
 }
 
-export function drawCar(g: Ctx, x: number, y: number, a: number, col: string, alpha: number, dark: number): void {
+/** Where the headlight beam starts, measured forward from the vehicle centre. */
+export const NOSE = { car: 4.5, truck: 7 } as const;
+
+export function drawCar(g: Ctx, x: number, y: number, a: number, col: string, alpha: number): void {
   g.save();
   g.translate(x, y);
   g.rotate(a);
   g.globalAlpha = alpha;
-  if (dark > 0.25) {
-    g.fillStyle = `rgba(255,240,190,${dark * 0.55})`;
-    g.beginPath(); g.moveTo(4.5, -2); g.lineTo(15, -5.5); g.lineTo(15, 5.5); g.lineTo(4.5, 2); g.fill();
-  }
   g.fillStyle = 'rgba(0,0,0,.22)'; rr(g, -4.4, -2.2, 10, 6, 2.2); g.fill();
   g.fillStyle = col; rr(g, -5, -3, 10, 6, 2.2); g.fill();
   g.fillStyle = '#253140'; rr(g, -2.8, -2.4, 5.4, 4.8, 1.2); g.fill();
@@ -334,19 +333,28 @@ export function drawCar(g: Ctx, x: number, y: number, a: number, col: string, al
   g.restore();
 }
 
-export function drawTruck(g: Ctx, x: number, y: number, a: number, alpha: number, dark: number): void {
+export function drawTruck(g: Ctx, x: number, y: number, a: number, alpha: number): void {
   g.save();
   g.translate(x, y);
   g.rotate(a);
   g.globalAlpha = alpha;
-  if (dark > 0.25) {
-    g.fillStyle = `rgba(255,240,190,${dark * 0.55})`;
-    g.beginPath(); g.moveTo(7, -2.4); g.lineTo(18, -6); g.lineTo(18, 6); g.lineTo(7, 2.4); g.fill();
-  }
   g.fillStyle = 'rgba(0,0,0,.22)'; rr(g, -6.8, -2.6, 15, 7, 1.6); g.fill();
   g.fillStyle = '#f4f1e8'; rr(g, -7.5, -3.4, 10.5, 6.8, 1.2); g.fill();
   g.fillStyle = '#d52b1e'; g.fillRect(-7, -0.6, 9.6, 1.2);
   g.fillStyle = SIGN_BLUE; rr(g, 3.2, -3.1, 4.4, 6.2, 1.4); g.fill();
   g.fillStyle = '#cfe7f7'; g.fillRect(5.6, -2.4, 1.4, 4.8);
   g.restore();
+}
+
+/** A soft headlight beam, 64×32, pointing right from its left edge; drawn additively at night. */
+export function makeBeam(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 32;
+  const g = c.getContext('2d')!, lg = g.createLinearGradient(0, 0, 64, 0);
+  lg.addColorStop(0, 'rgba(255,236,170,1)');
+  lg.addColorStop(1, 'rgba(255,236,170,0)');
+  g.fillStyle = lg;
+  g.beginPath(); g.moveTo(0, 12); g.lineTo(64, 0); g.lineTo(64, 32); g.lineTo(0, 20); g.closePath(); g.fill();
+  return c;
 }

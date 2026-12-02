@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { Camera, fitScale, panelInsets, type Box } from '../../src/render/camera';
+
+const box = (x0: number, y0: number, x1: number, y1: number): Box => ({ x0, y0, x1, y1 });
+const overlaps = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+
+/** World size of a small portrait map (15×24 tiles) and its landscape twin. */
+const PORTRAIT: [number, number] = [15 * 32, 24 * 32];
+const LANDSCAPE: [number, number] = [24 * 32, 15 * 32];
+
+function cam(W: number, H: number, world: [number, number], need: Box[] = [], nice: Box[] = []): Camera {
+  const c = new Camera();
+  c.setViewport(W, H, { need, nice });
+  c.setWorld(...world);
+  return c;
+}
+
+/** Screen rectangle of the tile row 0 strip (where portrait maps keep the town entrance). */
+const topRow = (c: Camera, world: [number, number]): Box => {
+  const [x0, y0] = c.toScreen(0, 0), [x1, y1] = c.toScreen(world[0], 32);
+  return box(x0, y0, x1, y1);
+};
+
+describe('camera fit around panels', () => {
+  it('keeps the top row free of the goals summary on a portrait phone', () => {
+    const goals = box(12, 12, 284, 58);
+    const before = cam(390, 498, PORTRAIT);
+    expect(overlaps(topRow(before, PORTRAIT), goals)).toBe(true);
+    const c = cam(390, 498, PORTRAIT, [goals]);
+    expect(overlaps(topRow(c, PORTRAIT), goals)).toBe(false);
+    expect(c.inset.t).toBeGreaterThanOrEqual(58);
+    // the whole map is still on screen
+    const [, y1] = c.toScreen(0, PORTRAIT[1]);
+    expect(y1).toBeLessThanOrEqual(498);
+    expect(c.fitS).toBeGreaterThan(before.fitS * 0.8);
+  });
+
+  it('moves the map beside the goals and the tutorial on a landscape phone', () => {
+    const goals = box(8, 8, 280, 54), tut = box(12, 107, 392, 232);
+    const c = cam(750, 240, LANDSCAPE, [goals], [tut]);
+    expect(c.inset.l).toBeGreaterThanOrEqual(392);
+    const [x0] = c.toScreen(0, 0), [x1] = c.toScreen(LANDSCAPE[0], 0);
+    expect(x0).toBeGreaterThanOrEqual(392);
+    expect(x1).toBeLessThanOrEqual(750);
+  });
+
+  it('lets the tutorial overlap when keeping it free would shrink the map a lot', () => {
+    const goals = box(12, 12, 284, 58), tut = box(12, 336, 378, 486);
+    const { fit, reach } = panelInsets(390, 498, ...PORTRAIT, { need: [goals], nice: [tut] });
+    expect(fit.b).toBe(0);
+    // but a zoomed-in map may still scroll its bottom edge above the tutorial
+    expect(reach.b).toBeGreaterThanOrEqual(498 - 336);
+    const with0 = fitScale(390, 498, ...PORTRAIT, fit);
+    expect(with0).toBeCloseTo(fitScale(390, 498, ...PORTRAIT, panelInsets(390, 498, ...PORTRAIT, { need: [goals], nice: [] }).fit), 6);
+  });
+
+  it('docks beside the open goals panel on a desktop', () => {
+    const { fit } = panelInsets(1280, 658, ...LANDSCAPE, { need: [box(12, 12, 284, 247)], nice: [] });
+    expect(fit).toEqual({ l: 288, t: 0, r: 0, b: 0 });
+  });
+
+  it('ignores panels that are not shown', () => {
+    const { fit, reach } = panelInsets(390, 498, ...PORTRAIT, { need: [box(0, 0, 0, 0)], nice: [] });
+    expect(fit).toEqual({ l: 0, t: 0, r: 0, b: 0 });
+    expect(reach).toEqual(fit);
+  });
+
+  it('lets a zoomed-in map scroll its top row out from under the goals summary', () => {
+    const goals = box(12, 12, 284, 58), c = cam(390, 498, PORTRAIT, [goals]);
+    c.zoomAt(195, 250, 3);
+    c.pan(0, 5000);
+    expect(c.oy).toBeGreaterThan(58);
+    expect(overlaps(topRow(c, PORTRAIT), goals)).toBe(false);
+  });
+
+  it('glides to a new fit when only the panels change, and stops when the player moves', () => {
+    const c = cam(750, 240, LANDSCAPE, [box(8, 8, 280, 54)]);
+    const s0 = c.s, ox0 = c.ox;
+    c.setViewport(750, 240, { need: [box(8, 8, 280, 54)], nice: [box(12, 107, 392, 232)] }, true);
+    expect(c.s).toBe(s0);
+    expect(c.zoomed()).toBe(false);
+    c.step(0.1);
+    expect(c.ox).toBeGreaterThan(ox0);
+    c.step(1);
+    const end = { s: c.s, ox: c.ox, oy: c.oy };
+    c.fit();
+    expect(end).toEqual({ s: c.s, ox: c.ox, oy: c.oy });
+    // a pan during a glide wins
+    c.setViewport(750, 240, { need: [box(8, 8, 280, 54)], nice: [] }, true);
+    c.pan(-30, 0);
+    const ox = c.ox;
+    c.step(0.5);
+    expect(c.ox).toBe(ox);
+  });
+
+  it('ignores a repeated viewport with the same size and panels', () => {
+    const p = { need: [box(12, 12, 284, 58)], nice: [] };
+    const c = cam(390, 498, PORTRAIT, p.need);
+    c.zoomAt(195, 250, 1.02);
+    c.pan(0, -4);
+    const before = { s: c.s, ox: c.ox, oy: c.oy };
+    c.setViewport(390, 498, { need: [box(12, 12, 284, 58)], nice: [] });
+    expect({ s: c.s, ox: c.ox, oy: c.oy }).toEqual(before);
+  });
+});
