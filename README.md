@@ -47,6 +47,7 @@ npm run dev
 | `npm run dev` | Entwicklungsserver mit Hot Reload |
 | `npm run build` | Typprüfung und Produktions-Build nach `dist/` |
 | `npm run preview` | Build lokal auf Port 4173 ausliefern |
+| `npm run build:single` | Zusätzlich `dist-single/kreiselglueck.html`: eine einzige Datei mit eingebettetem Skript, Stil und Schriften, für eingebettete Frames oder zum Öffnen per Doppelklick |
 | `npm run typecheck` | TypeScript (strict) für App, Tests und Konfiguration |
 | `npm test` | Unit-Tests (Vitest): Geometrie, Kartengenerator, Routing, Verkehr, Speicherstände |
 | `npm run e2e` | End-to-End-Tests (Playwright) auf Desktop- und Handy-Viewport gegen `npm run preview` |

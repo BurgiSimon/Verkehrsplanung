@@ -13,7 +13,8 @@
     "test:watch": "vitest",
     "e2e": "playwright test",
     "icons": "node scripts/make-icons.mjs",
-    "check": "npm run typecheck && npm test && npm run build"
+    "check": "npm run typecheck && npm test && npm run build",
+    "build:single": "npm run build && node scripts/inline-build.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
