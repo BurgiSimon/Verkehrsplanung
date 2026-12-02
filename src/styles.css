@@ -72,13 +72,15 @@ button.chip::before{content:'';position:absolute;inset:-2px 0}
 #inspector .x:hover{background:var(--chip)}
 #inspector .x svg{width:20px;height:20px}
 #inspector .sub{color:var(--soft);margin:2px 0 0}
+/* a long description sits under the header, at full width */
+#inspector .desc{margin:-4px 0 10px}
 #inspector .row2{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
 /* traffic-light rows: label column and stepper column, so the steppers line up */
 #inspector .row2.st{display:grid;grid-template-columns:minmax(0,1fr) auto}
 #inspector .row2.st>span:first-child{text-wrap:balance}
-/* narrow side panel: label above its stepper */
+/* narrow side panel: label above its stepper (the desktop panel's 266 px still fits both) */
 #inspector{container-type:inline-size}
-@container (max-width:280px){#inspector .row2.st{grid-template-columns:minmax(0,1fr);gap:4px}}
+@container (max-width:260px){#inspector .row2.st{grid-template-columns:minmax(0,1fr);gap:4px}}
 #inspector .bar{flex:1;height:10px;border-radius:5px;background:var(--line);overflow:hidden}
 #inspector .bar i{display:block;height:100%;background:var(--leaf)}
 #inspector .bar i.low{background:var(--red)}
@@ -95,14 +97,16 @@ button.chip::before{content:'';position:absolute;inset:-2px 0}
 .btn.primary:hover{filter:brightness(1.06)}
 #tutorial{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);width:min(460px,calc(100% - var(--pl) - var(--pr)));padding:14px 16px;z-index:3;display:grid;gap:10px;border-color:var(--red)}
 #tutorial p{margin:0;font-size:16px}
-#tutorial .tb{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--soft)}
-#tutorial .tb div{display:flex;gap:6px}
+/* the step count wraps first (evenly, no lone number); if the buttons still do not fit, they move to their own row */
+#tutorial .tb{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--soft)}
+#tutorial .tb>span{flex:1 1 0;min-width:min-content;text-wrap:balance}
+#tutorial .tb div{display:flex;gap:6px;flex:none;margin-left:auto}
 #tutorial .btn{min-height:44px;font-size:15px}
 /* phones: while the inspector is open the tutorial shrinks to this pill */
 .tut-pill,.tut-min{display:none}
 .tut-pill{align-items:center;gap:6px;min-height:44px;padding:0 16px 0 12px;border:0;border-radius:22px;background:transparent;font:600 15px Fredoka,Nunito,sans-serif;white-space:nowrap}
 .tut-pill svg,.tut-min svg{width:20px;height:20px;flex:none}
-.tut-min{width:44px;height:44px;place-items:center;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--chip)}
+.tut-min{flex:none;width:44px;height:44px;place-items:center;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--chip)}
 #toast{position:absolute;left:50%;top:14px;transform:translate(-50%,-8px);opacity:0;transition:opacity .25s,transform .25s;background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:12px;font-weight:700;font-size:15px;width:max-content;max-width:min(560px,calc(100% - 32px));text-align:center;pointer-events:none;z-index:4}
 #toast.show{opacity:1;transform:translate(-50%,0)}
 #tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px;white-space:nowrap;display:none;z-index:4;box-shadow:var(--shadow)}
@@ -157,7 +161,8 @@ label.field{display:grid;gap:6px;font-weight:700}
 textarea.input{height:110px;padding:10px 12px;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;resize:vertical;-webkit-user-select:text;user-select:text;overflow-wrap:anywhere}
 /* iOS zooms into fields with text under 16 px */
 @media(pointer:coarse){textarea.input{font-size:16px}}
-dialog summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+/* padding instead of flex, so the open/close triangle stays */
+dialog summary,#fatal summary{padding:11px 0;cursor:pointer}
 .warnbox{padding:10px 12px;border-radius:12px;background:rgba(224,165,38,.18);font-size:14px}
 .err{color:var(--red-ink);font-weight:700;font-size:14px}
 .setrow{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;border-bottom:1px solid var(--line)}
@@ -203,6 +208,14 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
 /* wide screens: the village name gets whatever room the header has left */
 @media(min-width:1241px){.town{max-width:clamp(10ch,100vw - 1140px,28ch)}}
 @media(max-width:860px){.stats{order:3;flex-basis:100%;justify-content:flex-start}.ctrl{order:2}}
+/* small tablets and half-width windows: the chips stay on one row and the tools share the width */
+@media(min-width:601px) and (max-width:700px) and (min-height:501px){
+  .wide{display:none}
+  .row{width:100%;justify-content:center}
+  .tool{flex:1 1 0;min-width:0;max-width:96px;padding:4px 2px}
+  .tool>span{display:none}
+  .tool>span.s{display:block}
+}
 /* phones in portrait: compact header, tool tray filling the width, inspector as a bottom sheet */
 @media(max-width:600px){
   #toast{top:64px}
@@ -216,6 +229,7 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   button.chip::before{inset:-4px 0}
   .chip b{font-size:16px}
   .mood .meter{display:none}
+  .money-big #i-coin{display:none}
   .ctrl{gap:2px}
   .ctrl .ib{width:44px;height:44px}
   nav#tools{padding:6px max(6px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
@@ -247,6 +261,8 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
 @media(max-width:350px){
   h1{font-size:19px}
   #i-coin{display:none}
+  .chip{padding:0 7px}
+  .chip b{font-size:15px}
   header.top{padding-left:8px;padding-right:8px}
   .tool>span.s{font-size:12px}
 }
@@ -277,15 +293,19 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   #tutorial p{font-size:14px}
   #goals{top:8px;max-height:calc(100% - 16px)}
   /* toasts sit right of the goals summary instead of on top of it */
-  #toast{top:8px;left:calc(var(--pl) + 280px);right:var(--pr);width:auto;max-width:none;transform:translateY(-8px)}
+  #toast{top:8px;left:calc(var(--pl) + 280px);max-width:calc(100% - var(--pl) - var(--pr) - 288px);transform:translateY(-8px)}
   #toast.show{transform:none}
+  /* the side panel leaves no room up there: the toast goes under the goals summary, clear of the panel */
+  #stage.insp #toast{top:62px;left:var(--pl);max-width:calc(100% - var(--pl) - var(--pr) - min(300px,45%) - 16px)}
   #inspector{top:8px;bottom:auto;left:auto;right:var(--pr);width:min(300px,45%);max-height:calc(100% - 16px)}
   #stage.insp #tutorial:not(.open){bottom:8px}
   dialog{max-height:calc(100% - 12px)}
   dialog .dlg{gap:12px;padding:16px 20px}
 }
-/* small landscape phones: the logo, then the sound button make room for the status chips (sound is also in the settings) */
-@container hdr (max-width:700px){.brand,#t-trips{display:none}}
+/* small landscape phones: the trip count (also in the goals summary), the logo, then the sound button (also in the settings)
+   make room for the status chips. The logo is only hidden visually: it stays the page heading for screen readers. */
+@container hdr (max-width:740px){#t-trips{display:none}}
+@container hdr (max-width:700px){.brand{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}}
 @container hdr (max-width:600px){.ctrl #b-sound{display:none}.chip{padding:0 8px}}
 /* phones, both orientations: the tutorial gives way to an open inspector */
 @media(max-width:600px),(max-height:500px) and (orientation:landscape){

@@ -24,25 +24,29 @@ async function tilePoint(page: Page, i: number): Promise<{ x: number; y: number;
   }, i);
 }
 
-/** Builds a four-way junction on open grass, as far down (or right) on the map as possible. */
-async function buildJunction(page: Page, toward: 'bottom' | 'right'): Promise<number> {
-  return page.evaluate((toward) => {
+/** Builds a four-way junction on open grass, as far down (or right, or near the middle) on the map as possible. */
+async function buildJunction(page: Page, toward: 'bottom' | 'right' | 'center', kreisel = true): Promise<number> {
+  return page.evaluate(([toward, kreisel]) => {
     const g = (window as any).__kg.g, S = g.s, C = S.cols;
     const ok = (i: number) => i >= 0 && i < S.road.length && g.bld[i] < 0 && S.ter[i] === 0 && !S.road[i];
-    let best = -1, score = -1;
+    let best = -1, score = -Infinity;
     for (let i = 0; i < S.road.length; i++) {
       const x = i % C, y = Math.floor(i / C);
       if (x < 1 || x > C - 2 || y < 1 || y > S.rows - 2 || ![i, i - 1, i + 1, i - C, i + C].every(ok)) continue;
-      const s = toward === 'bottom' ? y : x;
+      const s = toward === 'bottom' ? y : toward === 'right' ? x : -Math.hypot(x - C / 2, y - S.rows / 2);
       if (s > score) { score = s; best = i; }
     }
     g.placeRoad(best);
     for (const j of [best - 1, best + 1, best - C, best + C]) { g.placeRoad(j); g.link(best, j); }
-    g.toggleKreisel(best);
+    if (kreisel) g.toggleKreisel(best);
     g.flush();
     return best;
-  }, toward);
+  }, [toward, kreisel] as const);
 }
+
+/** Whether two boxes overlap. */
+const overlap = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
+  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 /** Lots of money and level 4, no tutorial and closed goals: a free map to play on. */
 async function freePlay(page: Page): Promise<void> {
@@ -54,12 +58,16 @@ async function freePlay(page: Page): Promise<void> {
   await expect(page.locator('#tutorial')).toBeHidden();
 }
 
-test('header and tool tray fit on phones from 320 px wide', async ({ page, isMobile }) => {
-  test.skip(!isMobile, 'phone layouts');
+test('header and tool tray fit from 320 px phones to small tablets', async ({ page }) => {
   const errors = await start(page);
-  for (const [width, height] of [[320, 568], [360, 640], [390, 844], [568, 320], [640, 360], [844, 390]]) {
+  const cdp = await page.context().newCDPSession(page);
+  // notches in landscape (left and right), where the browser lets us fake them
+  const notch = (n: number) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, bottom: 0, left: n, right: n } }).then(() => true, () => false);
+  const sizes = [[320, 568, 0], [360, 640, 0], [390, 844, 0], [568, 320, 0], [640, 360, 0], [812, 375, 44], [844, 390, 0], [601, 900, 0], [640, 900, 0], [700, 1000, 0]];
+  for (const money of [12500, 123456]) for (const [width, height, inset] of sizes) {
+    if (!(await notch(inset)) && inset) continue;
     await page.setViewportSize({ width, height });
-    await page.evaluate(() => { (window as any).__kg.g.s.money = 12500; });
+    await page.evaluate((m) => { const S = (window as any).__kg.g.s; S.money = m; S.level = 10; }, money);
     await page.waitForTimeout(400);
     const bad = await page.evaluate(() => {
       const out: string[] = [];
@@ -81,8 +89,11 @@ test('header and tool tray fit on phones from 320 px wide', async ({ page, isMob
       if (document.documentElement.scrollWidth > innerWidth) out.push('page scrolls sideways');
       return out;
     });
-    expect(bad, `${width}x${height}`).toEqual([]);
+    expect(bad, `${width}x${height}, notch ${inset}, CHF ${money}`).toEqual([]);
+    // where the logo gives way, it stays the page heading for screen readers
+    await expect(page.getByRole('heading', { level: 1, name: 'Kreiselglück' })).toHaveCount(1);
   }
+  await notch(0);
   expect(errors).toEqual([]);
 });
 
@@ -109,6 +120,120 @@ test('on phones the tutorial folds into a pill while the inspector is open', asy
   await page.locator('#inspector .x').tap();
   await expect(page.locator('#tutorial p')).toBeVisible();
   await expect(pill).toBeHidden();
+  // 320 px: the opened tutorial keeps whole buttons and no lone step number
+  await page.setViewportSize({ width: 320, height: 568 });
+  for (const step of [0, 2]) {
+    await page.evaluate((step) => {
+      const a = (window as any).__kg;
+      a.g.s.tutorial = step;
+      a.inspect({ kind: 'building', id: a.g.s.b.findIndex((b: any) => b.t === 'house') });
+    }, step);
+    await pill.tap();
+    await expect(page.locator('#tutorial p')).toBeVisible();
+    const bad = await page.evaluate(() => {
+      const out: string[] = [], tut = document.getElementById('tutorial')!.getBoundingClientRect();
+      for (const b of document.querySelectorAll<HTMLElement>('#tutorial .tb button')) {
+        const r = b.getBoundingClientRect(), name = b.dataset.t ?? '';
+        if (r.width < 44 || r.height < 44) out.push(`${name} ${Math.round(r.width)}x${Math.round(r.height)}`);
+        if (b.scrollWidth > b.clientWidth + 1) out.push(`${name} text cut`);
+        if (r.left < tut.left || r.right > tut.right) out.push(`${name} outside`);
+      }
+      // "von 6" / "of 6": the last two words share a line
+      const node = document.querySelector('#tutorial .tb > span')!.firstChild!, txt = node.textContent!, range = document.createRange();
+      const i = txt.lastIndexOf(' '), j = txt.lastIndexOf(' ', i - 1);
+      range.setStart(node, j + 1); range.setEnd(node, i);
+      const a = range.getBoundingClientRect().top;
+      range.setStart(node, i + 1); range.setEnd(node, txt.length);
+      if (Math.abs(range.getBoundingClientRect().top - a) > 2) out.push('lone step number');
+      return out;
+    });
+    expect(bad, `step ${step}`).toEqual([]);
+    // the opened tutorial lies over the sheet: fold it, then close the inspector
+    await page.locator('.tut-min').tap();
+    await page.locator('#inspector .x').tap();
+    await expect(page.locator('#inspector')).toBeHidden();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('in landscape the toast stays clear of the inspector side panel', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone layout');
+  const errors = await start(page);
+  await freePlay(page);
+  for (const size of [{ width: 750, height: 342 }, { width: 568, height: 320 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.W === document.getElementById('stage')!.clientWidth)).toBe(true);
+    await page.evaluate(() => (window as any).__kg.cam.fit());
+    const j = await buildJunction(page, 'center', false);
+    await page.locator('.tool[data-tool=ampel]').tap();
+    const p = await tilePoint(page, j);
+    expect(p.hit).toBe('cv');
+    // placing a light opens the inspector and confirms the price
+    await page.touchscreen.tap(p.x, p.y);
+    await expect(page.locator('#inspector h2')).toHaveText('Ampel');
+    await expect(page.locator('#toast')).toHaveText('− CHF 60');
+    await expect(page.locator('#toast')).toHaveClass(/show/);
+    // measure once it has slid into place
+    const settled = () => page.locator('#toast').evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)).then(() => true));
+    await settled();
+    const toast = (await page.locator('#toast').boundingBox())!;
+    expect(overlap(toast, (await page.locator('#inspector').boundingBox())!)).toBe(false);
+    expect(overlap(toast, (await page.locator('#goals').boundingBox())!)).toBe(false);
+    // sized to its text, not stretched across the map
+    expect(toast.width).toBeLessThan(200);
+    await page.locator('#inspector .x').tap();
+    // without the panel the toast sits right of the goals summary
+    await page.evaluate(() => (window as any).__kg.toast('Neue Stufe! Jetzt gibt es Kreisel.'));
+    await expect(page.locator('#toast')).toHaveText('Neue Stufe! Jetzt gibt es Kreisel.');
+    await settled();
+    expect(overlap((await page.locator('#toast').boundingBox())!, (await page.locator('#goals').boundingBox())!)).toBe(false);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('inspector: long descriptions use the full width and the light steppers line up', async ({ page, isMobile }) => {
+  const errors = await start(page);
+  await freePlay(page);
+  // the town entrance: icon and title on one row, the description below at full width
+  await page.evaluate(() => { const a = (window as any).__kg; a.inspect({ kind: 'building', id: a.g.s.b.findIndex((b: any) => b.t === 'gate') }); });
+  await expect(page.locator('#inspector h2')).toHaveText('Ortseingang');
+  const desc = (await page.locator('#inspector .desc').boundingBox())!, ico = (await page.locator('#inspector canvas.ico').boundingBox())!;
+  expect(desc.y).toBeGreaterThanOrEqual(ico.y + ico.height);
+  expect(desc.width).toBeGreaterThan((await page.locator('#inspector').boundingBox())!.width - 40);
+  const j = await buildJunction(page, 'center', false);
+  await page.evaluate((j) => { const a = (window as any).__kg; a.g.placeLight(j); a.g.flush(); a.inspect({ kind: 'tile', i: j }); }, j);
+  await expect(page.locator('#inspector h2')).toHaveText('Ampel');
+  const rows = () => page.locator('#inspector .row2.st').evaluateAll((els) => els.map((r) => {
+    const l = r.children[0].getBoundingClientRect(), s = r.children[1].getBoundingClientRect();
+    return { beside: Math.abs((l.top + l.bottom) / 2 - (s.top + s.bottom) / 2) < 4, below: s.top >= l.bottom - 1, x: Math.round(s.left) };
+  }));
+  // desktop panel and phone bottom sheet: label and stepper side by side, steppers in one column
+  if (isMobile) await page.setViewportSize({ width: 390, height: 844 });
+  let r = await rows();
+  expect(r.map((x) => x.beside)).toEqual([true, true]);
+  expect(r[0].x).toBe(r[1].x);
+  if (isMobile) {
+    // the narrow side panel of a small landscape phone puts the label above its stepper
+    await page.setViewportSize({ width: 568, height: 320 });
+    await expect.poll(async () => (await rows()).map((x) => x.below)).toEqual([true, true]);
+    r = await rows();
+    expect(r[0].x).toBe(r[1].x);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('the backup section in the save dialog keeps its open/close triangle', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kreiselglueck:save:backup', '{"broken":true}'));
+  const errors = await start(page);
+  await page.locator('#b-menu').click();
+  await page.getByRole('button', { name: 'Spielstand' }).click();
+  const sum = page.locator('dialog[open] details summary');
+  await expect(sum).toHaveText('Gesicherter alter Spielstand');
+  // a list item draws the triangle; padding makes it a 44 px target
+  expect(await sum.evaluate((e) => getComputedStyle(e).display)).toBe('list-item');
+  expect((await sum.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await sum.click();
+  await expect(page.locator('dialog[open] details textarea')).toBeVisible();
   expect(errors).toEqual([]);
 });
 

@@ -359,6 +359,8 @@ export class App {
       this.moneyShown = S.money;
       $('t-money').textContent = S.sandbox ? tt('hud.unlimited') : `CHF ${money(S.money)}`;
       cm.classList.toggle('money-low', !S.sandbox && S.money < COST.road);
+      // six digits: narrow phones drop the coin icon to make room
+      cm.classList.toggle('money-big', !S.sandbox && Math.abs(S.money) >= 100000);
     }
     const m = Math.round(S.mood), mb = $('m-mood');
     mb.style.width = `${Math.max(4, m)}%`;
@@ -544,8 +546,8 @@ export class App {
   private inspectorView(sel: NonNullable<Selection>): { key: string; html: string; vals: Record<string, string>; icon: string | null } | null {
     const g = this.g, S = g.s, vals: Record<string, string> = {};
     const V = (k: string, v: string | number, tag = 'span') => { vals[k] = String(v); return `<${tag} data-v="${k}">${v}</${tag}>`; };
-    // title and subtitle; the icon, if any, is put in front of them
-    const head = (title: string, sub: string) => `<div class="ih"><div><h2>${title}</h2><p class="sub">${sub}</p></div></div>`;
+    // title and short subtitle; the icon, if any, is put in front of them. A long description goes below, at full width.
+    const head = (title: string, sub: string, desc = '') => `<div class="ih"><div><h2>${title}</h2>${sub ? `<p class="sub">${sub}</p>` : ''}</div></div>${desc ? `<p class="sub desc">${desc}</p>` : ''}`;
     if (sel.kind === 'car') {
       const c = sel.car;
       if (c.dead) return null;
@@ -565,7 +567,7 @@ export class App {
         return { key: `b:${b.id}`, icon: 'house', vals, html: `${head(t('insp.family', { name: b.n }), V('st', esc(this.houseStatus(b))))}<p class="small">${V('trees', t('insp.trees', { n: g.treesNear(b) }))}</p><h3>${t('insp.log')}</h3>${V('log', log, 'div')}` };
       }
       if (b.t === 'gate') {
-        return { key: `b:${b.id}`, icon: 'gate', vals, html: `${head(t('svc.gate'), t('insp.gateD'))}<div class="row2"><span>${t('stats.deliveries')}</span>${V('del', b.visits, 'b')}</div><div class="row2"><span>${t('insp.gateTrucks')}</span>${V('tr', b.trucks, 'b')}</div>` };
+        return { key: `b:${b.id}`, icon: 'gate', vals, html: `${head(t('svc.gate'), '', t('insp.gateD'))}<div class="row2"><span>${t('stats.deliveries')}</span>${V('del', b.visits, 'b')}</div><div class="row2"><span>${t('insp.gateTrucks')}</span>${V('tr', b.trucks, 'b')}</div>` };
       }
       vals.stockW = `${(b.stock / STOCK_MAX) * 100}%`;
       return {
