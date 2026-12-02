@@ -108,3 +108,29 @@ test('layout never scrolls sideways', async ({ page }) => {
   const w = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
   expect(w[0]).toBeLessThanOrEqual(w[1]);
 });
+
+test('camera gestures, right-click erase and undo', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'mouse gestures');
+  const errors = await start(page);
+  await page.getByRole('button', { name: 'Los geht’s' }).click();
+  const cam = () => page.evaluate(() => { const a = (window as any).__kg; return { s: a.cam.s, ox: a.cam.ox, roads: a.g.s.road.reduce((x: number, y: number) => x + y, 0) }; });
+  const fit = await cam();
+  await page.mouse.move(640, 400);
+  await page.mouse.wheel(0, -500);
+  const zoomed = await cam();
+  expect(zoomed.s).toBeGreaterThan(fit.s);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(560, 360, { steps: 5 });
+  await page.mouse.up({ button: 'right' });
+  const panned = await cam();
+  expect(panned.ox).not.toBe(zoomed.ox);
+  expect(panned.roads).toBe(fit.roads);
+  await page.keyboard.press('0');
+  const end = await page.evaluate(() => (window as any).__kg.g.s.road.findIndex((r: number, k: number) => r && (window as any).__kg.g.rdeg(k) === 1));
+  const [x, y] = await tileXY(page, end);
+  await page.mouse.click(x, y, { button: 'right' });
+  expect((await cam()).roads).toBe(fit.roads - 1);
+  await page.keyboard.press('Control+z');
+  expect((await cam()).roads).toBe(fit.roads);
+  expect(errors).toEqual([]);
+});
