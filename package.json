@@ -11,7 +11,7 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e": "playwright test",
+    "e2e": "npm run build:single && playwright test",
     "icons": "node scripts/make-icons.mjs",
     "check": "npm run typecheck && npm test && npm run build",
     "build:single": "npm run build && node scripts/inline-build.mjs",

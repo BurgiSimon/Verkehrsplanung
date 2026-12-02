@@ -152,6 +152,9 @@ const de: Dict = {
   'warn.truckN': '{shops} bekommen keine Ware: Ihre Strassen führen nicht zum Ortseingang.',
   'cost.erase': 'Baum CHF {n}',
   'toast.treeFee': 'Baum gefällt · − CHF {n}',
+  // platform
+  'toast.update': 'Eine neue Version von Kreiselglück ist bereit. Sie startet beim nächsten Öffnen des Spiels.',
+  'menu.version': 'Version {v}',
 };
 
 const en: Dict = {
@@ -305,6 +308,9 @@ const en: Dict = {
   'warn.truckN': '{shops} get no goods: their roads don’t lead to the town entrance.',
   'cost.erase': 'tree CHF {n}',
   'toast.treeFee': 'Tree cleared · − CHF {n}',
+  // platform
+  'toast.update': 'A new version of Kreiselglück is ready. It starts next time you open the game.',
+  'menu.version': 'Version {v}',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };
