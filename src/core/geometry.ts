@@ -101,6 +101,12 @@ for (let ei = 0; ei < 4; ei++) {
  * or -1 if the two never conflict. Same-exit movements conflict along the whole path.
  */
 export const CONFS: number[][] = [];
+/**
+ * Movements through the same entry share one lane at first and then part ways.
+ * SHARED[m][n] is the last arc length on movement m that is still close to movement n
+ * (same entry only, -1 otherwise): a vehicle on m whose rear is past it no longer holds up one on n.
+ */
+export const SHARED: number[][] = [];
 {
   const N = 24;
   const SM = PN.map((p) => {
@@ -111,21 +117,22 @@ export const CONFS: number[][] = [];
     }
     return o;
   });
+  const closeUntil = (m: number, n: number): number => {
+    let v = -1;
+    for (const p of SM[m]) {
+      for (const q of SM[n]) {
+        if (p[2] > v && Math.hypot(p[0] - q[0], p[1] - q[1]) < T * 0.22) v = p[2];
+      }
+    }
+    return v;
+  };
   for (let m = 0; m < 16; m++) {
     CONFS[m] = [];
+    SHARED[m] = [];
     for (let n = 0; n < 16; n++) {
-      let v = -1;
-      if (m >> 2 !== n >> 2) {
-        if ((m & 3) === (n & 3)) v = PN[m].len;
-        else {
-          for (const p of SM[m]) {
-            for (const q of SM[n]) {
-              if (p[2] > v && Math.hypot(p[0] - q[0], p[1] - q[1]) < T * 0.22) v = p[2];
-            }
-          }
-        }
-      }
-      CONFS[m][n] = v;
+      const sameEntry = m >> 2 === n >> 2;
+      CONFS[m][n] = sameEntry ? -1 : (m & 3) === (n & 3) ? PN[m].len : closeUntil(m, n);
+      SHARED[m][n] = sameEntry ? closeUntil(m, n) : -1;
     }
   }
 }

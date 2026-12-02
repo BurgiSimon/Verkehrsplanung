@@ -2,14 +2,14 @@
  * Vehicle movement and junction control.
  *
  * Every road tile is traversed along a precomputed lane path chosen by its entry and exit edge.
- * Vehicles follow the vehicle ahead in their lane. Junction tiles (three or more connections,
- * roundabouts and traffic lights) must be entered with a grant, handed out first-come-first-served
+ * Vehicles follow the vehicle ahead in their lane until their paths part. Junction tiles (three or more
+ * connections, roundabouts and traffic lights) must be entered with a grant, handed out first-come-first-served
  * with a position-aware conflict check, a "don't block the box" exit check and a one-tile lookahead.
  * A grant also claims the next tile when that is a junction or a street with driveways, so two
  * neighbouring tiles are crossed as one: nobody gets stuck in between waiting for the other.
  */
 import { KIND, LIGHT_CLEAR, LIGHT_DEFAULT, MAIN_SPEED, OPP, ROAD, T, TAU, VMAX } from './constants';
-import { CONFS, DEL, PN, PR, RR, TH, posAt, type LanePath } from './geometry';
+import { CONFS, DEL, PN, PR, RR, SHARED, TH, posAt, type LanePath } from './geometry';
 import type { Game } from './game';
 import { bestArrival, moveOK, search, tilesTo } from './routing';
 import type { Vehicle } from './types';
@@ -57,10 +57,19 @@ function bag(m: Map<number, Vehicle[]>, k: number): Vehicle[] {
   return a;
 }
 
-function laneLast(g: Game, n: number, ein: number, ex: Vehicle | null): Vehicle | null {
+/**
+ * Does vehicle o hold up a vehicle behind it that entered its tile the same way but leaves through eout?
+ * Turning and straight paths share the entry lane only for the first few metres; once o is past
+ * that part, the one behind can take its own path (a car turning right need not wait for one turning left).
+ */
+const inLane = (g: Game, o: Vehicle, eout: number): boolean =>
+  o.eout === eout || g.s.kind[o.tile] !== KIND.PLAIN || o.s - o.vlen / 2 < SHARED[o.ein * 4 + o.eout][o.ein * 4 + eout];
+
+/** The rearmost vehicle that entered tile n through ein (and that holds up a movement towards eout, if given). */
+function laneLast(g: Game, n: number, ein: number, ex: Vehicle | null, eout = -1): Vehicle | null {
   let m: Vehicle | null = null;
   const L = g.occ.get(n);
-  if (L) for (const o of L) if (o !== ex && o.ein === ein && (!m || o.s < m.s)) m = o;
+  if (L) for (const o of L) if (o !== ex && o.ein === ein && (eout < 0 || inLane(g, o, eout)) && (!m || o.s < m.s)) m = o;
   return m;
 }
 
@@ -130,7 +139,7 @@ const why = (r: string, v: 1 | 2): 1 | 2 => { admitReason = r; return v; };
 export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number, blk: number[], skip = -1, look = false): 0 | 1 | 2 {
   const G = g.gr.get(n) ?? [], O0 = g.occ.get(n) ?? [];
   const O = skip < 0 ? O0 : O0.filter((o) => !(o.ri < o.route.length - 1 && o.route[o.ri + 1] === skip));
-  const ll = laneLast(g, n, ein, c);
+  const ll = laneLast(g, n, ein, c, eout);
   if (ll && ll.s < gapOf(c, ll)) return why('lane', 2);
   if (!look && c.st === 'drive') {
     for (const o of g.occ.get(c.tile) ?? []) {
@@ -260,7 +269,7 @@ export function step(g: Game, dt: number): void {
     const L = g.occ.get(c.tile) ?? [];
     c.red = false;
     for (const o of L) {
-      if (o !== c && o.ein === c.ein && o.s > c.s && o.s - gapOf(c, o) < lim) { lim = o.s - gapOf(c, o); lead = o; }
+      if (o !== c && o.ein === c.ein && o.s > c.s && inLane(g, o, c.eout) && o.s - gapOf(c, o) < lim) { lim = o.s - gapOf(c, o); lead = o; }
     }
     if (c.ri < c.route.length - 1) {
       const n = c.route[c.ri + 1], nein = OPP(c.eout), neout = eoutAt(g, c, c.ri + 1);
@@ -295,7 +304,7 @@ export function step(g: Game, dt: number): void {
         }
       }
       if (!adm || c.grant === n) {
-        const lc = laneLast(g, n, nein, c);
+        const lc = laneLast(g, n, nein, c, neout);
         if (lc && c.len + lc.s - gapOf(c, lc) < lim) { lim = c.len + lc.s - gapOf(c, lc); lead = lc; }
       }
     }
@@ -333,18 +342,25 @@ export function step(g: Game, dt: number): void {
     const blk: number[] = [];
     g.blk.set(n, blk);
     for (const r of list) {
-      // a vehicle that claimed this tile together with the previous junction goes first
-      let res = admit(g, r.c, n, r.ein, r.eout, r.c.claim === n ? [] : blk);
+      // Reservations hold back vehicles that want to enter a junction, but never one that is
+      // - leaving the junction it stands in (waiting there would block that one as well),
+      // - on a tile that a vehicle inside this junction is about to drive onto: that vehicle was let
+      //   in on the understanding that whoever comes from there drives on into this junction,
+      // - or crossing with a claim, i.e. together with the junction before (it goes first).
+      const t = r.c.st === 'drive' ? r.c.tile : -1;
+      const inBox = t >= 0 && (S.kind[t] !== KIND.PLAIN || g.rdeg(t) >= 3);
+      const makesWay = t >= 0 && (g.occ.get(n) ?? []).some((o) => o.ri < o.route.length - 1 && o.route[o.ri + 1] === t);
+      let res = admit(g, r.c, n, r.ein, r.eout, inBox || makesWay || r.c.claim === n ? [] : blk);
       let claim = -1, cein = -1, ceout = -1;
       if (res === 0) {
         // don't stop inside a junction if the next tile would hold us up (including the reservations
-        // of vehicles that have waited there), and claim that tile along with this one;
-        // lights and roundabouts keep their own discipline
+        // of vehicles that have waited there, unless we already stand in a junction), and claim that
+        // tile along with this one; lights and roundabouts keep their own discipline
         const k = r.c.st === 'pend' ? 0 : r.c.ri + 1;
         if (k + 1 < r.c.route.length) {
           const m = r.c.route[k + 1];
           const m2 = eoutAt(g, r.c, k + 1), rule = entryRule(g, m, OPP(r.eout), m2);
-          if (rule === GRANT && admit(g, r.c, m, OPP(r.eout), m2, prevBlk.get(m) ?? [], n, true) !== 0) res = 2;
+          if (rule === GRANT && admit(g, r.c, m, OPP(r.eout), m2, inBox ? [] : prevBlk.get(m) ?? [], n, true) !== 0) res = 2;
           else if (rule === THROUGH && mustYield(g, r.c, m, OPP(r.eout) * 4 + m2)) res = 2;
           else if (rule !== FREE && S.kind[m] === KIND.PLAIN) { claim = m; cein = OPP(r.eout); ceout = m2; }
         }
