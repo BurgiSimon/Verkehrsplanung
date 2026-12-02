@@ -120,7 +120,7 @@ nav#tools{background:var(--panel);border-top:1px solid var(--line);overflow-x:au
 .tool>span{font:600 15px/1.1 Fredoka,Nunito,sans-serif;white-space:nowrap}
 .tool>span.s{display:none}
 .tool small{font-size:13px;line-height:1;color:var(--soft);white-space:nowrap}
-.tool small .sh{display:none}
+.tool small .sh:not(.lg){display:none}
 .tool.on{background:var(--red);border-color:var(--red);color:#fff}
 .tool.on small{color:#fff}
 .tool.lock svg{opacity:.45}
@@ -263,8 +263,9 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   .tool>span{display:none}
   .tool>span.s{display:block;font-size:13px}
   .tool small{font-size:10px}
-  .tool small .lg{display:none}
-  .tool small .sh{display:inline}
+  /* the long form stays for screen readers */
+  .tool small .lg:not(.sh){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .tool small .sh:not(.lg){display:inline}
   .zoom{display:none}
   #inspector{left:var(--pl);right:var(--pr);width:auto;top:auto;bottom:12px;max-height:60%}
   #stage.insp #tutorial:not(.open){bottom:calc(var(--insp-h,0px) + 20px)}
@@ -306,8 +307,9 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   .tool svg{width:18px;height:18px}
   .tool>span{font-size:12px}
   .tool small{font-size:10px}
-  .tool small .lg{display:none}
-  .tool small .sh{display:inline}
+  /* the long form stays for screen readers */
+  .tool small .lg:not(.sh){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .tool small .sh:not(.lg){display:inline}
   .zoom{display:none}
   #tutorial{left:var(--pl);transform:none;bottom:8px;width:min(380px,calc(100% - var(--pl) - var(--pr)));padding:10px 12px;gap:6px}
   #tutorial p{font-size:14px}

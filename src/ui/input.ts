@@ -47,6 +47,9 @@ export class Input {
     cv.addEventListener('pointermove', live((e) => this.move(e)));
     cv.addEventListener('pointerup', live((e) => this.up(e)));
     cv.addEventListener('pointercancel', live((e) => this.up(e, true)));
+    // the map works with pointer events only: a tap that opens a panel (the phone inspector sheet)
+    // must not also send a click to the button that now lies under the finger
+    cv.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
     cv.addEventListener('pointerleave', () => { if (this.mode === 'none') { this.app.r.hover = null; this.app.r.hoverCar = null; this.hideTip(); } });
     cv.addEventListener('wheel', live((e) => this.wheel(e)), { passive: false });
     addEventListener('keydown', live((e) => this.keydown(e)));

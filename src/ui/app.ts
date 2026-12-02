@@ -667,7 +667,9 @@ export class App {
       const long = !ok ? tt('cost.locked', { n: UNLOCK[k] }) : S.sandbox ? tt('cost.free')
         : k === 'erase' ? tt('cost.erase', { n: money(COST.clearTree) }) : tt('cost', { n: money(cost) });
       const short = !ok ? tt('cost.lockedShort', { n: UNLOCK[k] }) : long;
-      const html = `<span class="lg">${esc(long)}</span><span class="sh">${esc(short)}</span>` + (poor ? `<span class="sr"> · ${esc(tt('tip.poor'))}</span>` : '');
+      // one text when both forms agree; otherwise screen readers get the long form (it is the tool's description)
+      const forms = short === long ? `<span class="lg sh">${esc(long)}</span>` : `<span class="lg">${esc(long)}</span><span class="sh" aria-hidden="true">${esc(short)}</span>`;
+      const html = forms + (poor ? `<span class="sr"> · ${esc(tt('tip.poor'))}</span>` : '');
       if (sm.innerHTML !== html) sm.innerHTML = html;
     }
   }

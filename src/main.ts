@@ -7,6 +7,7 @@ import './styles.css';
 import { loadSettings } from './settings';
 import { App, showFatal } from './ui/app';
 import { tt } from './ui/i18n';
+import type { ToastPrio } from './ui/toasts';
 
 addEventListener('error', (e) => showFatal(e.error ?? e.message));
 addEventListener('unhandledrejection', (e) => showFatal(e.reason));
@@ -14,9 +15,9 @@ addEventListener('unhandledrejection', (e) => showFatal(e.reason));
 const UPDATE_CHECK_MS = 60 * 60 * 1000;
 
 /** Shows a toast once the player is free: tab visible, no dialog open, no other toast. */
-function toastWhenIdle(app: App, key: string, ms?: number): void {
-  const busy = () => document.hidden || app.dialogOpen || !!document.querySelector('#toast.show');
-  const attempt = () => { if (busy()) setTimeout(attempt, 1500); else app.toast(tt(key), ms); };
+function toastWhenIdle(app: App, key: string, ms?: number, prio?: ToastPrio): void {
+  const busy = () => document.hidden || app.dialogOpen || !!document.querySelector('#toast .toast.show');
+  const attempt = () => { if (busy()) setTimeout(attempt, 1500); else app.toast(tt(key), ms, prio); };
   attempt();
 }
 
@@ -34,7 +35,8 @@ function registerServiceWorker(app: App): void {
   // deployed meanwhile and starts on the next launch.
   const check = () => caches.match(import.meta.url).then((hit) => {
     if (!hit) toastWhenIdle(app, 'toast.update', 6000);
-    else if (!hadController) toastWhenIdle(app, 'toast.offline');
+    // a passing note: anything the player does next replaces it
+    else if (!hadController) toastWhenIdle(app, 'toast.offline', undefined, 'low');
   }, () => undefined);
   sw.addEventListener('controllerchange', () => {
     const w = sw.controller;
