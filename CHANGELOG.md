@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.1
+
+- Verkehr: Wer an einer Kreuzung lange feststeckt, nimmt einen Umweg; blockierte Freigaben verfallen. In einem planlos gewachsenen Dorf mit 55 Familien gibt es über 40 Spielminuten kaum noch Verkeilungen.
+- Lieferungen bringen mehr Ware, Läden werden im späten Spiel selten leer.
+- Behoben (Code-Review): `Esc` öffnet das Menü, Rückgängig-Schritte gehen nicht mehr verloren, Rückgängig nach neuem Haus auf einer abgerissenen Strasse, Enter in Dialogen, grosse Startnummern, Sprachwechsel, Sicherung unlesbarer Spielstände, klickbare Ampelknöpfe, Tastenereignisse ohne Taste, Kartenanpassung bei Grössenänderung.
+- Einbettung: keine Formular-Übermittlungen und kein Fokus ohne Nutzeraktion, Test im abgeschotteten Frame mit strenger CSP.
+- Einführung: Schritt 1 verlangt einen echten Weg zur Bäckerei.
+- Layout für Handys im Querformat.
+
 ## 1.0.0
 
 Erste vollständige Version, aufgebaut aus dem Einzeldatei-Prototyp (`prototype/index.html`).

@@ -1,6 +1,6 @@
 {
   "name": "kreiselglueck",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Kreiselgl\u00fcck \u2013 ein gem\u00fctliches Verkehrsspiel im Browser",
   "private": true,
   "type": "module",
