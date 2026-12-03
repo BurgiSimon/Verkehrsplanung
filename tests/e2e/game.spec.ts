@@ -162,3 +162,190 @@ test('switching language refreshes the funds label', async ({ page }) => {
   await page.locator('label.card', { hasText: 'English' }).click();
   await expect(page.locator('#t-money')).toHaveText('unlimited');
 });
+
+/** Lots of money, level 4, no tutorial, every home connected and the game paused: cars stand still to be clicked. */
+async function busyPaused(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const app = (window as any).__kg, g = app.g, S = g.s, C = S.cols;
+    S.money = 5000; S.level = 4; S.tutorial = -1;
+    (document.getElementById('goals') as HTMLDetailsElement).open = false;
+    const nbs = (i: number) => [i - C, i + 1, i + C, i - 1].filter((j) => j >= 0 && j < S.road.length && Math.abs((j % C) - (i % C)) <= 1);
+    const ok = (i: number) => g.bld[i] < 0 && S.ter[i] !== 1 && S.ter[i] !== 3;
+    for (const house of g.houses().filter((b: any) => b.door < 0)) {
+      const prev = new Map<number, number>(), q: number[] = [];
+      for (const s of nbs(house.y * C + house.x).filter(ok)) { prev.set(s, -1); q.push(s); }
+      let end = -1;
+      for (let h = 0; h < q.length && end < 0; h++) {
+        const u = q[h];
+        if (S.road[u]) end = u;
+        else for (const v of nbs(u)) if (ok(v) && !prev.has(v)) { prev.set(v, u); q.push(v); }
+      }
+      let last = -1;
+      for (let u = end; u >= 0; u = prev.get(u)!) { g.placeRoad(u); if (last >= 0) g.link(last, u); last = u; }
+    }
+    g.flush();
+    app.setPaused(true);
+  });
+  await expect(page.locator('#tutorial')).toBeHidden();
+}
+
+/**
+ * Lets the paused village run until a car stands alone on a tile that `want` accepts, at a spot the
+ * mouse can reach: 'junction', or a local street with the way 'along' it or across it to the 'side'.
+ */
+async function carWhere(page: Page, want: 'junction' | 'along' | 'side'): Promise<{ x: number; y: number; i: number; d: number }> {
+  // the map may still glide back from under a panel that just closed
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+  const found = await page.evaluate((want) => {
+    const app = (window as any).__kg, g = app.g, S = g.s, C = S.cols, cv = document.getElementById('cv')!;
+    const r = cv.getBoundingClientRect();
+    const free = (i: number) => i >= 0 && S.ter[i] === 0 && !S.road[i] && g.bld[i] < 0;
+    const onMap = (wx: number, wy: number) => {
+      const [x, y] = app.cam.toScreen(wx, wy);
+      return x > 40 && y > 40 && x < r.width - 40 && y < r.height - 40 && document.elementFromPoint(r.left + x, r.top + y) === cv;
+    };
+    const centre = (i: number) => i >= 0 && onMap((i % C) * 32 + 16, Math.floor(i / C) * 32 + 16);
+    const pick = (i: number): number => {
+      if (!S.road[i] || S.kind[i] !== 0 || g.bld[i] >= 0) return -1;
+      if (want === 'junction') return g.deg(i) >= 3 ? 0 : -1;
+      if (S.road[i] !== 1) return -1;
+      for (let d = 0; d < 4; d++) {
+        if (want === 'along' && (S.conn[i] >> d) & 1 && centre(g.nb(i, d))) return d;
+        if (want === 'side' && !((S.conn[i] >> d) & 1) && free(g.nb(i, d)) && free(g.nb(g.nb(i, d), d)) && centre(g.nb(g.nb(i, d), d))) return d;
+      }
+      return -1;
+    };
+    for (let k = 0; k < 4000; k++) {
+      g.tick(1 / 25);
+      g.flush();
+      for (const c of g.cars) {
+        if (c.dead || c.st !== 'drive' || c.kind === 'truck' || c.ghost > 0) continue;
+        // well inside its tile (cars waiting at a junction stand on the tile edge), and alone there
+        const fx = c.x % 32, fy = c.y % 32;
+        if (fx < 5 || fx > 27 || fy < 5 || fy > 27) continue;
+        const i = Math.floor(c.y / 32) * C + Math.floor(c.x / 32), d = pick(i);
+        if (d < 0 || !onMap(c.x, c.y) || g.cars.some((o: any) => o !== c && o.st === 'drive' && Math.hypot(o.x - c.x, o.y - c.y) < 14)) continue;
+        const [x, y] = app.cam.toScreen(c.x, c.y);
+        return { x: r.left + x, y: r.top + y, i, d };
+      }
+    }
+    return null;
+  }, want);
+  expect(found, `a car on a ${want} tile`).not.toBeNull();
+  return found!;
+}
+
+test('a mouse press on a car still builds where the tool has work to do', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'mouse');
+  const errors = await start(page);
+  await page.getByRole('button', { name: 'Los geht’s' }).click();
+  await busyPaused(page);
+  const S = (k: string, i: number): Promise<number> => page.evaluate(([k, i]) => (window as any).__kg.g.s[k][i], [k, i] as const);
+  // a roundabout, then lights, on a junction where a car waits
+  await page.keyboard.press('3');
+  let car = await carWhere(page, 'junction');
+  await page.mouse.click(car.x, car.y);
+  expect(await S('kind', car.i)).toBe(1);
+  await expect(page.locator('#inspector')).toBeHidden();
+  await page.keyboard.press('4');
+  car = await carWhere(page, 'junction');
+  await page.mouse.click(car.x, car.y);
+  expect(await S('kind', car.i)).toBe(2);
+  await expect(page.locator('#inspector h2')).toHaveText('Ampel');
+  await page.keyboard.press('Escape');
+  // a road dragged from a car on the street straight out onto the grass is joined to that street
+  await page.keyboard.press('1');
+  car = await carWhere(page, 'side');
+  const [j, k] = await page.evaluate(([i, d]) => { const g = (window as any).__kg.g; return [g.nb(i, d), g.nb(g.nb(i, d), d)]; }, [car.i, car.d]);
+  await page.mouse.move(car.x, car.y);
+  await page.mouse.down();
+  for (const t of [j, k]) { const [x, y] = await tileXY(page, t); await page.mouse.move(x, y); }
+  await page.mouse.up();
+  expect([await S('road', j), await S('road', k)]).toEqual([1, 1]);
+  expect(((await S('conn', car.i)) >> car.d) & 1).toBe(1);
+  await expect(page.locator('#inspector')).toBeHidden();
+  // a main road dragged along a street from a car upgrades the first tile as well
+  await page.keyboard.press('2');
+  car = await carWhere(page, 'along');
+  const next = await page.evaluate(([i, d]) => (window as any).__kg.g.nb(i, d), [car.i, car.d]);
+  await page.mouse.move(car.x, car.y);
+  await page.mouse.down();
+  const [nx, ny] = await tileXY(page, next);
+  await page.mouse.move(nx, ny);
+  await page.mouse.up();
+  expect([await S('road', car.i), await S('road', next)]).toEqual([2, 2]);
+  // where the tool has nothing to do, a click on a car still shows it
+  car = await carWhere(page, 'along');
+  await page.keyboard.press('1');
+  await page.mouse.click(car.x, car.y);
+  await expect(page.locator('#inspector h2')).toHaveText(/^Auto der Familie /);
+  expect(errors).toEqual([]);
+});
+
+test('toasts inside a dialog leave its last button free', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'desktop dialog');
+  const errors = await start(page);
+  await page.getByRole('button', { name: 'Los geht’s' }).click();
+  // a level-up and its badge arrive together, then the player opens the badges
+  await page.evaluate(() => {
+    const a = (window as any).__kg;
+    a.toast('Stufe 2: Kreisel sind freigeschaltet. Baue sie dort, wo sich drei oder mehr Strassen treffen. CHF 150 Zustupf.', 6500);
+    a.toast('Abzeichen erhalten: Erste Schritte', 6500);
+  });
+  await page.locator('#b-menu').click();
+  await page.getByRole('button', { name: 'Abzeichen' }).click();
+  await expect(page.locator('dialog[open] #toast .toast.show')).toHaveCount(2);
+  const covered = async () => {
+    await page.evaluate(() => { const d = document.getElementById('dlg')!; d.scrollTop = d.scrollHeight; });
+    return page.evaluate(() => {
+      const b = document.querySelector('dialog[open] [data-a=back]')!.getBoundingClientRect();
+      return [...document.querySelectorAll('#toast .toast.show')].some((t) => { const r = t.getBoundingClientRect(); return r.top < b.bottom && r.bottom > b.top && r.left < b.right && r.right > b.left; });
+    });
+  };
+  expect(await covered()).toBe(false);
+  // the room goes away with the toasts
+  await expect(page.locator('dialog[open] #toast .toast')).toHaveCount(0, { timeout: 9000 });
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.querySelector('dialog .dlg')!).paddingBottom)).toBe('30px');
+  // a dialog that only just reaches the toasts grows a little, and shrinks back without trouble
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await page.locator('dialog[open] [data-a=back]').click();
+  await page.locator('dialog[open] [data-a=stats]').click();
+  await page.evaluate(() => { const a = (window as any).__kg; a.toast('Eine Nachricht, die ein bisschen länger ist als sonst.', 1500); a.toast('Noch eine zweite Nachricht.', 1200, 'now'); });
+  await expect(page.locator('dialog[open] #toast .toast')).toHaveCount(2);
+  await expect(page.locator('dialog[open] #toast .toast')).toHaveCount(0, { timeout: 4000 });
+  await expect(page.locator('#fatal')).toBeHidden();
+  await expect(page.locator('dialog[open] [data-a=back]')).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('the inspector does not hide what it shows on a desktop screen', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'desktop side panel');
+  const errors = await start(page);
+  await page.getByRole('button', { name: 'Los geht’s' }).click();
+  await page.evaluate(() => { (window as any).__kg.g.s.tutorial = -1; });
+  await expect(page.locator('#tutorial')).toBeHidden();
+  await page.waitForTimeout(300);
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+  // zoom in, then bring a house to the top right, where the inspector opens
+  const house = await page.evaluate(() => {
+    const cam = (window as any).__kg.cam, b = (window as any).__kg.g.houses()[0];
+    cam.zoomAt(cam.W / 2, cam.H / 2, 3);
+    const [x, y] = cam.toScreen(b.x * 32 + 16, b.y * 32 + 16);
+    cam.pan(cam.W - 150 - x, 110 - y);
+    return b.id;
+  });
+  const at = () => page.evaluate((id) => {
+    const app = (window as any).__kg, b = app.g.s.b[id], cv = document.getElementById('cv')!.getBoundingClientRect();
+    const [x, y] = app.cam.toScreen(b.x * 32 + 16, b.y * 32 + 16);
+    return [cv.left + x, cv.top + y];
+  }, house);
+  const [x, y] = await at();
+  await page.mouse.click(x, y);
+  await expect(page.locator('#inspector h2')).toHaveText(/^Familie /);
+  const panel = (await page.locator('#inspector').boundingBox())!;
+  // it was under the panel; the map glides it out from under it
+  expect(x).toBeGreaterThan(panel.x);
+  expect(y).toBeLessThan(panel.y + panel.height);
+  await expect.poll(async () => (await at())[0], { timeout: 3000 }).toBeLessThan(panel.x - 10);
+  expect(errors).toEqual([]);
+});

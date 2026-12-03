@@ -43,6 +43,13 @@ export function tileCost(g: Game, v: number): number {
   return c;
 }
 
+/**
+ * Extra cost of turning around inside a plain junction: the U-turn crosses every other movement there
+ * and holds up the whole junction, so drivers prefer going round the block when there is a way.
+ * (Roundabouts are made for turning around.)
+ */
+const UTURN_COST = 2;
+
 /** Direction to the right of a heading. */
 const rightOf = (h: number): number => (h + 1) & 3;
 
@@ -88,7 +95,8 @@ export function search(g: Game, src: number, ein: number): Search {
     const u = st >> 2, e = st & 3, m = g.s.conn[u];
     for (let k = 0; k < 4; k++) {
       if (!((m >> k) & 1) || !moveOK(g, u, e, k)) continue;
-      const v = u + DX[k] + DY[k] * g.s.cols, ns = v * 4 + OPP(k), w = d + tileCost(g, v);
+      const v = u + DX[k] + DY[k] * g.s.cols, ns = v * 4 + OPP(k);
+      const w = d + tileCost(g, v) + (k === e && g.mustStop(u) ? UTURN_COST : 0);
       if (w < dist[ns]) { dist[ns] = w; prev[ns] = st; hpush(h, [w, ns]); }
     }
   }
@@ -121,6 +129,17 @@ export function plan(g: Game, from: Building, to: Building): Plan | null {
   const st = bestArrival(g, S, g.doorT(to), fout);
   if (st < 0) return null;
   return { route: tilesTo(S, st), sein, fout };
+}
+
+/** Routes from one building to many others, sharing a single search. */
+export function planFrom(g: Game, from: Building): (to: Building) => Plan | null {
+  if (from.door < 0) return () => null;
+  const sein = OPP(from.door), S = search(g, g.doorT(from), sein);
+  return (to) => {
+    if (to.door < 0) return null;
+    const fout = OPP(to.door), st = bestArrival(g, S, g.doorT(to), fout);
+    return st < 0 ? null : { route: tilesTo(S, st), sein, fout };
+  };
 }
 
 export interface TripPlan extends Plan { dest: Building }

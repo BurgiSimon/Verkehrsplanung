@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { KIND, TER } from '../../src/core/constants';
-import { Game, createGame } from '../../src/core/game';
+import { KIND, MAP_SIZES, MAX_HOUSES, TER, tripsForLevel } from '../../src/core/constants';
+import { Game, MAX_LEVEL, createGame } from '../../src/core/game';
 import { SaveError, deserialize, exportString, importString, serialize } from '../../src/core/save';
-import { grid, lay, run, sandbox } from './helpers';
+import { autoConnect, grid, lay, run, sandbox } from './helpers';
 
 describe('save files', () => {
   it('round-trips a played game', () => {
@@ -127,5 +127,79 @@ describe('review regressions', () => {
     g.netDirty = true; // as the town's growth does after placing a building
     g.flush();
     expect(h.door).toBe(2); // south: the quiet street, not the street right next to the crossing
+  });
+});
+
+describe('crafted saves', () => {
+  /** A valid save of a small village, as plain JSON. */
+  const base = (): Record<string, unknown> => JSON.parse(JSON.stringify(serialize(createGame({ seed: 4711, mapType: 'river', size: 'S', sandbox: false, portrait: false }).s)));
+  /** A plain grass map of the given size. */
+  const blank = (cols: number, rows: number): Record<string, unknown> => {
+    const zero = btoa('\0'.repeat(cols * rows));
+    return { ...base(), cols, rows, start: [1, 1], ter: zero, road: zero, conn: zero, kind: zero, lightA: zero, lightB: zero, b: [] };
+  };
+
+  it('a huge heart count cannot freeze the game', () => {
+    const s = deserialize({ ...base(), trips: 1e9, level: 7 });
+    expect(s.level).toBe(7);
+    expect(s.trips).toBeLessThan(tripsForLevel(8));
+    const g = new Game(s);
+    autoConnect(g);
+    const t0 = performance.now();
+    run(g, 60);
+    expect(performance.now() - t0).toBeLessThan(5000);
+    expect(g.s.level).toBeLessThanOrEqual(8);
+  });
+
+  it('keeps the hearts of a village at the highest level', () => {
+    const s = deserialize({ ...base(), trips: 1e9, level: 5000 });
+    expect(s.level).toBe(MAX_LEVEL);
+    expect(s.trips).toBe(1e9);
+  });
+
+  it('refuses maps bigger than the game ever makes', () => {
+    const [w, h] = MAP_SIZES.L;
+    expect(() => deserialize(blank(80, 80))).toThrow(SaveError);
+    expect(() => deserialize(blank(w + 1, h))).toThrow(SaveError);
+    expect(() => deserialize(blank(w, h + 1))).toThrow(SaveError);
+    expect(deserialize(blank(w, h)).cols).toBe(w);
+    expect(deserialize(blank(h, w)).rows).toBe(w); // portrait
+  });
+
+  it('keeps no more buildings than a real village has', () => {
+    const [w, h] = MAP_SIZES.L, raw = blank(w, h);
+    const b: unknown[] = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) b.push({ x, y, t: x % 4 === 0 ? 'gate' : x % 2 ? 'house' : 'bakery', c: '#d9503f', n: 'Frei' });
+    raw.b = b;
+    raw.level = 4;
+    const s = deserialize(raw);
+    expect(s.b.filter((q) => q.t === 'house').length).toBe(MAX_HOUSES.L);
+    expect(s.b.filter((q) => q.t === 'gate').length).toBe(1);
+    expect(s.b.filter((q) => q.t === 'bakery').length).toBe(7);
+  });
+
+  it('cleans up colours, badges, the starter street and today\'s totals', () => {
+    const raw = base();
+    const free = raw.freeRoads as number[];
+    raw.b = [{ x: 2, y: 2, t: 'house', c: 'url(javascript:alert(1))', n: 'Frei' }, { x: 5, y: 5, t: 'cafe', c: 42 }];
+    raw.achievements = Object.fromEntries(Array.from({ length: 5000 }, (_, k) => [`a${k}`, 1]));
+    raw.freeRoads = [...free, free[0], -1, 1e9, 'x', 2.5];
+    raw.stats = { ...(raw.stats as object), today: { day: 'x', trips: -5, time: 1e99, deliveries: 3 } };
+    const s = deserialize(raw);
+    expect(s.b.map((q) => q.c)).toEqual(['#d9503f', '#a0634a']);
+    expect(Object.keys(s.achievements).length).toBeLessThanOrEqual(64);
+    expect(s.freeRoads).toEqual(free);
+    expect(s.stats.today).toEqual({ day: 0, trips: 0, time: 1e9, deliveries: 3 });
+  });
+
+  it('loads older saves without today\'s totals or a starter street list', () => {
+    const raw = base();
+    delete raw.freeRoads;
+    delete (raw.stats as Record<string, unknown>).today;
+    const s = deserialize(raw);
+    expect(s.freeRoads).toEqual([]);
+    const g = new Game(s);
+    expect(g.todayStats().trips).toBe(0);
+    expect(g.s.stats.today.day).toBe(g.dayN());
   });
 });

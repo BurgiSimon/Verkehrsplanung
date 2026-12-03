@@ -23,8 +23,12 @@ export class AudioEngine {
   private volMusic = 0.6;
   private volFx = 0.8;
   private muted = false;
+  private lastPreview = -9;
 
+  /** Safe to call on every user gesture: creates or resumes the context only while the page has user activation. */
   unlock(): void {
+    const ua = typeof navigator !== 'undefined' ? navigator.userActivation : undefined;
+    if (ua && !ua.isActive) return;
     if (!this.ac) {
       try {
         const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -118,6 +122,16 @@ export class AudioEngine {
         break;
       }
     }
+  }
+
+  /** A short soft chord on the music bus, so a volume change can be heard (e.g. while Settings is open). */
+  previewMusic(): void {
+    const ac = this.ac;
+    if (!ac || this.muted || ac.state !== 'running' || ac.currentTime - this.lastPreview < 0.25) return;
+    this.lastPreview = ac.currentTime;
+    // let the new volume settle first (apply() glides the gain)
+    this.tone(this.music, 392, 0.9, 'triangle', 0.07, 0.12);
+    this.tone(this.music, 523.25, 0.9, 'triangle', 0.05, 0.2);
   }
 
   /** Call every frame; schedules the next soft note when due. */

@@ -65,3 +65,43 @@ export function run(g: Game, seconds: number): RunResult {
     ratio: g.tripStat.n ? g.tripStat.r / g.tripStat.n : 0,
   };
 }
+
+/** Connects every building without a driveway to the nearest street, like a hurried player (who pays for it). */
+export function autoConnect(g: Game, skipGate = false): void {
+  const S = g.s, gate = g.gate();
+  // with skipGate the entrance stays unconnected: no road on its entry tile either
+  const keep = skipGate && gate ? g.nb(g.I(gate.x, gate.y), g.gateDir(gate)) : -1;
+  for (const b of S.b) {
+    if (b.door >= 0 || (skipGate && b.t === 'gate')) continue;
+    const bridges = g.unlocked('bridge');
+    const ok = (i: number) => i !== keep && g.bld[i] < 0 && S.ter[i] !== TER.ROCK && (bridges || S.ter[i] !== TER.WATER);
+    const nbs = (i: number) => [0, 1, 2, 3].map((d) => g.nb(i, d)).filter((j) => j >= 0);
+    const bi = g.I(b.x, b.y);
+    const starts = b.t === 'gate' ? [g.nb(bi, g.gateDir(b))] : nbs(bi);
+    const prev = new Map<number, number>(), q: number[] = [];
+    for (const s of starts) if (s >= 0 && ok(s)) { prev.set(s, -1); q.push(s); }
+    let end = -1;
+    for (let h = 0; h < q.length && end < 0; h++) {
+      const u = q[h];
+      if (S.road[u] && S.conn[u]) { end = u; break; }
+      for (const v of nbs(u)) if (ok(v) && !prev.has(v)) { prev.set(v, u); q.push(v); }
+    }
+    if (end < 0) continue;
+    const path: number[] = [];
+    for (let u = end; u >= 0; u = prev.get(u)!) path.push(u);
+    let cost = 0;
+    for (const i of path) if (!S.road[i]) cost += S.ter[i] === TER.WATER ? 40 : 12;
+    if (!S.sandbox && S.money < cost + 20) continue;
+    for (let k = 0; k < path.length; k++) { g.placeRoad(path[k], ROAD.LOCAL); if (k) g.link(path[k - 1], path[k]); }
+  }
+}
+
+/** Plays `seconds` of game time and connects new buildings every 5 s (the gate too, unless skipGate). */
+export function grow(g: Game, seconds: number, each?: (sec: number) => void, skipGate = false): void {
+  for (let sec = 0; sec < seconds; sec++) {
+    for (let k = 0; k < 30; k++) g.tick(1 / 30);
+    if (sec % 5 === 0) autoConnect(g, skipGate);
+    g.flush();
+    each?.(sec);
+  }
+}
