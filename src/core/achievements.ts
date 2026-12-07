@@ -5,6 +5,8 @@ export interface AchievementDef {
   id: string;
   target: number;
   value: (g: Game) => number;
+  /** Only the Dorfjahr can earn it, so only year games list it. */
+  year?: true;
 }
 
 const houses = (g: Game) => g.s.b.filter((b) => b.t === 'house').length;
@@ -41,9 +43,9 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'quests10', target: 10, value: (g) => g.s.stats.quests },
   { id: 'visitors50', target: 50, value: (g) => g.s.stats.visitors },
   // the Dorfjahr
-  { id: 'year1', target: 1, value: (g) => (g.s.yr?.ended && !g.s.yr.early ? 1 : 0) },
-  { id: 'noRest', target: 1, value: (g) => (g.s.yr?.ended && !g.s.yr.early && g.s.yr.rests === 0 ? 1 : 0) },
-  { id: 'quarters5', target: 5, value: (g) => g.s.yr?.quarters.length ?? 0 },
+  { id: 'year1', target: 1, value: (g) => (g.s.yr?.ended && !g.s.yr.early ? 1 : 0), year: true },
+  { id: 'noRest', target: 1, value: (g) => (g.s.yr?.ended && !g.s.yr.early && g.s.yr.rests === 0 ? 1 : 0), year: true },
+  { id: 'quarters5', target: 5, value: (g) => g.s.yr?.quarters.length ?? 0, year: true },
 ];
 
 /** Unlocks newly reached achievements and returns their ids. Disabled in sandbox mode. */

@@ -313,6 +313,73 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
 .badge .prog .pbar span{height:100%;background:var(--leaf)}
 .badge.off b{color:var(--soft)}
 .help{display:grid;gap:10px;font-size:15px}
+/* the new-village page: three ways to play, the Herausforderung below them (only for the Dorfjahr) */
+.cards.modes{grid-template-columns:repeat(3,minmax(0,1fr))}
+.card .ci{display:grid;place-items:center;width:30px;height:30px;color:var(--leaf)}
+.card .ci svg{width:26px;height:26px}
+.hardrow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px dashed var(--paper-line);border-radius:14px;cursor:pointer}
+.hardrow>span{display:grid;gap:2px}
+.hardrow:has(:disabled){opacity:.5;cursor:default}
+.switch:disabled{cursor:default}
+@media(max-width:520px){.cards.modes{grid-template-columns:minmax(0,1fr)}.cards.modes .cb{grid-template-columns:30px minmax(0,1fr);column-gap:10px;align-items:center}.cards.modes .ci{grid-row:span 2}}
+/* the town meeting: two cream ballot slips with a torn top edge; the chosen one gets a red stamp */
+.ballots{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
+.ballot{position:relative;display:grid;padding:0;border:0;border-radius:4px;background:none;color:#3b2a1a;text-align:left;font:inherit;cursor:pointer;filter:drop-shadow(0 -1px 0 rgba(90,70,40,.3)) drop-shadow(0 2px 0 rgba(90,70,40,.22)) drop-shadow(0 8px 12px rgba(60,40,20,.16));transition:transform .15s,opacity .2s}
+.ballot .paper{position:relative;display:grid;gap:6px;align-content:start;padding:20px 16px 16px;background:#fff6df;clip-path:polygon(0.0% 7px,4.0% 1px,8.0% 5px,12.0% 0px,16.0% 6px,20.0% 2px,24.0% 7px,28.0% 0px,32.0% 4px,36.0% 1px,40.0% 6px,44.0% 0px,48.0% 5px,52.0% 2px,56.0% 7px,60.0% 1px,64.0% 4px,68.0% 0px,72.0% 6px,76.0% 1px,80.0% 7px,84.0% 2px,88.0% 5px,92.0% 0px,96.0% 6px,100.0% 1px,100% 100%,0 100%)}
+.ballot .bh{padding-bottom:6px;border-bottom:1px dashed #d8c7a3;font:600 12px/1.2 Fredoka,Nunito,sans-serif;letter-spacing:.04em;text-transform:uppercase;color:#8a6a48}
+.ballot .bk{font:600 15px/1.2 Fredoka,Nunito,sans-serif;color:#8a6a48}
+.ballot .bi{display:grid;place-items:center;width:46px;height:46px;border-radius:12px;background:#f3e6c4;color:#4a3320}
+.ballot .bi svg{width:30px;height:30px}
+.ballot .bn{font:700 22px/1.15 Fredoka,Nunito,sans-serif;color:#2c2015;overflow-wrap:anywhere}
+.ballot .bd{font-size:14px;line-height:1.35;color:#6b5640}
+.ballot:hover:not([aria-disabled=true]){transform:translateY(-2px) rotate(-.4deg)}
+.ballot:focus-visible{outline:3px solid var(--lake);outline-offset:4px}
+.ballot .stamp{position:absolute;left:50%;top:44%;translate:-50% -50%;rotate:-8deg;display:none;padding:6px 12px;border:4px double var(--red);border-radius:8px;color:var(--red);background:rgba(255,246,223,.55);font:700 26px/1 Fredoka,Nunito,sans-serif;letter-spacing:.08em;white-space:nowrap;pointer-events:none}
+.ballot.stamped .stamp{display:block;animation:stamp .35s cubic-bezier(.3,1.5,.5,1) both}
+@keyframes stamp{from{scale:2.2;opacity:0}60%{opacity:1}to{scale:1;opacity:1}}
+.cast .ballot{cursor:default}
+.cast .ballot:not(.stamped){opacity:.45}
+/* the Dorfchronik: a big heart with the year's stars, the seasons as a strip, then the days worth telling */
+.chero{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:center;padding:14px 16px;border-radius:16px;background:var(--paper);border:1px solid var(--paper-line);box-shadow:var(--paper-shadow)}
+.chero>div{display:grid;gap:4px;justify-items:start}
+.chero b{font:700 30px/1.05 Fredoka,Nunito,sans-serif}
+.cheart svg{display:block;width:84px;height:84px;filter:drop-shadow(0 3px 0 rgba(120,30,40,.22))}
+.cstars{flex-wrap:wrap;align-items:center}
+.cstars svg{width:26px;height:26px}
+.cstars em{margin-left:6px;font-style:normal;font-size:14px;color:var(--soft);white-space:nowrap}
+.cseasons{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.cseasons li{display:grid;gap:2px;justify-items:center;padding:8px 4px 10px;border-radius:12px;background:color-mix(in srgb,var(--sc) 22%,var(--panel));box-shadow:inset 0 -4px 0 var(--sc);text-align:center;min-width:0}
+.cseasons li.s0{--sc:#7fbf5a}
+.cseasons li.s1{--sc:#3f8f34}
+.cseasons li.s2{--sc:#d4823a}
+.cseasons li.s3{--sc:#8fb4d6}
+.cseasons span{font-size:13px;color:var(--soft);max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.cseasons b{display:flex;align-items:center;gap:3px;font:600 18px/1.1 Fredoka,Nunito,sans-serif;font-variant-numeric:tabular-nums}
+.cseasons svg{width:16px;height:16px}
+.ctitle{margin:0;font:600 16px Fredoka,Nunito,sans-serif}
+.ctime{list-style:none;margin:0 0 0 5px;padding:0;display:grid;gap:6px;border-left:2px dashed var(--paper-line);font-size:14px}
+.ctime li{position:relative;padding-left:16px}
+.ctime li::before{content:'';position:absolute;left:-6px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--leaf);box-shadow:0 0 0 2px var(--panel)}
+.ctime li.quarter::before{background:#7a5cc4}
+.ctime li.rest::before{background:var(--red)}
+.ctime li.dest::before{background:var(--lake)}
+.ctime li.pick::before{background:var(--wood-a)}
+/* the Dorfjahr in the inspector: the quarter's colour, the slip board and the Geduld bar */
+.qchip{display:inline-flex;align-items:center;gap:6px;padding:2px 10px 2px 6px;border-radius:999px;background:color-mix(in srgb,var(--qc) 18%,var(--panel));font-weight:700;font-size:14px}
+.qchip::before{content:'';width:12px;height:12px;border-radius:50%;background:var(--qc);box-shadow:0 0 0 1.5px var(--panel),0 0 0 2.5px color-mix(in srgb,var(--qc) 60%,#000)}
+#inspector .qrow{margin:0 0 6px}
+#inspector .board{flex-wrap:wrap}
+#inspector .board>span:last-child{display:flex;flex-wrap:wrap;gap:3px}
+#inspector .board i{width:10px;height:14px;border-radius:2px;border:1.5px solid var(--paper-line)}
+#inspector .board i.on{background:#fff6df;border-color:var(--qc)}
+#inspector .board i.over{background:#fbeceb;border-color:var(--red)}
+#inspector .bar i.pat{background:var(--qc)}
+#inspector .bar i.pat.low{background:var(--red)}
+#inspector .btn svg{width:20px;height:20px;vertical-align:-4px;margin-right:6px}
+#inspector .btn[aria-disabled=true]{opacity:.5;cursor:default}
+/* nights run faster: the speed button wears a small moon */
+#b-speed.night{position:relative}
+#b-speed.night::after{content:'';position:absolute;top:4px;right:6px;width:8px;height:8px;border-radius:50%;box-shadow:-2px 1.5px 0 0 #3a4f8f}
 /* error screen: a modal <dialog> (uiA); it keeps clear of notches and scrolls when the room runs out (uiS) */
 #fatal{--st:max(16px,env(safe-area-inset-top));--sr:max(16px,env(safe-area-inset-right));--sb:max(16px,env(safe-area-inset-bottom));--sl:max(16px,env(safe-area-inset-left));inset:var(--st) var(--sr) var(--sb) var(--sl);border:0;border-radius:20px;background:var(--panel);color:var(--ink);padding:24px;width:min(460px,calc(100% - var(--sl) - var(--sr)));max-width:none;max-height:calc(100% - var(--st) - var(--sb));overflow:auto;overscroll-behavior:contain;box-shadow:0 20px 60px rgba(10,30,15,.35)}
 #fatal[open]{display:grid;gap:12px}
@@ -493,7 +560,8 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   #stage.insp #tutorial.open,#goals[open]{z-index:5}
   #stage.insp #tutorial.open .tut-min{display:grid}
 }
-@media(prefers-reduced-motion:reduce){.toast,.meter i,.switch,.switch::after,dialog .dh{transition:none}}
-:root.reduce-motion .toast,:root.reduce-motion .meter i,:root.reduce-motion .switch,:root.reduce-motion .switch::after,:root.reduce-motion dialog .dh{transition:none}
+@media(prefers-reduced-motion:reduce){.toast,.meter i,.switch,.switch::after,dialog .dh,.ballot{transition:none}.ballot.stamped .stamp{animation:none}}
+:root.reduce-motion .toast,:root.reduce-motion .meter i,:root.reduce-motion .switch,:root.reduce-motion .switch::after,:root.reduce-motion dialog .dh,:root.reduce-motion .ballot{transition:none}
+:root.reduce-motion .ballot.stamped .stamp{animation:none}
 /* platform */
 .ver{white-space:nowrap}

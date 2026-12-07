@@ -44,6 +44,8 @@ export const ICON = {
   bridgePiece: sv('<path d="M3 19.5q2.25-1.6 4.5 0t4.5 0 4.5 0 4.5 0" fill="none" stroke="#2f7fc1" stroke-width="1.6" stroke-linecap="round"/><path d="M2 14h20M4.5 14c2-5.5 13-5.5 15 0M9 14v-3M12 14v-4M15 14v-3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>', 24),
   /** A tunnel piece of the Werkhof: a mountain with a portal. */
   tunnelPiece: sv('<path d="M1.5 20.5 8.5 6l3.5 4.5 3-3.5 7.5 13.5z" fill="#98a68c"/><path d="M7.5 20.5v-3.7a4.5 4.5 0 0 1 9 0v3.7" fill="#2a2f38"/><path d="M1.5 20.5h21" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>', 24),
+  /** An Ausbau piece: a shop with a plus. */
+  ausbau: sv(`<path d="M4 11.5 12 5l8 6.5" ${st} stroke-width="2"/><path d="M6 11v9h12v-9" ${st} stroke-width="2"/><path d="M12 12.5v5M9.5 15h5" ${st} stroke-width="2"/>`, 24),
   /** A ballot slip with a tick (Gemeindeversammlung). */
   ballot: sv('<path d="M5 3h14v17.5l-2.3-1.4-2.4 1.4-2.3-1.4-2.3 1.4-2.4-1.4L5 20.5z" fill="#fff6df" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8.4 11.6l2.6 2.6 4.8-5.2" fill="none" stroke="#2f6e22" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>', 24),
 };
@@ -72,6 +74,9 @@ const BADGE_GLYPH: Record<string, string> = {
   walk: '<circle cx="21" cy="11" r="2.6" fill="#fff"/><path d="M20 16l-3 6 4 3-1 6M20 16l4 4 3 1M17 22l-3 3" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
   tunnel: '<path d="M9 29V20a11 11 0 0 1 22 0v9" fill="none" stroke="#fff" stroke-width="2.6"/><path d="M14 29v-8a6 6 0 0 1 12 0v8" fill="#fff"/>',
   flag: '<path d="M14 31V9" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><path d="M14 10h13l-3 4.5 3 4.5H14" fill="#fff"/>',
+  cal: '<path d="M15 10v4M25 10v4" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/><rect x="11" y="12.5" width="18" height="16" rx="2.5" fill="#fff"/><path d="M14.5 19h3M22.5 19h3M14.5 24h3M22.5 24h3" stroke="#000" stroke-opacity=".3" stroke-width="2.2"/>',
+  slip: '<path d="M13 10h14v20l-2.3-1.4-2.4 1.4-2.3-1.4-2.3 1.4-2.4-1.4L13 30z" fill="#fff"/><path d="M16.3 20.2l2.6 2.6 4.8-5.2" fill="none" stroke="#000" stroke-opacity=".35" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>',
+  quarters: '<circle cx="20" cy="11.5" r="3.2" fill="#fff"/><circle cx="28.6" cy="17.8" r="3.2" fill="#fff"/><circle cx="25.3" cy="27.8" r="3.2" fill="#fff"/><circle cx="14.7" cy="27.8" r="3.2" fill="#fff"/><circle cx="11.4" cy="17.8" r="3.2" fill="#fff"/>',
   people: '<circle cx="15" cy="15" r="3" fill="#fff"/><circle cx="25" cy="15" r="3" fill="#fff"/><path d="M10 28a5 5 0 0 1 10 0zM20 28a5 5 0 0 1 10 0z" fill="#fff"/>',
 };
 
@@ -82,6 +87,7 @@ const BADGE_DEF: Record<string, [string, string]> = {
   families: ['house', '#d9813f'], happy: ['face', '#e3963a'], seasons: ['flake', '#3f8fc4'], level5: ['star', '#8459a8'], level10: ['star', '#5b3a82'],
   busLine: ['bus', '#e2007a'], station: ['train', '#1d3b6e'], transit100: ['train', '#0a8f4a'], parks5: ['park', '#4f9a3c'],
   walk100: ['walk', '#c76a2a'], tunnel: ['tunnel', '#6b737c'], quests10: ['flag', '#b8860b'], visitors50: ['people', '#2b9bb4'],
+  year1: ['cal', '#3f7f9a'], noRest: ['slip', '#8a5a3c'], quarters5: ['quarters', '#7a5cc4'],
 };
 
 export function badge(id: string, unlocked: boolean): string {

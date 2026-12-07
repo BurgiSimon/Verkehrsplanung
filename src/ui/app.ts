@@ -1,6 +1,6 @@
 import { ACHIEVEMENTS } from '../core/achievements';
 import {
-  BUS, COST, INV_KEYS, KIND, LEVEL_BONUS, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, LINE_COLORS, MAX_HOUSES, MOOD_GROWTH, QUARTER_COLORS, ROAD, SIM_DT, STOP, T,
+  BUS, COST, INV_KEYS, KIND, LEVEL_BONUS, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, LINE_COLORS, MAX_HOUSES, MOOD_GROWTH, NIGHT_FAST, QUARTER_COLORS, ROAD, SEASON_DAYS, SIM_DT, STOP, T,
   TER, TRAIN, UNLOCK, UPGRADE_COST, UPKEEP, LAST_DEF_LEVEL, YEAR, houseCap, tripsForLevel,
   type MapSize, type MapType, type Mode, type Tool,
 } from '../core/constants';
@@ -12,21 +12,23 @@ import { mainStations } from '../core/rail';
 import { planTrip } from '../core/routing';
 import { BACKUP_KEY, LEGACY_KEY, SAVE_KEY, deserialize, exportString, importString, serialize } from '../core/save';
 import { createLine, deleteLine, lineProblem, setLineLoop, setLineVehicles } from '../core/transit';
-import type { Building, GameEvent, GameState, InvKey, Line, Vehicle } from '../core/types';
+import type { Building, GameEvent, GameMode, GameState, InvKey, Line, SfxName, Vehicle, VoteState } from '../core/types';
 import { fleetKey, needRail, needRoad } from '../core/werkhof';
-import type { YearStatus } from '../core/year';
+import { yearStars, type YearStatus } from '../core/year';
 import { AudioEngine } from '../audio/audio';
 import { Camera, type Box, type Panels } from '../render/camera';
 import { Renderer, type Selection } from '../render/renderer';
 import { icon as drawIcon } from '../render/sprites';
 import { saveSettings, type Settings } from '../settings';
 import {
-  PREV_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, remove, storeBadges, tryWrite, worthKeeping as villageWorthKeeping, write,
+  PREV_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, readRecords, remove, storeBadges, storeRecord, tryWrite,
+  worthKeeping as villageWorthKeeping, write,
   type Badges,
 } from '../storage';
+import { chronicleHighlights } from './chronicle';
 import { parseE2E } from './e2e';
 import { ICON, badge, face } from './icons';
-import { cap, esc, getLang, list, money, num, pct, setLang, t, tt, type Lang } from './i18n';
+import { afterColon, cap, esc, getLang, list, money, num, pct, setLang, t, tt, type Lang } from './i18n';
 import { Input, TOOL_KEYS } from './input';
 import { ToastQueue, type ToastPrio } from './toasts';
 
@@ -47,6 +49,18 @@ const toolCost = (k: Tool): number => (k === 'erase' ? 0 : k === 'line' ? COST.b
 const TOOL_PIECE: Partial<Record<Tool, InvKey>> = { road: 'road', main: 'main', kreisel: 'kreisel', ampel: 'ampel', park: 'park', line: 'bus', rail: 'rail', station: 'station' };
 const MISSION_KEY = 'kreiselglueck:missions';
 const MODE_ICON: Record<Mode, keyof typeof ICON> = { car: 'car', walk: 'walk', bus: 'bus', train: 'train' };
+/** The picture on a ballot slip of the Gemeindeversammlung. */
+const PIECE_ICON: Record<InvKey, keyof typeof ICON> = {
+  road: 'road', main: 'main', bridge: 'bridgePiece', tunnel: 'tunnelPiece', kreisel: 'kreisel', ampel: 'ampel', park: 'park',
+  bus: 'bus', rail: 'rail', station: 'station', train: 'train', ausbau: 'ausbau',
+};
+/** The ballot stamp lands after this long, and the slip goes to the Werkhof after STAMP_MS (both 0 with reduced motion). */
+const STAMP_HIT_MS = 300;
+const STAMP_MS = 600;
+/** Sim seconds the last step of the Dorfjahr tutorial stays before it goes by itself. */
+const TUT_YEAR_LAST = 15;
+/** At most this many highlights in the Dorfchronik. */
+const CHRON_LINES = 12;
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
 /** Apple keyboards use ⌘ for undo (Ctrl works too). */
 const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
@@ -170,6 +184,12 @@ export class App {
   /** The open page cannot be dismissed (see DialogOpts.fixed). */
   private dlgFixed = false;
   private tutStep = -1;
+  /** Dorfjahr tutorial: sim time its last step goes by itself. */
+  private tutUntil = Infinity;
+  /** The faster nights are on now (null: not shown yet). */
+  private fastNight: boolean | null = null;
+  /** A sound the game asks for that the page already played (the ballot stamp). */
+  private hush: SfxName | null = null;
   private lastFace = '';
   private lastNight: boolean | null = null;
   private moneyShown = NaN;
@@ -288,7 +308,8 @@ export class App {
     } else {
       const g = e2e?.mode
         ? createGame({ mode: e2e.mode, hard: e2e.hard, seed: e2e.seed, mapType: e2e.map ?? 'river', size: e2e.size ?? 'S', portrait: this.portrait() })
-        : createGame({ mapType: 'river', size: 'S', sandbox: false, portrait: this.portrait() });
+        // a first visit plays the Dorfjahr; a test run without a mode the classic game
+        : createGame({ mode: e2e ? 'cozy' : 'year', mapType: 'river', size: 'S', portrait: this.portrait() });
       if (e2e && !e2e.tut) g.s.tutorial = -1;
       this.setGame(g, false);
       this.hasProgress = false;
@@ -351,16 +372,20 @@ export class App {
       this.input.update(dt);
       this.cam.step(this.settings.reducedMotion ? 1 : dt);
       const running = !this.paused && !this.dialogOpen;
+      // nights may pass three times faster (never more than NIGHT_FAST.cap)
+      const h = this.g.hour(), night = this.settings.nightFast && (h >= NIGHT_FAST.from || h < NIGHT_FAST.to);
+      if (night !== this.fastNight) this.showNight(night);
       if (running) {
-        this.acc += dt * this.speed;
+        this.acc += dt * Math.min(NIGHT_FAST.cap, this.speed * (night ? NIGHT_FAST.mul : 1));
         let n = 0;
-        while (this.acc >= SIM_DT && n < 12) { this.g.tick(SIM_DT); this.acc -= SIM_DT; n++; }
+        // a page the game opens (a town meeting, the chronicle) stops the clock at once
+        while (this.acc >= SIM_DT && n < 12 && !this.dialogOpen) { this.g.tick(SIM_DT); this.acc -= SIM_DT; n++; }
         if (n >= 12) this.acc = 0;
       }
       this.g.flush();
       this.r.frame(ts / 1000, dt);
       this.hudT -= dt;
-      if (this.hudT <= 0) { this.hudT = 0.25; this.hud(); this.goals(); this.tutorial(); }
+      if (this.hudT <= 0) { this.hudT = 0.25; this.hud(); this.goals(); this.tutorial(); this.yearDue(); }
       this.inspT -= dt;
       if (this.inspT <= 0 && this.inspected) { this.inspT = 0.5; this.renderInspector(); }
       // every 10 s of real time, however slow the frames are
@@ -546,8 +571,8 @@ export class App {
    * step to step. Measured once per language, town, width and font state.
    */
   private tallest(el: HTMLElement, b: Box, stageH: number): Box {
-    const p = el.querySelector('p'), town = this.g.s.town;
-    const key = `${getLang()}|${town}|${b.x1 - b.x0}|${document.fonts?.status ?? ''}`;
+    const p = el.querySelector('p'), town = this.g.s.town, steps = this.tutSteps();
+    const key = `${getLang()}|${town}|${steps.key}|${b.x1 - b.x0}|${document.fonts?.status ?? ''}`;
     if (p && key !== this.tutTall.key) {
       // try every step's text, with a «Next» button in the bar as some steps have one
       const keep = p.innerHTML, bar = el.querySelector('.tb div');
@@ -555,12 +580,12 @@ export class App {
       if (bar && !el.querySelector('[data-t=next]')) {
         next = document.createElement('button');
         next.className = 'btn primary';
-        next.textContent = tt('tut.next');
+        next.textContent = tt(steps.next);
         bar.append(next);
       }
       let h = 0;
-      for (let k = 0; t(`tut.${k}`) !== `tut.${k}`; k++) {
-        p.innerHTML = t(hintKey(`tut.${k}`), { town });
+      for (let k = 0; k < steps.done.length; k++) {
+        p.innerHTML = t(hintKey(steps.key + k), { town });
         h = Math.max(h, el.getBoundingClientRect().height);
       }
       p.innerHTML = keep;
@@ -588,11 +613,13 @@ export class App {
         this.toast(tt(e.key, p), e.ms, 'now');
         break;
       }
-      case 'sfx': this.audio.sfx(e.name); break;
+      case 'sfx': if (e.name !== this.hush) this.audio.sfx(e.name); break;
       case 'season': this.toast(tt('toast.season', { season: tt('season.' + e.season), town: this.g.s.town })); break;
       case 'level': {
-        // a new day of the Dorfjahr is no level and brings no francs: nothing to announce here
-        if (!this.g.year) {
+        // a new day of the Dorfjahr is no level and brings no francs: only the new place is news
+        if (this.g.year) {
+          if (e.added) this.toast(tt('toast.opened', { shop: cap(tt('the.' + e.added, { count: 1 })) }), 5000);
+        } else {
           // sandbox has everything unlocked already, so it only announces the new shop;
           // the farm shop is not always across the water
           const sb = this.g.s.sandbox;
@@ -608,7 +635,8 @@ export class App {
         break;
       }
       case 'achievement':
-        this.toast(tt('toast.achievement', { name: tt('ach.' + e.id) }), 4500);
+        // the badges of the year's end are listed in the Dorfchronik rather than laid over its buttons
+        if (!(this.chronicleDue() && ACHIEVEMENTS.some((a) => a.id === e.id && a.year))) this.toast(tt('toast.achievement', { name: tt('ach.' + e.id) }), 4500);
         if (!this.badges[e.id]) { this.badges[e.id] = this.g.s.achievements[e.id] || 1; this.storeBadges(); }
         break;
       // a Dorfjahr heart (a filled order) carries no francs but is progress all the same
@@ -621,6 +649,26 @@ export class App {
         break;
       }
       case 'mission': this.missionEnd(e.done, e.stars); break;
+      // the Dorfjahr: orders, the Baugespann, quarters, Ruhetage, the Werkhof and the town meeting
+      case 'pin': this.audio.sfx('slip'); break;
+      case 'stake': this.toast(tt('toast.stake', { shop: tt('the.' + e.t, { count: 1 }), quarter: tt('q.' + e.q) }), 5500); break;
+      case 'quarter': this.toast(tt('toast.quarter', { quarter: tt('q.' + e.q) }), 6500); break;
+      case 'rest': {
+        const at = tt('at.' + this.g.s.b[e.b].t);
+        this.toast(e.lost > 0 ? tt('toast.rest', { at, count: e.lost }) : tt('toast.rest0', { at }), 6000);
+        break;
+      }
+      case 'grant': if (e.why === 'cross') this.toast(tt('toast.cross', { n: num(e.n), piece: tt('inv.' + e.item) }), 6000); break;
+      // a slip the village took without asking (the meeting waited too long): a ballot still open goes away
+      case 'voted':
+        if (!e.auto) break;
+        if (this.dlg.querySelector('.ballots')) this.closeDialog();
+        this.toast(this.votedText(e.item, e.n), 4500);
+        break;
+      case 'vote': this.yearDue(); break;
+      // a whole year may be the best on this map so far; the chronicle opens with the next HUD
+      // update, once the year's badges (given right after this event) are in
+      case 'yearEnd': if (!e.early) storeRecord(this.recordKey(), this.g.s.trips); break;
       // the map must not grow away under a finger or a dragged road: the loop refits once it is lifted
       case 'bounds': if (this.input?.busy) this.refit = true; else this.syncBounds(); break;
       case 'event': {
@@ -880,8 +928,8 @@ export class App {
     set('b-zin', 'btn.zoomIn');
     set('b-zout', 'btn.zoomOut');
     set('b-fit', 'btn.fit');
-    // these show values: hud() and setSpeed() put them into the accessible name
-    $('b-speed').title = tt('btn.speed');
+    // these show values: hud() and setSpeed() put them into the accessible name; the loop marks the faster nights
+    this.fastNight = null;
     $('c-time').title = tt('hud.clock');
     $('c-level').title = tt('hud.levelTip');
     $('c-money').title = tt('hud.money');
@@ -1018,6 +1066,14 @@ export class App {
     const b = $('b-speed');
     b.textContent = `${s}×`;
     b.setAttribute('aria-label', `${tt('btn.speed')} ${s}×`);
+  }
+
+  /** Marks the speed button while the night runs faster; its accessible name keeps the chosen speed. */
+  private showNight(on: boolean): void {
+    this.fastNight = on;
+    const b = $('b-speed');
+    b.classList.toggle('night', on);
+    b.title = tt(on ? 'btn.nightFast' : 'btn.speed');
   }
 
   toggleHeat(): void {
@@ -1166,23 +1222,42 @@ export class App {
   }
 
   // ------------------------------------------------------------------ tutorial
+  /** The coach steps of the mode (Dorfjahr: three), the text key of each and when a step is done. */
+  private tutSteps(): { key: string; next: string; nextable: number[]; done: (() => boolean)[] } {
+    const g = this.g, S = g.s;
+    if (g.year) {
+      return {
+        key: 'tuty.', next: 'tut.ok', nextable: [2], done: [
+          // a heart alone may come from a home already on the starter street: every home needs its street
+          () => S.trips >= 1 && g.houses().every((b) => b.door >= 0),
+          () => (S.yr?.votes ?? 0) >= 1,
+          // the last step goes by itself after a while (counted from when it shows)
+          () => { if (this.tutStep !== 2) this.tutUntil = S.time + TUT_YEAR_LAST; return S.time >= this.tutUntil; },
+        ],
+      };
+    }
+    return {
+      key: 'tut.', next: 'tut.next', nextable: [2, 4, 5], done: [
+        () => g.houses().every((b) => b.door >= 0 && planTrip(g, b, 'bakery') !== null),
+        () => S.trips >= 5,
+        () => this.input.cameraMoved,
+        () => S.level >= 2,
+        () => S.stats.roundabouts > 0,
+        () => { const gt = g.gate(); return !gt || gt.door >= 0; },
+      ],
+    };
+  }
+
   private tutorial(): void {
     const g = this.g, S = g.s, el = $('tutorial');
     if (S.tutorial < 0 || S.sandbox) { this.hideTutorial(el); return; }
-    const done = [
-      () => g.houses().every((b) => b.door >= 0 && planTrip(g, b, 'bakery') !== null),
-      () => S.trips >= 5,
-      () => this.input.cameraMoved,
-      () => S.level >= 2,
-      () => S.stats.roundabouts > 0,
-      () => { const gt = g.gate(); return !gt || gt.door >= 0; },
-    ];
+    const { key, next, nextable, done } = this.tutSteps();
     while (S.tutorial >= 0 && S.tutorial < done.length && done[S.tutorial]()) S.tutorial++;
     if (S.tutorial >= done.length) { S.tutorial = -1; this.hideTutorial(el); return; }
-    const step = S.tutorial, nextable = step === 2 || step === 4 || step === 5;
+    const step = S.tutorial;
     const pill = `<button class="tut-pill" type="button" data-t="open">${CHEVRON_UP}<span>${t('tut.pill', { a: step + 1, b: done.length })}</span></button>`;
     const min = `<button class="tut-min" type="button" data-t="min" aria-label="${t('tut.collapse')}" title="${t('tut.collapse')}">${CHEVRON_DOWN}</button>`;
-    const html = `${pill}<p>${t(hintKey('tut.' + step), { town: S.town })}</p><div class="tb"><span>${t('tut.step', { a: step + 1, b: done.length })}</span><div>${min}<button class="btn" type="button" data-t="skip">${t('tut.skip')}</button>${nextable ? `<button class="btn primary" type="button" data-t="next">${t('tut.next')}</button>` : ''}</div></div>`;
+    const html = `${pill}<p>${t(hintKey(key + step), { town: S.town })}</p><div class="tb"><span>${t('tut.step', { a: step + 1, b: done.length })}</span><div>${min}<button class="btn" type="button" data-t="skip">${t('tut.skip')}</button>${nextable.includes(step) ? `<button class="btn primary" type="button" data-t="next">${t(next)}</button>` : ''}</div></div>`;
     if (el.dataset.html !== html) {
       const hadFocus = el.contains(document.activeElement);
       el.dataset.html = html;
@@ -1195,7 +1270,7 @@ export class App {
       if (hadFocus) this.focusEl(el.querySelector<HTMLElement>('[data-t=next]') ?? el.querySelector<HTMLElement>('[data-t=skip]'));
     }
     // a new step is read out once (the panel itself is not a live region)
-    if (this.tutStep >= 0 && step !== this.tutStep) this.announce(tt(hintKey('tut.' + step), { town: S.town }));
+    if (this.tutStep >= 0 && step !== this.tutStep) this.announce(tt(hintKey(key + step), { town: S.town }));
     this.tutStep = step;
     el.hidden = this.dialogOpen;
   }
@@ -1497,6 +1572,8 @@ export class App {
     // the Dorfjahr pays with Werkhof pieces: say how many are left instead of a price
     const price = (n: number, piece: InvKey) => (g.year ? t('tip.left', { n: num(g.free(piece)) }) : S.sandbox ? t('cost.free') : t('cost', { n: money(n) }));
     const chip = (name: string, col: string) => `<span class="lchip" style="--c:${col}">${esc(name)}</span>`;
+    // Dorfjahr: the quarter a home or place belongs to, with its colour
+    const quarter = (q: number) => `<span class="qchip" style="--qc:${QUARTER_COLORS[q]}">${t('insp.quarter', { quarter: tt('q.' + q) })}</span>`;
     // upgrades cost money; the Dorfjahr has none (its own extensions come with the Werkhof)
     const upgrade = (b: Building) => g.year ? '' : b.lvl >= 2 ? `<p class="small">${t('insp.maxLevel')}</p>`
       : `<p>${act('upgrade', t('insp.upgrade', { price: price(UPGRADE_COST[b.lvl + 1], 'ausbau') }))}</p>`;
@@ -1507,17 +1584,20 @@ export class App {
            <p class="small">${t(d.stops.length < 2 ? 'line.more' : d.loop || d.stops.length < 3 ? 'line.ready' : 'line.readyLoop')}</p>
            <div class="btns">${d.stops.length >= 2 ? act('open', t('line.open', { price: price(d.mode === 'bus' ? COST.bus : COST.train, fleetKey(d.mode)) }), true) : ''}${act('drop', t('line.drop'))}</div></div>`
         : `<p class="small">${t('line.howto')}</p>`;
+      // Dorfjahr: another vehicle needs a free one in the Werkhof
+      const noFree = (l: Line) => g.year && g.free(fleetKey(l.mode)) <= 0;
       const lines = S.lines.map((l) => {
         const max = l.mode === 'bus' ? BUS.max : TRAIN.max, wait = l.stops.reduce((a, st) => a + (g.waiting.get(st) ?? []).filter((p) => p.line === l.id).length, 0);
+        const none = noFree(l), why = none ? ` title="${esc(tt(l.mode === 'bus' ? 'line.noBus' : 'toast.werkhof.train'))}"` : '';
         vals[`${l.id}-`] = String(l.n <= 1);
-        vals[`${l.id}+`] = String(l.n >= max);
+        vals[`${l.id}+`] = String(l.n >= max || none);
         return `<div class="lrow"><span class="dot" style="background:${l.color}"></span><div class="lname"><b>${esc(this.lineName(l))}</b><span class="small">${t('line.stops', { count: l.stops.length })} · ${t(l.loop ? 'line.loop' : 'line.back')} · ${V('w' + l.id, t('line.waiting', { count: wait }))}</span></div>
-          <span class="stepper"><button type="button" data-act="less:${l.id}" data-dis="${l.id}-" aria-disabled="${l.n <= 1}" aria-label="${esc(tt('line.less', { line: this.lineName(l) }))}">−</button><output aria-live="polite">${V('n' + l.id, t(l.mode === 'bus' ? 'line.buses' : 'line.trains', { count: l.n }))}</output><button type="button" data-act="more:${l.id}" data-dis="${l.id}+" aria-disabled="${l.n >= max}" aria-label="${esc(tt('line.more1', { line: this.lineName(l) }))}">+</button></span>
+          <span class="stepper"><button type="button" data-act="less:${l.id}" data-dis="${l.id}-" aria-disabled="${l.n <= 1}" aria-label="${esc(tt('line.less', { line: this.lineName(l) }))}">−</button><output aria-live="polite">${V('n' + l.id, t(l.mode === 'bus' ? 'line.buses' : 'line.trains', { count: l.n }))}</output><button type="button" data-act="more:${l.id}" data-dis="${l.id}+" aria-disabled="${l.n >= max || none}" aria-label="${esc(tt('line.more1', { line: this.lineName(l) }))}"${why}>+</button></span>
           <span class="lbtns">${l.stops.length >= 3 ? act('loop:' + l.id, t(l.loop ? 'line.makeBack' : 'line.makeLoop')) : ''}${act('del:' + l.id, t('line.delete'), false, tt('line.deleteAria', { line: this.lineName(l) }))}</span></div>`;
       }).join('');
       const cost = S.lines.reduce((a, l) => a + l.n * (l.mode === 'bus' ? UPKEEP.bus : UPKEEP.train), 0);
       return {
-        key: `lines:${d ? `${d.mode}${d.stops.length}${d.loop ? 'l' : ''}` : '-'}:${S.lines.map((l) => `${l.id}${l.loop ? 'l' : ''}`).join(',')}`, icon: null, vals,
+        key: `lines:${d ? `${d.mode}${d.stops.length}${d.loop ? 'l' : ''}` : '-'}:${S.lines.map((l) => `${l.id}${l.loop ? 'l' : ''}${noFree(l) ? '0' : ''}`).join(',')}`, icon: null, vals,
         html: `${head(t('line.title'), '')}${draft}${lines ? `<h3>${t('line.list')}</h3>${lines}` : ''}${cost && !S.sandbox && !g.year ? `<p class="small">${t('line.upkeep', { n: money(cost) })}</p>` : ''}<p class="small">${t(regio ? 'line.regio' : 'line.regioNone', { count: regio })}</p>`,
       };
     }
@@ -1548,6 +1628,7 @@ export class App {
       if (!b) return null;
       if (b.t === 'house') {
         const modeIco = (m?: Mode) => (m ? `<i class="mi" title="${esc(tt('mode.' + m))}">${ICON[MODE_ICON[m]]}</i>` : '');
+        const year = g.year && b.q >= 0;
         const log = b.log.length
           ? `<ol>${b.log.slice(0, 4).map((l) => `<li><span>${modeIco(l.m)}${esc(tt(l.to === 'gate' ? 'svc.away' : 'svc.' + l.to))}</span><span>${t('stats.sec', { n: l.secs })}</span></li>`).join('')}</ol>`
           : `<p class="small">${t('insp.logEmpty')}</p>`;
@@ -1555,16 +1636,17 @@ export class App {
           ? b.jobs.map((j) => (j >= 0 && S.b[j] ? tt(S.b[j].n) : tt(j === -2 ? 'insp.jobOut' : 'insp.jobNone'))).join(', ')
           : tt('insp.jobNone');
         const bl = bestLine(g, b), line = bl ? (bl.id < 0 ? tt('insp.regio') : (() => { const l = S.lines.find((q) => q.id === bl.id); return l ? this.lineName(l) : ''; })()) : '';
+        // the Dorfjahr hides the mood and has no jobs: the quarter, the family and its trips
         return {
           key: `b:${b.id}:${b.lvl}`, icon: 'house', vals,
           html: `${head(t('insp.family', { name: b.n }), V('st', esc(cap(this.houseStatus(b)))))}
-            ${bar(t('insp.hap'), 'hap', Math.round(b.hap), 100, b.hap < MOOD_GROWTH)}
+            ${year ? `<p class="qrow">${quarter(b.q)}</p>` : bar(t('insp.hap'), 'hap', Math.round(b.hap), 100, b.hap < MOOD_GROWTH)}
             <ul class="facts">
               <li><span>${t('insp.people')}</span>${V('pop', t('insp.peopleV', { n: b.pop, cars: b.cars }), 'b')}</li>
               ${b.jobs.some((j) => j !== -1) ? `<li><span>${t('insp.jobs')}</span><b>${esc(jobs)}</b></li>` : ''}
               ${S.lines.length || mainStations(g).length ? `<li><span>${t('insp.transit')}</span>${V('line', esc(line || tt('insp.noTransit')), 'b')}</li>` : ''}
             </ul>
-            <p class="small">${V('trees', t('insp.green', { n: g.treesNear(b), p: g.parksNear(b) }))} · ${t('insp.houseLvl', { n: b.lvl + 1 })}</p>
+            ${year ? '' : `<p class="small">${V('trees', t('insp.green', { n: g.treesNear(b), p: g.parksNear(b) }))} · ${t('insp.houseLvl', { n: b.lvl + 1 })}</p>`}
             <h3>${t('insp.log')}</h3>${V('log', log, 'div')}`,
         };
       }
@@ -1585,6 +1667,26 @@ export class App {
         };
       }
       const goods = sellsGoods(b.t), open = isOpenNow(g, b);
+      if (g.year && b.q >= 0) {
+        // a place of the Dorfjahr: its slip board, Geduld and Ruhetage, and an Ausbau from the Werkhof
+        const pat = Math.round(b.pat * 100), hot = b.pat >= 0.6, none = g.free('ausbau') <= 0, had = (S.yr?.inv.ausbau ?? 0) > 0;
+        const hooks = Array.from({ length: Math.max(b.slots, b.pins) }, (_, k) => `<i class="${k < b.pins ? (k < b.slots ? 'on' : 'on over') : ''}"></i>`).join('');
+        vals.patW = `${pat}%`;
+        vals.ausbau = String(none);
+        // like the dock, the Ausbau shows once the Werkhof ever had one
+        const ausbau = b.lvl >= 2 ? `<p class="small">${t('insp.maxLevel')}</p>` : !had ? ''
+          : `<p><button class="btn" type="button" data-act="upgrade" data-dis="ausbau" aria-disabled="${none}"${none ? ` title="${esc(tt('toast.werkhof.ausbau'))}"` : ''}>${ICON.ausbau}${t('insp.ausbau')}</button></p>`;
+        return {
+          key: `b:${b.id}:y${b.lvl}:${hot ? 'hot' : ''}:${had ? (none ? 'none' : 'free') : ''}`, icon: b.t, vals,
+          html: `${head(t('svc.' + b.t), V('st', b.door < 0 ? t('insp.noDoor') : open ? t('insp.shopSub', { n: b.vis }) : t('insp.closed')))}
+            <p class="qrow">${quarter(b.q)}</p>
+            <div class="row2 board" style="--qc:${QUARTER_COLORS[b.q]}">${V('pins', t('insp.pins', { pins: b.pins, slots: b.slots }))}${V('hooks', hooks, 'span')}</div>
+            <div class="row2"><span>${V('pat', t('insp.pat', { n: pct(pat) }))}</span><span class="bar"><i class="pat${hot ? ' low' : ''}" data-w="patW" style="width:${pat}%;--qc:${QUARTER_COLORS[b.q]}"></i></span></div>
+            ${bar(t('insp.places'), 'vis', b.vis, capOf(b), false)}
+            <p class="small">${V('rests', t('insp.rests', { n: num(b.rests) }))}</p>
+            ${ausbau}`,
+        };
+      }
       return {
         key: `b:${b.id}:${b.stock < 4 ? 'low' : 'ok'}:${b.lvl}`, icon: b.t, vals,
         html: `${head(t('svc.' + b.t), V('st', b.door < 0 ? t('insp.noDoor') : open ? t('insp.shopSub', { n: b.vis }) : t('insp.closed')))}
@@ -1731,7 +1833,8 @@ export class App {
     });
     for (const btn of el.querySelectorAll<HTMLButtonElement>('[data-act]')) {
       btn.addEventListener('click', () => {
-        if (btn.getAttribute('aria-disabled') === 'true') { this.audio.sfx('error'); return; }
+        // a refused press says why (touch screens show no title)
+        if (btn.getAttribute('aria-disabled') === 'true') { this.audio.sfx('error'); if (btn.title) this.toast(btn.title, undefined, 'now'); return; }
         this.inspectorAct(sel, btn.dataset.act!);
       });
     }
@@ -1838,15 +1941,22 @@ export class App {
   openMenu(boot = false): void {
     const g = this.g, primary = this.hasProgress ? t('menu.continue') : t('menu.start');
     const items: [string, string][] = [['new', 'menu.new'], ['missions', 'menu.missions'], ['stats', 'menu.stats'], ['ach', 'menu.achievements'], ['settings', 'menu.settings'], ['help', 'menu.help'], ['save', 'menu.save']];
+    const road = '<svg viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="2" width="30" height="30" rx="9" fill="#5a616c"/><path d="M17 5v5M17 14.5v5M17 24v5" stroke="#f6f1e4" stroke-width="2.4" stroke-linecap="round"/></svg>';
+    // the Dorfjahr: colours that belong together, slips on the board, streets from the Werkhof
+    const how: [string, string][] = g.year ? [
+      [`<svg viewBox="0 0 34 34" aria-hidden="true">${[[10, 12], [24, 12], [17, 24]].map(([x, y], k) => `<circle cx="${x}" cy="${y}" r="7" fill="${QUARTER_COLORS[k]}" stroke="#5a616c" stroke-width="1.2"/>`).join('')}</svg>`, 'menu.how1.y'],
+      [ICON.ballot, 'menu.how2.y'],
+      [road, 'menu.how3.y'],
+    ] : [
+      [road, 'menu.how1'],
+      [ICON.heart, g.s.sandbox ? 'menu.how2.sb' : 'menu.how2'],
+      ['<svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="#22305e"/><path d="M21 8.5a9 9 0 1 0 4.5 13.2A7.2 7.2 0 0 1 21 8.5z" fill="#ffd77a"/></svg>', 'menu.how3'],
+    ];
     this.openDialog(`
       <h2>Kreiselglück</h2>
       ${this.saveNotices()}
       <p class="lead">${t('menu.lead', { town: g.s.town })}</p>
-      <ul class="how">
-        <li><svg viewBox="0 0 34 34" aria-hidden="true"><rect x="2" y="2" width="30" height="30" rx="9" fill="#5a616c"/><path d="M17 5v5M17 14.5v5M17 24v5" stroke="#f6f1e4" stroke-width="2.4" stroke-linecap="round"/></svg><span>${t('menu.how1')}</span></li>
-        <li>${ICON.heart}<span>${t(g.s.sandbox ? 'menu.how2.sb' : 'menu.how2')}</span></li>
-        <li><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" fill="#22305e"/><path d="M21 8.5a9 9 0 1 0 4.5 13.2A7.2 7.2 0 0 1 21 8.5z" fill="#ffd77a"/></svg><span>${t('menu.how3')}</span></li>
-      </ul>
+      <ul class="how">${how.map(([ico, k]) => `<li>${ico}<span>${t(k)}</span></li>`).join('')}</ul>
       <button class="btn primary" type="button" data-primary data-focus data-a="go" style="min-height:50px;font-size:18px">${primary}</button>
       <div class="grid2">${items.map(([a, k]) => `<button class="btn" type="button" data-a="${a}">${t(k)}</button>`).join('')}</div>
       <p class="small">${t(this.savingWorks() ? 'menu.foot' : 'menu.footNoSave')} <span class="ver">${t('menu.version', { v: __APP_VERSION__ })}</span></p>`, (root) => {
@@ -1933,28 +2043,40 @@ export class App {
     this.toast(tt('toast.restored', { town: g.s.town }), undefined, 'now');
   }
 
-  openNewGame(): void {
+  /** The page for founding a new village; `mode` is chosen at first (the current village's by default). */
+  openNewGame(mode: GameMode = this.g.s.mode): void {
     const S = this.g.s, keep = this.worthKeeping();
     // with a mouse the name field gets focus; on touch screens that would pop up the keyboard
     const typeFirst = typeof matchMedia === 'function' && matchMedia('(pointer: fine)').matches;
-    const radio = (name: string, v: string, title: string, desc: string, checked: boolean, focus = false) =>
-      `<label class="card"><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}${focus ? ' data-focus' : ''}><span class="cb"><b>${title}</b>${desc ? `<span>${desc}</span>` : ''}</span></label>`;
+    const radio = (name: string, v: string, title: string, desc: string, checked: boolean, focus = false, ico = '') =>
+      `<label class="card"><input type="radio" name="${name}" value="${v}"${checked ? ' checked' : ''}${focus ? ' data-focus' : ''}><span class="cb">${ico ? `<i class="ci">${ico}</i>` : ''}<b>${title}</b>${desc ? `<span>${desc}</span>` : ''}</span></label>`;
+    // the Dorfjahr's card shows a little Jahresband, one block per season
+    const playIcon: Record<GameMode, string> = {
+      year: `<svg viewBox="0 0 24 24" aria-hidden="true">${['#7fbf5a', '#3f8f34', '#d4823a', '#8fb4d6'].map((c, k) => `<rect x="${1 + k * 5.75}" y="3" width="4.75" height="18" rx="1.5" fill="${c}"/>`).join('')}</svg>`,
+      cozy: ICON.heart, sandbox: ICON.tree,
+    };
     this.openDialog(`
       <h2>${t('new.title')}</h2>
       ${keep ? `<p class="warnbox">${t('new.replace', { town: S.town })}</p>` : ''}
       <label class="field" for="nv-name">${t('new.name')}<input class="input" id="nv-name" maxlength="28" autocomplete="off" placeholder="Mattenwil"${typeFirst ? ' data-focus' : ''}></label>
       <fieldset><legend>${t('new.map')}</legend><div class="cards">${(['river', 'lake', 'alps'] as MapType[]).map((m) => radio('map', m, t('map.' + m), t(`map.${m}.d`), m === S.mapType, m === S.mapType && !typeFirst)).join('')}</div></fieldset>
       <fieldset><legend>${t('new.size')}</legend><div class="seg">${(['S', 'M', 'L'] as MapSize[]).map((z) => radio('size', z, t('size.' + z), '', z === (S.size ?? 'S'))).join('')}</div></fieldset>
-      <fieldset><legend>${t('new.mode')}</legend><div class="cards">${radio('mode', 'cozy', t('mode.cozy'), t('mode.cozy.d'), !S.sandbox)}${radio('mode', 'sandbox', t('mode.sandbox'), t('mode.sandbox.d'), S.sandbox)}</div></fieldset>
+      <fieldset><legend>${t('new.mode')}</legend><div class="cards modes">${(['year', 'cozy', 'sandbox'] as GameMode[]).map((m) => radio('mode', m, t('mode.' + m), t('mode.' + m + '.d'), m === mode, false, playIcon[m])).join('')}</div>
+        <label class="hardrow" for="nv-hard"><span><b>${t('new.hard')}</b><span class="small">${t('new.hard.d')}</span></span><input type="checkbox" class="switch" id="nv-hard"${mode === 'year' ? '' : ' disabled'}></label></fieldset>
       <label class="field" for="nv-seed">${t('new.seed')}<input class="input" id="nv-seed" inputmode="numeric" pattern="[0-9]*" maxlength="9" autocomplete="off"></label>
       <div class="btns" id="nv-btns"><button class="btn primary" type="button" data-primary data-a="go">${t('new.go')}</button><button class="btn" type="button" data-a="back">${t('btn.back')}</button></div>
       ${keep ? `<div class="warnbox" id="nv-confirm" hidden style="display:grid;gap:10px;scroll-margin-bottom:32px"><p tabindex="-1" style="outline:none"><b>${t('new.replaceQ', { town: S.town })}</b> ${esc(this.villageLine(S))}</p>${this.prevDropsHtml()}<div class="btns"><button class="btn primary" type="button" data-a="yes">${t('new.replaceYes')}</button><button class="btn" type="button" data-a="no">${t('new.cancel')}</button></div></div>` : ''}`, (root) => {
       const val = (n: string) => (root.querySelector(`input[name=${n}]:checked`) as HTMLInputElement).value;
       const btns = root.querySelector('#nv-btns') as HTMLElement, confirm = root.querySelector<HTMLElement>('#nv-confirm');
+      // the Herausforderung belongs to the Dorfjahr
+      const hard = root.querySelector<HTMLInputElement>('#nv-hard')!;
+      for (const r of root.querySelectorAll<HTMLInputElement>('input[name=mode]')) {
+        r.addEventListener('change', () => { hard.disabled = val('mode') !== 'year'; if (hard.disabled) hard.checked = false; });
+      }
       const found = () => {
-        const seedTxt = (root.querySelector('#nv-seed') as HTMLInputElement).value.replace(/\D/g, '');
+        const seedTxt = (root.querySelector('#nv-seed') as HTMLInputElement).value.replace(/\D/g, ''), m = val('mode') as GameMode;
         const g = createGame({
-          mapType: val('map') as MapType, size: val('size') as MapSize, sandbox: val('mode') === 'sandbox',
+          mapType: val('map') as MapType, size: val('size') as MapSize, mode: m, sandbox: m === 'sandbox', hard: m === 'year' && hard.checked,
           town: (root.querySelector('#nv-name') as HTMLInputElement).value, seed: seedTxt ? Number(seedTxt) : undefined,
           portrait: this.portrait(),
         });
@@ -1993,6 +2115,7 @@ export class App {
         <label class="setrow" for="st-sfx"><span>${t('set.sfx')}</span><input type="range" id="st-sfx" min="0" max="1" step="0.05" value="${s.sfx}" aria-valuetext="${vol(s.sfx)}"></label>
         <label class="setrow" for="st-motion"><span>${t('set.motion')}</span><input type="checkbox" class="switch" id="st-motion"${s.reducedMotion ? ' checked' : ''}></label>
         <label class="setrow" for="st-grid"><span>${t('set.grid')}</span><input type="checkbox" class="switch" id="st-grid"${s.grid ? ' checked' : ''}></label>
+        <label class="setrow" for="st-night"><span>${t('set.nightFast')}</span><input type="checkbox" class="switch" id="st-night"${s.nightFast ? ' checked' : ''}></label>
       </div>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       const persist = () => saveSettings(s);
@@ -2040,6 +2163,7 @@ export class App {
       });
       (root.querySelector('#st-motion') as HTMLInputElement).addEventListener('change', (e) => { s.reducedMotion = (e.target as HTMLInputElement).checked; this.applyMotion(); persist(); });
       (root.querySelector('#st-grid') as HTMLInputElement).addEventListener('change', (e) => { s.grid = (e.target as HTMLInputElement).checked; this.r.opts.showGrid = s.grid; persist(); });
+      (root.querySelector('#st-night') as HTMLInputElement).addEventListener('change', (e) => { s.nightFast = (e.target as HTMLInputElement).checked; persist(); });
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
     }, { small: true, keep: true });
   }
@@ -2096,12 +2220,12 @@ export class App {
   openAchievements(): void {
     const g = this.g, S = g.s;
     // badges belong to the player: free building shows the ones earned in other villages
-    const own = S.sandbox ? this.badges : S.achievements;
-    const got = ACHIEVEMENTS.filter((a) => own[a.id]).length, n = ACHIEVEMENTS.length;
+    const own = S.sandbox ? this.badges : S.achievements, shown = ACHIEVEMENTS.filter((a) => g.year || !a.year);
+    const got = shown.filter((a) => own[a.id]).length, n = shown.length;
     this.openDialog(`
       <h2>${t('ach.title')}</h2>
       <p class="small">${!S.sandbox ? t('ach.count', { a: got, b: n }) : got ? t('ach.sandboxKept', { a: got, b: n }) : t('ach.sandbox')}</p>
-      <div class="badges">${ACHIEVEMENTS.map((a) => {
+      <div class="badges">${shown.map((a) => {
         const on = !!own[a.id], v = Math.min(a.target, a.value(g));
         const level = a.id === 'level5' || a.id === 'level10';
         const label = level ? t('ach.levelNow', { n: S.level }) : t('ach.progress', { a: v, b: a.target });
@@ -2117,10 +2241,127 @@ export class App {
   openHelp(): void {
     this.openDialog(`
       <h2>${t('help.title')}</h2>
-      <div class="help">${['goal', 'build', 'junctions', 'driveways', 'goods', 'people', 'transit', 'rail', 'challenges', 'mood', 'camera', ...(touchUI() ? [] : ['keys'])].map((k) => `<p>${t(hintKey('help.' + k), { key: undoKey(), pct: pct(MOOD_GROWTH) })}</p>`).join('')}</div>
+      <div class="help">${[...(this.g.year ? ['year', 'build', 'junctions', 'driveways'] : ['goal', 'build', 'junctions', 'driveways', 'goods', 'people', 'transit', 'rail', 'challenges', 'mood']), 'camera', ...(touchUI() ? [] : ['keys'])].map((k) => `<p>${t(hintKey('help.' + k), { key: undoKey(), pct: pct(MOOD_GROWTH) })}</p>`).join('')}</div>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
     }, { small: true });
+  }
+
+  /** "Angenommen: Strassenstücke ×6 für den Werkhof." (the rail kit names all its parts) */
+  private votedText(item: InvKey, n: number): string {
+    return item === 'train' ? tt('toast.votedTrain') : tt('toast.voted', { item: cap(tt('inv.' + item)), n: num(n) });
+  }
+
+  /** The year is over and the Dorfchronik waits for an answer. */
+  private chronicleDue(): boolean {
+    const yr = this.g.s.yr;
+    return !!yr && yr.ended && !yr.cont;
+  }
+
+  /** Where the best years are kept: per map type and size ('river-S'). */
+  private recordKey(): string {
+    return `${this.g.s.mapType}-${this.g.s.size}`;
+  }
+
+  /**
+   * Opens what the Dorfjahr waits for once no other page is up: the chronicle when the year is over,
+   * else the open town meeting. Both live in the save, so they come back after a reload.
+   */
+  private yearDue(): void {
+    const yr = this.g.s.yr;
+    if (!yr || !this.booted || fatalShown || this.lock.lost) return;
+    // end-to-end runs without votes take slip A at once
+    if (yr.vote && this.e2e?.votes === false) this.g.vote('a');
+    if (this.dialogOpen) return;
+    if (this.chronicleDue()) this.openChronicle();
+    else if (yr.vote) this.openBallot(yr.vote);
+  }
+
+  /** The town meeting: two ballot slips; the chosen one is stamped, then its pieces go to the Werkhof. */
+  private openBallot(v: VoteState): void {
+    const S = this.g.s, calm = this.settings.reducedMotion;
+    const slip = (k: 'a' | 'b') => {
+      const it = v[k], id = 'vb-' + k;
+      const what = it.item === 'train' ? t('vote.train') : `${cap(t('inv.' + it.item))} ×${num(it.n)}`;
+      return `<button class="ballot" type="button" data-v="${k}" aria-labelledby="${id}-k ${id}-i" aria-describedby="${id}-d"${k === 'a' ? ' data-focus' : ''}><span class="paper">
+        <span class="bh">${t('vote.title')} ${esc(S.town)}</span>
+        <span class="bk" id="${id}-k">${t('vote.slip', { k: k.toUpperCase() })}</span>
+        <span class="bi">${ICON[PIECE_ICON[it.item]]}</span>
+        <b class="bn" id="${id}-i">${what}</b>
+        <span class="bd" id="${id}-d">${t('vote.d.' + it.item)}</span>
+        <span class="stamp" aria-hidden="true">${t('vote.stamp')}</span>
+      </span></button>`;
+    };
+    this.openDialog(`
+      <h2>${t('vote.title')}</h2>
+      <p class="lead">${t('vote.lead', { n: v.day, road: v.base })}</p>
+      <div class="ballots">${slip('a')}${slip('b')}</div>`, (root) => {
+      let cast = false;
+      for (const b of root.querySelectorAll<HTMLButtonElement>('.ballot')) {
+        b.addEventListener('click', () => {
+          if (cast) return;
+          cast = true;
+          const pick = b.dataset.v as 'a' | 'b';
+          root.classList.add('cast');
+          b.classList.add('stamped');
+          for (const o of root.querySelectorAll('.ballot')) o.setAttribute('aria-disabled', 'true');
+          // the stamp lands with its sound; the meeting's own stamp sound is then left out
+          const done = () => {
+            this.hush = calm ? null : 'stamp';
+            const ok = this.g.vote(pick);
+            this.hush = null;
+            if (root.isConnected) this.closeDialog();
+            if (!ok) return;
+            this.toast(this.votedText(v[pick].item, v[pick].n), 4500);
+            this.hasProgress = true;
+            this.save();
+          };
+          if (calm) { done(); return; }
+          setTimeout(() => this.audio.sfx('stamp'), STAMP_HIT_MS);
+          setTimeout(done, STAMP_MS);
+        });
+      }
+    }, { fixed: true });
+  }
+
+  /** The Dorfchronik at the end of the year (or of a Herausforderung): hearts, stars, the seasons and the days worth telling. */
+  private openChronicle(): void {
+    const g = this.g, S = g.s, yr = S.yr!, early = yr.early, hearts = S.trips, stars = yearStars(S);
+    const days = yr.chron.filter((c) => c.day <= YEAR.days);
+    const seasons = [0, 1, 2, 3].map((s) => days.reduce((a, c) => a + (Math.floor((c.day - 1) / SEASON_DAYS) === s ? c.hearts : 0), 0));
+    const told = chronicleHighlights(S, CHRON_LINES).map((h) => {
+      const d = h.d, html = h.k === 'quarter' ? t('chron.q', { d, quarter: tt('q.' + h.q) })
+        : h.k === 'dest' ? t('chron.dest', { d, shop: afterColon(tt('the.' + h.t, { count: 1 })) })
+          : h.k === 'rest' ? t('chron.rest', { d, at: tt('at.' + h.t) })
+            : t('chron.pick', { d, item: h.item === 'train' ? tt('chron.kit') : tt('inv.' + h.item) });
+      return `<li class="${h.k}">${html}</li>`;
+    });
+    // an earlier year on this map that did better (this one was noted as the year ended)
+    const best = early ? 0 : readRecords()[this.recordKey()] ?? 0;
+    // the year's badges, given as it ended
+    const badges = ACHIEVEMENTS.filter((a) => a.year && S.achievements[a.id]).map((a) => tt('ach.' + a.id));
+    this.openDialog(`
+      <h2>${t('chron.title', { town: S.town })}</h2>
+      <p class="lead">${early ? t('chron.early', { n: g.dayN() }) : t('chron.lead')}</p>
+      <div class="chero">
+        <span class="cheart" aria-hidden="true">${ICON.heart}</span>
+        <div><b>${t('chron.hearts', { count: hearts })}</b>
+          <p class="stars cstars">${[0, 1, 2].map((q) => `<span class="${q < stars ? 'on' : ''}" aria-hidden="true">${ICON.star}</span>`).join('')}<em>${t('chron.stars', { n: stars })}</em></p>
+          <span>${t('chron.rests', { count: yr.rests })}</span>
+          ${best > hearts ? `<span class="small">${t('chron.best', { n: num(best) })}</span>` : ''}
+          ${badges.length ? `<span class="small">${t('chron.badges', { list: list(badges) })}</span>` : ''}</div>
+      </div>
+      <ul class="cseasons">${seasons.map((n, s) => `<li class="s${s}"><span class="sr">${t('chron.season', { season: tt('season.' + s), count: n })}</span><span aria-hidden="true">${t('season.' + s)}</span><b aria-hidden="true">${ICON.heart}${num(n)}</b></li>`).join('')}</ul>
+      ${told.length ? `<h3 class="ctitle">${t('chron.days')}</h3><ol class="ctime">${told.join('')}</ol>` : ''}
+      <div class="btns"><button class="btn primary" type="button" data-primary data-focus data-a="go">${t(early ? 'chron.soft' : 'chron.continue')}</button><button class="btn" type="button" data-a="new">${t('chron.new')}</button></div>`, (root) => {
+      root.querySelector('[data-a=go]')!.addEventListener('click', () => {
+        g.continueYear(early);
+        this.hasProgress = true;
+        this.save();
+        this.closeDialog();
+      });
+      root.querySelector('[data-a=new]')!.addEventListener('click', () => this.openNewGame('year'));
+    }, { fixed: true });
   }
 
   /** Copies text: the clipboard API first, then the old way. True only if it really worked. */
