@@ -363,7 +363,7 @@ test('embeds: the host keeps the settings; without a host the menu says nothing 
   await expect(f.locator('dialog[open] .warnbox')).toHaveCount(0);
   const frame = page.frames().find((x) => x.url().endsWith('/game.html'))!;
   const snap = await frame.evaluate(() => (window as any).__snap());
-  expect(snap.v).toBe(3);
+  expect(snap.v).toBe(4);
   expect(snap.settings).toMatchObject({ lang: 'en', muted: true });
 
   await page.unroute('http://embed.test/**');

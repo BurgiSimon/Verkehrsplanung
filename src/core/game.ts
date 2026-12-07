@@ -1,8 +1,8 @@
 import { checkAchievements } from './achievements';
 import {
   BuildingType, COST, DAY, DELIVERY_AMOUNT, DX, DY, FAMILY_NAMES, HOUR, HOUSE_COLORS, KIND, LEVELS, LEVEL_BONUS,
-  LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, MOOD_GROWTH, OPP, ROAD, SEASON_DAYS, SERVICES, SERVICE_TYPES, START_MONEY, STOP, T, TER,
-  TOWN_NAMES, UNLOCK, UPGRADE_COST, VEHICLES, VMAX, WORK, houseCap, tripsForLevel,
+  LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, MOOD_GROWTH, OPP, QUARTER_COLORS, ROAD, SEASON_DAYS, SERVICES, SERVICE_TYPES, START_MONEY, STOP, T, TER,
+  TOWN_NAMES, UNLOCK, UPGRADE_COST, VEHICLES, VMAX, WORK, YEAR, houseCap, tripsForLevel,
   type MapSize, type MapType, type Mode, type Purpose, type ServiceType, type Tool, type VehicleKind,
 } from './constants';
 import {
@@ -18,11 +18,12 @@ import { plan, planFrom, type Plan } from './routing';
 import { railNetChanged, regioRuns, stepRail } from './rail';
 import { netChanged, step, unOcc, type Hold } from './traffic';
 import { removeStopFromLines, syncLines } from './transit';
-import type { Building, DayStat, GameEvent, GameState, Line, Pax, Stats, TodayStat, Train, Vehicle } from './types';
+import type { Building, DayStat, GameEvent, GameMode, GameState, Line, Pax, Stats, TodayStat, Train, Vehicle } from './types';
+import { createYearState } from './year';
 
 export { capOf, emptyStats, isDest, isOpen, isShop, jobsOf, makeBuilding, sellsGoods, stockMax };
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 /** Highest level; saves are clamped to it as well. */
 export const MAX_LEVEL = 999;
 
@@ -92,6 +93,12 @@ export class Game {
   /** Visitors arriving by road. */
   visT = 20;
   extPlan: ExtTrip[] = [];
+  /** Year mode: the order (destination id) that travellers set off now will fill, -1 for none. */
+  pinTag = -1;
+  /** Year mode: impatience never rises (end-to-end tests). */
+  noPatience = false;
+  /** Land part per tile (4-neighbour, not water or rock), -1 on water and rock. Derived. */
+  land: Int32Array = new Int32Array(0);
   private hAcc = 0;
   private secAcc = 0;
   private listeners: Listener[] = [];
@@ -111,6 +118,7 @@ export class Game {
     this.bld = new Int16Array(N).fill(-1);
     this.heat = new Float32Array(N);
     this.heatAcc = new Float32Array(N);
+    this.land = this.landParts();
     this.s.b.forEach((b, k) => { b.id = k; this.bld[this.I(b.x, b.y)] = k; });
     this.cars = [];
     this.pax = [];
@@ -123,12 +131,14 @@ export class Game {
     this.cl.clear();
     this.blk.clear();
     this.walkCache.clear();
-    for (const b of this.s.b) { b.vis = 0; b.queue = []; b.out = 0; b.carsOut = 0; b.leis = 0; b.car = null; b.staff = 0; }
+    for (const b of this.s.b) { b.vis = 0; b.queue = []; b.out = 0; b.carsOut = 0; b.leis = 0; b.car = null; b.staff = 0; b.claims = 0; }
     this.applyEvents();
     this.updateDoors();
     this.lastDay = this.dayN();
     this.lastSeason = this.season();
     this.restoreToday();
+    // older saves can hold homes without a household
+    for (const b of this.s.b) if (b.t === 'house' && b.pop <= 0) this.household(b);
     this.assignJobs();
     this.newDay(true);
     syncLines(this);
@@ -141,6 +151,37 @@ export class Game {
     // saved in the second after midnight: the day change still has to record that day
     if (td.day === day - 1 && td.day >= 1 && (!last || last.day < td.day)) { this.lastDay = td.day; return; }
     S.stats.today = { day, trips: 0, time: 0, deliveries: 0, modes: emptyModes(), visitors: 0 };
+  }
+
+  /** Parts of the land connected without crossing water or rock (ids per tile, -1 on water and rock). */
+  private landParts(): Int32Array {
+    const S = this.s, part = new Int32Array(S.cols * S.rows).fill(-1), q: number[] = [];
+    const land = (i: number) => S.ter[i] !== TER.WATER && S.ter[i] !== TER.ROCK;
+    let n = 0;
+    for (let i = 0; i < part.length; i++) {
+      if (!land(i) || part[i] >= 0) continue;
+      part[i] = n;
+      q.push(i);
+      while (q.length) {
+        const u = q.pop()!;
+        for (let d = 0; d < 4; d++) {
+          const v = this.nb(u, d);
+          if (v >= 0 && part[v] < 0 && land(v)) { part[v] = n; q.push(v); }
+        }
+      }
+      n++;
+    }
+    return part;
+  }
+
+  /** The Dorfjahr is played. */
+  get year(): boolean { return this.s.mode === 'year'; }
+
+  /** All income goes through here: the Dorfjahr has no money. */
+  earn(n: number): void {
+    if (this.s.mode === 'year') return;
+    this.s.money += n;
+    this.s.earned += n;
   }
 
   // ---------------------------------------------------------------- events
@@ -1034,7 +1075,7 @@ export class Game {
       s: 0, v: 0, lim: 0, reqT: -1, pendT: 0, grant: -1, gein: -1, geout: -1, claim: -1, cein: -1, ceout: -1, ghost: 0, stuck: 0, detourT: -99, red: false,
       hold: false, tt: 0, ideal: (p.route.length * T) / VMAX + 1, t: 0, paid: false, qd: false, in: false, wk,
       color: kind === 'truck' ? '#f4f1e8' : ext ? pick(HOUSE_COLORS, this.rand) : home.c, style: Math.floor(hash(this.vid, 5) * 4), brake: false,
-      x: home.x * T + T / 2, y: home.y * T + T / 2, ang: 0, dead: false,
+      x: home.x * T + T / 2, y: home.y * T + T / 2, ang: 0, dead: false, pin: kind === 'car' ? this.pinTag : -1,
       line: -1, ci: 0, dwell: 0, stopS: -1, pax: [],
     };
     if (kind === 'car' && !ext) {
@@ -1106,8 +1147,7 @@ export class Game {
       S.stats.deliveries++;
       S.stats.today.deliveries++;
       const pay = S.sandbox ? 0 : 6;
-      S.money += pay;
-      S.earned += pay;
+      this.earn(pay);
       this.emit({ type: 'coin', x: b.x * T + T / 2, y: b.y * T + 2, pay });
       this.emit({ type: 'sfx', name: 'delivery' });
       return;
@@ -1135,8 +1175,7 @@ export class Game {
       S.stats.visitors++;
       S.stats.today.visitors++;
       const pay = S.sandbox || !paid ? 0 : 6;
-      S.money += pay;
-      S.earned += pay;
+      this.earn(pay);
       if (pay) this.emit({ type: 'coin', x: at.x * T + T / 2, y: at.y * T + 2, pay });
     }
   }
@@ -1164,8 +1203,7 @@ export class Game {
     S.mood += (sat * 100 - S.mood) * 0.07;
     b.hap = Math.max(0, Math.min(100, b.hap + (sat * 100 + this.envBonus(b) - b.hap) * 0.25));
     const pay = S.sandbox || !paid ? 0 : Math.round(3 + (4 * S.mood) / 100) + fare;
-    S.money += pay;
-    S.earned += pay;
+    this.earn(pay);
     S.stats.today.trips++;
     S.stats.today.time += tt;
     S.stats.today.modes[mode]++;
@@ -1254,7 +1292,7 @@ export class Game {
     }
     const b = t ? this.placeBuilding(t) : null;
     const w = work ? this.placeBuilding('work') : null;
-    if (!S.sandbox) { S.money += LEVEL_BONUS; S.earned += LEVEL_BONUS; }
+    if (!S.sandbox) this.earn(LEVEL_BONUS);
     for (const nb of [b, w]) {
       if (nb) for (let k = 0; k < 8; k++) this.emit({ type: 'heart', x: nb.x * T + T / 2 + (this.rand() - 0.5) * 30, y: nb.y * T + T / 2 + (this.rand() - 0.5) * 20, pay: 0 });
     }
@@ -1572,11 +1610,15 @@ export interface NewGameOptions {
   seed?: number;
   mapType: MapType;
   size: MapSize;
-  sandbox: boolean;
+  /** Without `mode`: sandbox (true) or the classic game (false). */
+  sandbox?: boolean;
   town?: string;
   portrait: boolean;
   /** false: a map without the regional railway (tests of road traffic alone). */
   rail?: boolean;
+  mode?: GameMode;
+  /** Year mode: Herausforderung, the first Ruhetag ends the year. */
+  hard?: boolean;
 }
 
 export function createGame(o: NewGameOptions): Game {
@@ -1585,6 +1627,7 @@ export function createGame(o: NewGameOptions): Game {
   const r = rng(seed);
   const m = generateMap(seed, o.mapType, o.size, o.portrait);
   const N = m.cols * m.rows;
+  const mode: GameMode = o.mode ?? (o.sandbox ? 'sandbox' : 'cozy'), sandbox = mode === 'sandbox';
   if (o.rail === false) { m.rail.fill(0); m.rconn.fill(0); m.portals = []; }
   const state: GameState = {
     v: SAVE_VERSION, cols: m.cols, rows: m.rows, seed, town: o.town?.trim().slice(0, 28) || pick(TOWN_NAMES, r),
@@ -1592,8 +1635,9 @@ export function createGame(o: NewGameOptions): Game {
     road: new Uint8Array(N), conn: new Uint8Array(N), kind: new Uint8Array(N),
     lightA: new Uint8Array(N), lightB: new Uint8Array(N),
     rail: m.rail, rconn: m.rconn, rmain: m.rail.slice(), stop: new Uint8Array(N), portals: m.portals, lines: [],
-    b: [], money: o.sandbox ? 0 : START_MONEY, earned: 0, trips: 0, level: 1, mood: 72, time: (DAY * 1.5) / 24,
-    sandbox: o.sandbox, hT: 14, stats: emptyStats(), achievements: {}, tutorial: o.sandbox ? -1 : 0, freeRoads: [],
+    b: [], money: mode === 'cozy' ? START_MONEY : 0, earned: 0, trips: 0, level: 1, mood: 72, time: (DAY * 1.5) / 24,
+    mode, sandbox, yr: mode === 'year' ? createYearState(!!o.hard) : null,
+    hT: 14, stats: emptyStats(), achievements: {}, tutorial: sandbox ? -1 : 0, freeRoads: [],
     mission: null, quests: [], questN: 0, events: [],
   };
   const g = new Game(state, rng(seed * 31 + 5));
@@ -1622,5 +1666,14 @@ export function createGame(o: NewGameOptions): Game {
   g.placeBuilding('house', true);
   for (const b of state.b) b.wt = 0.4 + g.rand() * 2.5;
   g.updateDoors();
+  if (state.yr) {
+    // the start village is the first quarter: its homes order from the bakery
+    state.yr.bounds = [0, 0, state.cols - 1, state.rows - 1];
+    for (const h of g.houses()) { h.q = 0; h.c = QUARTER_COLORS[0]; }
+    if (bk) {
+      Object.assign(bk, { q: 0, slots: YEAR.slots.base, born: state.time, acc: YEAR.pin.firstAcc });
+      state.yr.quarters.push({ k: 0, ax: bk.x, ay: bk.y, born: 1 });
+    }
+  }
   return g;
 }

@@ -3,11 +3,11 @@ import { expect, test, type Page } from '@playwright/test';
 /** Phones and tablets: layout from 320 px up, the inspector sheet, touch gestures and hints. */
 test.use({ locale: 'de-CH' });
 
-async function start(page: Page): Promise<string[]> {
+async function start(page: Page, hash = '#e2e'): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('/#e2e');
+  await page.goto('/' + hash);
   await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
   await page.getByRole('button', { name: 'Los geht’s' }).click();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
@@ -416,7 +416,8 @@ test('a selected junction is moved out from under the inspector', async ({ page,
 
 test('cars can be tapped on touch screens', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'touch');
-  const errors = await start(page);
+  // a fixed village: in some random ones no car drives on a plain road tile in view
+  const errors = await start(page, '#e2e&mode=cozy&seed=11');
   await freePlay(page);
   // connect every home to the road network, then let the village run until a car is on the road
   await page.evaluate(() => {

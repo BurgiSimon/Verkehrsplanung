@@ -101,8 +101,7 @@ export function checkQuests(g: Game): void {
   if (S.sandbox || !S.quests.length) return;
   for (const q of S.quests.slice()) {
     if (questProgress(g, q) < q.target) continue;
-    S.money += q.reward;
-    S.earned += q.reward;
+    g.earn(q.reward);
     S.stats.quests++;
     S.quests = S.quests.filter((x) => x !== q);
     g.emit({ type: 'quest', q, done: true });

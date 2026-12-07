@@ -1,11 +1,15 @@
 import {
-  BUS, KIND, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, LINE_COLORS, MAP_SIZES, MAX_HOUSES, SERVICES, SERVICE_TYPES, STOCK_MAX, STOCK_START, STOP, TER,
+  BUS, INV_KEYS, KIND, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, LINE_COLORS, MAP_SIZES, MAX_HOUSES, SERVICES, SERVICE_TYPES, STOCK_MAX, STOCK_START, STOP, TER,
   TRAIN, WORK, tripsForLevel,
-  type BuildingType, type MapSize, type MapType, type Mode,
+  type BuildingType, type MapSize, type MapType, type Mode, type ServiceType,
 } from './constants';
 import { MAX_LEVEL, SAVE_VERSION, emptyStats, makeBuilding } from './game';
 import { emptyModes, sellsGoods } from './buildings';
-import type { Building, EventKind, GameEventState, GameState, Line, MissionState, ModeCount, Quest, QuestKind, Stats } from './types';
+import type {
+  Building, ChronDay, EventKind, GameEventState, GameMode, GameState, Inv, InvKey, Line, MissionState, ModeCount, Quest, QuestKind,
+  Quarter, Stats, VoteItem, VoteState, YearState,
+} from './types';
+import { emptyChronDay, emptyInv } from './year';
 
 export const SAVE_KEY = 'kreiselglueck:save:v2';
 export const LEGACY_KEY = 'kreiselglueck-v1';
@@ -17,6 +21,9 @@ const MODES: Mode[] = ['car', 'walk', 'bus', 'train'];
 const QUEST_KINDS: QuestKind[] = ['transit', 'walk', 'avg', 'park', 'connect', 'trips', 'visitors', 'noGhost'];
 const EVENT_KINDS: EventKind[] = ['roadwork', 'snow', 'festival'];
 const MAP_TYPES: MapType[] = ['river', 'lake', 'alps'];
+const GAME_MODES: GameMode[] = ['cozy', 'year', 'sandbox'];
+/** Brand colour of the post office up to save version 3: too close to Post yellow, so such saves get the new one. */
+const OLD_POST = '#e9b81f';
 
 export class SaveError extends Error {}
 
@@ -42,8 +49,12 @@ const num = (v: unknown, lo: number, hi: number, fallback?: number): number => {
 };
 const str = (v: unknown, max: number, fallback = ''): string => (typeof v === 'string' ? v.slice(0, max) : fallback);
 const color = (v: unknown, fallback: string): string => (typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v) ? v : fallback);
+const int = (v: unknown, lo: number, hi: number, fallback: number): number => Math.round(num(v, lo, hi, fallback));
+const isInv = (v: unknown): v is InvKey => INV_KEYS.includes(v as InvKey);
+const round3 = (v: number): number => Math.round(v * 1000) / 1000;
 
 export function serialize(s: GameState): Record<string, unknown> {
+  const year = s.mode === 'year';
   return {
     v: SAVE_VERSION, cols: s.cols, rows: s.rows, seed: s.seed, town: s.town, mapType: s.mapType, size: s.size,
     start: s.start, ter: toB64(s.ter), road: toB64(s.road), conn: toB64(s.conn), kind: toB64(s.kind),
@@ -52,8 +63,10 @@ export function serialize(s: GameState): Record<string, unknown> {
     b: s.b.map((b) => ({
       x: b.x, y: b.y, t: b.t, c: b.c, n: b.n, door: b.door, stock: b.stock, visits: b.visits, deliveries: b.deliveries, log: b.log,
       lvl: b.lvl, pop: b.pop, cars: b.cars, hap: Math.round(b.hap), jobs: b.jobs, grow: b.grow,
+      ...(year ? { q: b.q, pins: b.pins, acc: round3(b.acc), pat: round3(b.pat), slots: b.slots, born: b.born, calm: b.calm, rests: b.rests } : {}),
     })),
-    money: s.money, earned: s.earned, trips: s.trips, level: s.level, mood: s.mood, time: s.time, sandbox: s.sandbox,
+    money: s.money, earned: s.earned, trips: s.trips, level: s.level, mood: s.mood, time: s.time, mode: s.mode, sandbox: s.sandbox,
+    yr: s.yr,
     hT: s.hT, stats: s.stats, achievements: s.achievements, tutorial: s.tutorial, freeRoads: s.freeRoads,
     mission: s.mission, quests: s.quests, questN: s.questN, events: s.events,
   };
@@ -112,7 +125,11 @@ export function deserialize(raw: unknown): GameState {
   const legacy = o.v === 1;
   /** Version 2: 1.x saves without railways, transit and households. */
   const v2 = o.v === 2;
-  if (!legacy && !v2 && o.v !== SAVE_VERSION) throw new SaveError('version');
+  if (!legacy && !v2 && o.v !== 3 && o.v !== SAVE_VERSION) throw new SaveError('version');
+  // version 4 names the mode; older saves only know sandbox or not
+  const mode: GameMode = o.v === SAVE_VERSION && GAME_MODES.includes(o.mode as GameMode) ? (o.mode as GameMode) : o.sandbox === true ? 'sandbox' : 'cozy';
+  const year = mode === 'year';
+  if (year && (!o.yr || typeof o.yr !== 'object')) throw new SaveError('year');
 
   const arr = (k: string): Uint8Array => {
     if (legacy) {
@@ -180,16 +197,17 @@ export function deserialize(raw: unknown): GameState {
   }
 
   // a level never runs ahead of the hearts, and the hearts never ahead of the level:
-  // otherwise the first trip would trigger thousands of level-ups at once
+  // otherwise the first trip would trigger thousands of level-ups at once (in the Dorfjahr
+  // the calendar brings the levels and the hearts are the score)
   const level = num(o.level, 1, MAX_LEVEL, 1) | 0;
   const tripsIn = num(o.trips, 0, 1e9, 0) | 0;
-  const trips = level >= MAX_LEVEL ? tripsIn : Math.min(tripsIn, tripsForLevel(level + 1) - 1);
+  const trips = level >= MAX_LEVEL || year ? tripsIn : Math.min(tripsIn, tripsForLevel(level + 1) - 1);
 
   if (!Array.isArray(o.b)) throw new SaveError('buildings');
   const seen = new Set<number>();
   const b: Building[] = [];
   // the game itself never makes more: one entrance, MAX_HOUSES homes, about one shop or workplace per level
-  const cap = { house: MAX_HOUSES.L, gate: 1, shop: level + 2 };
+  const cap = { house: MAX_HOUSES.L, gate: 1, shop: level + (year ? 4 : 2) };
   let nHouse = 0, nGate = 0, nShop = 0;
   for (const q of o.b) {
     if (!q || typeof q !== 'object') continue;
@@ -210,7 +228,8 @@ export function deserialize(raw: unknown): GameState {
     rconn[i] = 0;
     stop[i] = 0;
     const fallback = t === 'house' ? '#d9503f' : t === 'gate' ? '#2f6fb5' : t === 'work' ? WORK.color : SERVICES[t].color;
-    const nb = makeBuilding(b.length, x, y, t, color(r.c, fallback), str(r.n, 24));
+    const c = color(r.c, fallback);
+    const nb = makeBuilding(b.length, x, y, t, o.v !== SAVE_VERSION && t === 'post' && c.toLowerCase() === OLD_POST ? SERVICES.post.color : c, str(r.n, 24));
     nb.door = num(r.door, -1, 3, -1) | 0;
     nb.lvl = num(r.lvl, 0, 2, 0) | 0;
     nb.stock = legacy ? (sellsGoods(t) ? STOCK_START : 0) : num(r.stock, 0, STOCK_MAX + 16, 0);
@@ -221,6 +240,16 @@ export function deserialize(raw: unknown): GameState {
       nb.hap = num(r.hap, 0, 100, 70);
       nb.grow = num(r.grow, 0, 100, 0) | 0;
       nb.jobs = Array.isArray(r.jobs) ? r.jobs.slice(0, 4).map((j) => (Number.isInteger(j) ? Math.max(-2, Math.min(9999, j as number)) : -1)) : [];
+    }
+    if (year) {
+      nb.q = int(r.q, -1, 5, -1);
+      nb.pins = int(r.pins, 0, 20, 0);
+      nb.acc = num(r.acc, 0, 1, 0);
+      nb.pat = num(r.pat, 0, 1, 0);
+      nb.slots = int(r.slots, 0, 8, 0);
+      nb.born = num(r.born, 0, 1e9, 0);
+      nb.calm = num(r.calm, 0, 1e9, 0);
+      nb.rests = int(r.rests, 0, 1e6, 0);
     }
     nb.visits = num(r.visits, 0, 1e9, 0);
     nb.deliveries = num(r.deliveries, 0, 1e9, 0);
@@ -264,11 +293,75 @@ export function deserialize(raw: unknown): GameState {
     ter, road, conn, kind, lightA, lightB, b,
     money: num(o.money, -1e9, 1e9, 0), earned: num(o.earned, 0, 1e9, 0), trips,
     level, mood: num(o.mood, 0, 100, 70), time: num(o.time, 0, 1e9, 0),
-    sandbox: o.sandbox === true, hT: num(o.hT, 0, 100, 10), stats: readStats(o.stats), achievements,
+    mode, sandbox: mode === 'sandbox', yr: year ? readYear(o.yr as Record<string, unknown>, cols, rows) : null,
+    hT: num(o.hT, 0, 100, 10), stats: readStats(o.stats), achievements,
     tutorial: legacy ? -1 : num(o.tutorial, -1, 50, -1) | 0, freeRoads,
     rail, rconn, rmain, stop, portals, lines,
     mission: readMission(o.mission), quests: readQuests(o.quests, b.length), questN: num(o.questN, 0, 1e6, 0) | 0,
     events: readEvents(o.events, N, b.length),
+  };
+}
+
+/** Year state of a save, every value checked and clamped to what the game can make. */
+function readYear(r: Record<string, unknown>, cols: number, rows: number): YearState {
+  const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
+  const tileX = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < cols;
+  const tileY = (v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < rows;
+  const invIn = obj(r.inv) ?? {};
+  const inv = emptyInv();
+  for (const k of INV_KEYS) inv[k] = int(invIn[k], 0, 9999, 0);
+
+  const quarters: Quarter[] = [];
+  for (const q of Array.isArray(r.quarters) ? r.quarters : []) {
+    const x = obj(q);
+    if (!x || quarters.length >= 6 || !Number.isInteger(x.k) || (x.k as number) < 0 || (x.k as number) > 5) continue;
+    if (quarters.some((z) => z.k === x.k) || !tileX(x.ax) || !tileY(x.ay)) continue;
+    quarters.push({ k: x.k as number, ax: x.ax as number, ay: x.ay as number, born: int(x.born, 1, MAX_LEVEL, 1) });
+  }
+
+  let bounds: YearState['bounds'] = [0, 0, cols - 1, rows - 1];
+  if (Array.isArray(r.bounds) && r.bounds.length === 4 && r.bounds.every((v) => typeof v === 'number' && Number.isFinite(v))) {
+    const [x0, y0, x1, y1] = r.bounds.map((v, k) => int(v, 0, (k % 2 ? rows : cols) - 1, 0));
+    if (x0 <= x1 && y0 <= y1) bounds = [x0, y0, x1, y1];
+  }
+
+  const item = (v: unknown): VoteItem | null => {
+    const x = obj(v);
+    if (!x || !isInv(x.item) || typeof x.n !== 'number' || !Number.isFinite(x.n)) return null;
+    const out: VoteItem = { item: x.item, n: int(x.n, 1, 99, 1) };
+    const plus = obj(x.plus);
+    if (plus) out.plus = Object.fromEntries(Object.entries(plus).filter(([k]) => isInv(k)).map(([k, n]) => [k, int(n, 0, 9999, 0)])) as Partial<Inv>;
+    return out;
+  };
+  const v = obj(r.vote), a = item(v?.a), b = item(v?.b);
+  const vote: VoteState | null = v && a && b
+    ? { day: int(v.day, 1, 1e6, 1), a, b, base: int(v.base, 0, 9999, 0), at: num(v.at, 0, 1e9, 0) }
+    : null;
+
+  const st = obj(r.stake);
+  const stake = st && tileX(st.x) && tileY(st.y) && SERVICE_TYPES.includes(st.t as ServiceType) && Number.isInteger(st.q) && (st.q as number) >= 0 && (st.q as number) <= 5
+    ? { x: st.x as number, y: st.y as number, t: st.t as ServiceType, q: st.q as number, at: num(st.at, 0, 1e9, 0) }
+    : null;
+
+  return {
+    hard: r.hard === true, inv, quarters, bounds, vote, votes: int(r.votes, 0, 1e6, 0),
+    offered: Array.isArray(r.offered) ? r.offered.filter(isInv) : [],
+    needCross: r.needCross === 'bridge' || r.needCross === 'tunnel' ? r.needCross : '',
+    stake, rests: int(r.rests, 0, 1e6, 0), lost: int(r.lost, 0, 1e6, 0),
+    ended: r.ended === true, early: r.early === true, cont: r.cont === true,
+    chron: (Array.isArray(r.chron) ? r.chron.slice(0, 500) : []).map(obj).filter((x) => !!x).map(readChronDay),
+    today: readChronDay(obj(r.today) ?? {}),
+    hT: num(r.hT, 0, 60, 0),
+  };
+}
+
+/** A chronicle day with sane numbers. */
+function readChronDay(x: Record<string, unknown>): ChronDay {
+  const ids = (v: unknown) => (Array.isArray(v) ? v.slice(0, 64).filter((i): i is number => Number.isInteger(i) && i >= 0 && i < 1e6) : []);
+  return {
+    ...emptyChronDay(int(x.day, 1, 1e6, 1)),
+    hearts: int(x.hearts, 0, 1e6, 0), rests: int(x.rests, 0, 1e6, 0), restAt: ids(x.restAt), dest: ids(x.dest),
+    q: int(x.q, -1, 5, -1), pick: isInv(x.pick) ? x.pick : '', jam: num(x.jam, 0, 1e6, 0),
   };
 }
 

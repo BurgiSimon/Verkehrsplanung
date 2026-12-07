@@ -171,7 +171,7 @@ function newPax(g: Game, home: Building, dest: Building, serv: Purpose, ext: 0 |
     id: ++paxId, home, dest, serv, ext, ph: 'out', st: 'walk', mode, legs, li: 0, pts: [], cum: [], s: 0,
     x: home.x * T + T / 2, y: home.y * T + T / 2, stop: -1, to: -1, line: -1, veh: null, t: 0, tt: 0, ideal,
     paid: false, in: false, qd: false, wk, fare: 0, dead: false,
-    color: ext ? pick(HOUSE_COLORS, g.rand) : home.c,
+    color: ext ? pick(HOUSE_COLORS, g.rand) : home.c, pin: g.pinTag,
   };
 }
 
@@ -498,7 +498,7 @@ export function enterDest(g: Game, w: Visitor): void {
     }
     w.paid = true;
     w.t = w.ext ? Math.max(8, (WORK.end[0] + g.rand() * (WORK.end[1] - WORK.end[0]) - g.hour()) * HOUR) : g.workStay(w.home, w.wk);
-    if (!S.sandbox) { S.money += 2; S.earned += 2; }
+    if (!S.sandbox) g.earn(2);
     if (pax) w.st = 'stay';
     return;
   }

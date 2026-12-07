@@ -1,4 +1,4 @@
-import type { BuildingType, MapSize, MapType, Mode, Purpose, VehicleKind } from './constants';
+import type { BuildingType, MapSize, MapType, Mode, Purpose, ServiceType, VehicleKind } from './constants';
 import type { LanePath, Pt } from './geometry';
 
 export interface TripLog {
@@ -12,6 +12,12 @@ export interface TripLog {
 }
 
 export type { Mode };
+
+/** cozy: the classic game («Gemütlich»); year: the twelve-day Dorfjahr; sandbox: free building. */
+export type GameMode = 'cozy' | 'year' | 'sandbox';
+/** Pieces the Werkhof hands out in year mode. */
+export type InvKey = 'road' | 'main' | 'bridge' | 'tunnel' | 'kreisel' | 'ampel' | 'park' | 'bus' | 'rail' | 'station' | 'train' | 'ausbau';
+export type Inv = Record<InvKey, number>;
 
 /** One worker's commute today. */
 export interface Commute {
@@ -79,6 +85,25 @@ export interface Building {
   noPark: number;
   /** Workers at the workplace right now. */
   staff: number;
+  // ---- year mode (persisted in year saves only) ----
+  /** Quarter of a house or destination, -1 for none. */
+  q: number;
+  /** Destinations: open orders (slips) on the board. */
+  pins: number;
+  /** Destinations: fraction of the next order, 0–1. */
+  acc: number;
+  /** Destinations: impatience (Geduld), 0–1. */
+  pat: number;
+  /** Destinations: orders the board holds before impatience rises. */
+  slots: number;
+  /** Destinations: sim time of opening. */
+  born: number;
+  /** Destinations: sim time until which the Ruhetag lasts. */
+  calm: number;
+  /** Destinations: Ruhetage so far. */
+  rests: number;
+  /** Destinations: orders travellers are on their way to fill (runtime only). */
+  claims: number;
 }
 
 export type ModeCount = Record<Mode, number>;
@@ -180,6 +205,63 @@ export interface GameEventState {
   at: number;
 }
 
+/** A quarter of the year village: its colour index k, its anchor tile and the level it was founded at. */
+export interface Quarter { k: number; ax: number; ay: number; born: number }
+
+/** One ballot slip of a vote: `n` pieces of `item`, plus extra pieces for kits. */
+export interface VoteItem { item: InvKey; n: number; plus?: Partial<Inv> }
+
+/** The open vote (Gemeindeversammlung) of a day: two slips, the base grant and when it opened. */
+export interface VoteState { day: number; a: VoteItem; b: VoteItem; base: number; at: number }
+
+/** One day of the village chronicle. */
+export interface ChronDay {
+  day: number;
+  hearts: number;
+  rests: number;
+  /** Destinations that had a Ruhetag. */
+  restAt: number[];
+  /** Destinations opened. */
+  dest: number[];
+  /** Quarter founded, or -1. */
+  q: number;
+  /** What the vote gave. */
+  pick: InvKey | '';
+  /** Peak congestion heat. */
+  jam: number;
+}
+
+/** Everything the Dorfjahr adds to a game. */
+export interface YearState {
+  /** Herausforderung: the first Ruhetag ends the year. */
+  hard: boolean;
+  /** Pieces ever granted (only grows). */
+  inv: Inv;
+  quarters: Quarter[];
+  /** Playable area, inclusive tiles: x0, y0, x1, y1. */
+  bounds: [number, number, number, number];
+  vote: VoteState | null;
+  votes: number;
+  /** Items offered in votes so far. */
+  offered: InvKey[];
+  /** Piece the next vote must offer in slot A. */
+  needCross: '' | 'bridge' | 'tunnel';
+  /** Baugespann: where the next destination opens. */
+  stake: { x: number; y: number; t: ServiceType; q: number; at: number } | null;
+  rests: number;
+  /** Orders lost to Ruhetage. */
+  lost: number;
+  ended: boolean;
+  /** Ended early (Herausforderung). */
+  early: boolean;
+  /** Played on after the year. */
+  cont: boolean;
+  chron: ChronDay[];
+  today: ChronDay;
+  /** Countdown to the next house. */
+  hT: number;
+}
+
 export interface GameState {
   v: number;
   cols: number;
@@ -213,7 +295,11 @@ export interface GameState {
   level: number;
   mood: number;
   time: number;
+  mode: GameMode;
+  /** Always `mode === 'sandbox'`. */
   sandbox: boolean;
+  /** Year mode state, null in the other modes. */
+  yr: YearState | null;
   /** Countdown to the next house. */
   hT: number;
   stats: Stats;
@@ -293,6 +379,8 @@ export interface Vehicle {
   y: number;
   ang: number;
   dead: boolean;
+  /** Year mode: id of the destination whose order this trip fills, -1 none, -2 filled. */
+  pin: number;
   // ---- buses ----
   /** Line id, or -1. */
   line: number;
@@ -345,6 +433,8 @@ export interface Pax {
   fare: number;
   dead: boolean;
   color: string;
+  /** Year mode: id of the destination whose order this trip fills, -1 none, -2 filled. */
+  pin: number;
 }
 
 /** A tile a train covers (or has reserved ahead): its movement, and the odometer reading when its head enters. */
@@ -391,7 +481,8 @@ export interface Train {
   ang: number;
 }
 
-export type SfxName = 'place' | 'erase' | 'tree' | 'trip' | 'kreisel' | 'level' | 'honk' | 'achievement' | 'delivery' | 'error' | 'click' | 'horn' | 'bell' | 'bus' | 'quest';
+export type SfxName = 'place' | 'erase' | 'tree' | 'trip' | 'kreisel' | 'level' | 'honk' | 'achievement' | 'delivery' | 'error' | 'click' | 'horn' | 'bell' | 'bus' | 'quest'
+  | 'slip' | 'stamp' | 'rest' | 'quarter' | 'stake';
 
 export type GameEvent =
   | { type: 'toast'; key: string; params?: Record<string, string | number>; ms?: number }
@@ -406,4 +497,13 @@ export type GameEvent =
   | { type: 'day'; day: number }
   | { type: 'quest'; q: Quest; done: boolean }
   | { type: 'mission'; done: boolean; stars: number }
-  | { type: 'event'; k: string; at: number; start: boolean };
+  | { type: 'event'; k: string; at: number; start: boolean }
+  | { type: 'pin'; b: number }
+  | { type: 'rest'; b: number; lost: number }
+  | { type: 'stake'; x: number; y: number; t: ServiceType; q: number }
+  | { type: 'quarter'; q: number }
+  | { type: 'vote'; vote: VoteState }
+  | { type: 'voted'; item: InvKey; n: number; auto: boolean }
+  | { type: 'grant'; item: InvKey; n: number; why: 'base' | 'vote' | 'cross' }
+  | { type: 'bounds' }
+  | { type: 'yearEnd'; early: boolean };

@@ -22,6 +22,7 @@ import {
   PREV_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, remove, storeBadges, tryWrite, worthKeeping as villageWorthKeeping, write,
   type Badges,
 } from '../storage';
+import { parseE2E } from './e2e';
 import { ICON, badge, face } from './icons';
 import { cap, esc, getLang, list, money, num, pct, setLang, t, tt, type Lang } from './i18n';
 import { Input, TOOL_KEYS } from './input';
@@ -137,6 +138,8 @@ export class App {
   get dialogOpen(): boolean { return this.dlg.open; }
   /** The menu offers "continue" rather than "let's go". */
   hasProgress = false;
+  /** Options of an end-to-end test run (`#e2e&…`): answer votes in the dialog, let impatience rise. */
+  e2e: { votes: boolean; geduld: boolean } | null = null;
   private unsub: (() => void) | null = null;
   private acc = 0;
   private lastTs = 0;
@@ -233,15 +236,18 @@ export class App {
     // claim first, so an older tab stops saving before this one reads the save
     this.lock.claim();
     this.badges = readBadges();
+    // an end-to-end test that names a mode always starts that fresh game
+    const e2e = parseE2E(location.hash);
+    if (e2e) this.e2e = { votes: e2e.votes, geduld: e2e.geduld };
     let state: GameState | null = null;
     const tryLoad = (raw: unknown) => { try { state = deserialize(raw); } catch { state = null; } };
-    if (hotData && typeof hotData === 'object' && 'v' in (hotData as object)) {
+    if (!e2e?.mode && hotData && typeof hotData === 'object' && 'v' in (hotData as object)) {
       // the host snapshot also carries the settings; the save reader gets the village only
       const game: Record<string, unknown> = { ...(hotData as Record<string, unknown>) };
       delete game.settings;
       tryLoad(game);
     }
-    if (!state) {
+    if (!state && !e2e?.mode) {
       let raw: string | null = null;
       try {
         raw = localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(LEGACY_KEY);
@@ -261,7 +267,11 @@ export class App {
       // a loaded village is continued
       this.hasProgress = true;
     } else {
-      this.setGame(createGame({ mapType: 'river', size: 'S', sandbox: false, portrait: this.portrait() }), false);
+      const g = e2e?.mode
+        ? createGame({ mode: e2e.mode, hard: e2e.hard, seed: e2e.seed, mapType: e2e.map ?? 'river', size: e2e.size ?? 'S', portrait: this.portrait() })
+        : createGame({ mapType: 'river', size: 'S', sandbox: false, portrait: this.portrait() });
+      if (e2e && !e2e.tut) g.s.tutorial = -1;
+      this.setGame(g, false);
       this.hasProgress = false;
     }
     $<HTMLDetailsElement>('goals').open = this.cam.W >= 900 && this.cam.W > this.cam.H;
@@ -285,6 +295,7 @@ export class App {
   setGame(g: Game, warm: boolean): void {
     this.unsub?.();
     this.g = g;
+    g.noPatience = this.e2e?.geduld === false;
     this.r.setGame(g);
     this.r.opts.showGrid = this.settings.grid;
     this.cam.setWorld(g.s.cols * T, g.s.rows * T);

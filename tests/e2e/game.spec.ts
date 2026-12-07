@@ -1,17 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { advance, startGame, tileXY } from './helpers';
 
 test.use({ locale: 'de-CH' });
-
-/** Screen position of a tile centre, via the e2e hook. */
-async function tileXY(page: Page, i: number): Promise<[number, number]> {
-  return page.evaluate((i) => {
-    const app = (window as any).__kg;
-    const cv = document.getElementById('cv')!.getBoundingClientRect();
-    const C = app.g.s.cols;
-    const [x, y] = app.cam.toScreen((i % C) * 32 + 16, Math.floor(i / C) * 32 + 16);
-    return [cv.left + x, cv.top + y] as [number, number];
-  }, i);
-}
 
 async function start(page: Page): Promise<string[]> {
   const errors: string[] = [];
@@ -421,4 +411,32 @@ test('the inspector does not hide what it shows on a desktop screen', async ({ p
   expect(y).toBeLessThan(panel.y + panel.height);
   await expect.poll(async () => (await at())[0], { timeout: 3000 }).toBeLessThan(panel.x - 10);
   expect(errors).toEqual([]);
+});
+
+test.describe('end-to-end hash parameters', () => {
+  test('start a fresh Dorfjahr, even over a saved village', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await startGame(page, '&mode=year&seed=5&map=lake&size=M&tut=0');
+    const state = () => page.evaluate(() => {
+      const S = (window as any).__kg.g.s;
+      return { mode: S.mode, seed: S.seed, map: S.mapType, size: S.size, tutorial: S.tutorial, money: S.money, time: S.time as number };
+    });
+    const s = await state();
+    expect({ ...s, time: 0 }).toEqual({ mode: 'year', seed: 5, map: 'lake', size: 'M', tutorial: -1, money: 0, time: 0 });
+    await expect(page.locator('#tutorial')).toBeHidden();
+    await advance(page, 3);
+    expect((await state()).time).toBeGreaterThan(s.time + 2.9);
+    expect(await page.evaluate(() => localStorage.getItem('kreiselglueck:save:v2'))).toContain('"mode":"year"');
+    // the saved Dorfjahr does not come back: a mode in the hash always founds a new village
+    await page.goto('/?again#e2e&mode=cozy&seed=7');
+    await expect(page.locator('dialog[open] h2')).toBeVisible();
+    expect(await page.evaluate(() => [(window as any).__kg.g.s.mode, (window as any).__kg.g.s.seed])).toEqual(['cozy', 7]);
+    expect(errors).toEqual([]);
+  });
+
+  test('a plain #e2e starts the classic game', async ({ page }) => {
+    await startGame(page);
+    expect(await page.evaluate(() => (window as any).__kg.g.s.mode)).toBe('cozy');
+  });
 });

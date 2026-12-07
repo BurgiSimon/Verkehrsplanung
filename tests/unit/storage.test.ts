@@ -231,6 +231,18 @@ describe('previous village', () => {
     expect(worthKeeping(road.s)).toBe(true);
     expect(worthKeeping(deserialize(JSON.parse(JSON.stringify(serialize(road.s)))))).toBe(true);
   });
+
+  it('a Dorfjahr is once it has a heart or a vote', () => {
+    const year = () => createGame({ mode: 'year', seed: 11, mapType: 'river', size: 'S', portrait: false, hard: true });
+    const g = year();
+    expect(worthKeeping(g.s)).toBe(false);
+    expect(worthKeeping(deserialize(JSON.parse(JSON.stringify(serialize(g.s)))))).toBe(false);
+    g.s.trips = 1;
+    expect(worthKeeping(g.s)).toBe(true);
+    const voted = year();
+    voted.s.yr!.votes = 1;
+    expect(worthKeeping(voted.s)).toBe(true);
+  });
 });
 
 describe('settings', () => {

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { KIND, MAP_SIZES, MAX_HOUSES, TER, tripsForLevel } from '../../src/core/constants';
+import { KIND, MAP_SIZES, MAX_HOUSES, SERVICES, TER, tripsForLevel } from '../../src/core/constants';
 import { Game, MAX_LEVEL, createGame } from '../../src/core/game';
 import { SaveError, deserialize, exportString, importString, serialize } from '../../src/core/save';
+import type { Building, GameState } from '../../src/core/types';
+import { emptyChronDay, emptyInv } from '../../src/core/year';
 import { autoConnect, grid, lay, run, sandbox } from './helpers';
 
 describe('save files', () => {
@@ -47,7 +49,8 @@ describe('save files', () => {
       money: 321, earned: 50, trips: 14, level: 2, mood: 66, time: 500, sandbox: false, hT: 5,
     };
     const s = deserialize(v1);
-    expect(s.v).toBe(3);
+    expect(s.v).toBe(4);
+    expect(s.mode).toBe('cozy');
     expect(s.money).toBe(321);
     expect(s.kind[7 * cols + 5]).toBe(KIND.LIGHT);
     expect(s.lightA[7 * cols + 5]).toBe(9);
@@ -204,5 +207,135 @@ describe('crafted saves', () => {
     const g = new Game(s);
     expect(g.todayStats().trips).toBe(0);
     expect(g.s.stats.today.day).toBe(g.dayN());
+  });
+});
+
+describe('save version 4', () => {
+  const json = (s: GameState): Record<string, unknown> => JSON.parse(JSON.stringify(serialize(s)));
+  const cozy = () => json(createGame({ seed: 4711, mapType: 'river', size: 'S', sandbox: false, portrait: false }).s);
+  const year = () => createGame({ mode: 'year', seed: 4711, mapType: 'river', size: 'S', portrait: false });
+  /** A version 3 save: no mode, no year state. */
+  const v3 = (): Record<string, unknown> => {
+    const raw = cozy();
+    delete raw.mode;
+    delete raw.yr;
+    return { ...raw, v: 3 };
+  };
+  const yearFields = (b: Building) => [b.q, b.pins, b.acc, b.pat, b.slots, b.born, b.calm, b.rests];
+
+  it('round-trips a Dorfjahr', () => {
+    const g = year(), S = g.s, yr = S.yr!;
+    run(g, 20);
+    Object.assign(yr.inv, { road: 42, kreisel: 1, train: 1, rail: 12 });
+    yr.quarters.push({ k: 1, ax: 3, ay: 4, born: 2 });
+    yr.bounds = [2, 1, 20, 12];
+    yr.vote = { day: 2, a: { item: 'kreisel', n: 1 }, b: { item: 'train', n: 1, plus: { rail: 12, station: 2 } }, base: 10, at: 120 };
+    Object.assign(yr, { hard: true, votes: 1, offered: ['kreisel', 'train'], needCross: 'bridge', rests: 2, lost: 3, ended: true, early: true, cont: true, hT: 5.5 });
+    yr.stake = { x: 5, y: 6, t: 'cafe', q: 1, at: 93.3 };
+    yr.chron.push({ day: 1, hearts: 12, rests: 1, restAt: [1], dest: [1], q: 0, pick: '', jam: 1.5 });
+    yr.today = { ...emptyChronDay(2), hearts: 4, pick: 'kreisel' };
+    Object.assign(S.b.find((b) => b.t === 'bakery')!, { pins: 5, acc: 0.25, pat: 0.75, slots: 6, calm: 140, rests: 2 });
+    const s2 = deserialize(json(S));
+    expect([s2.v, s2.mode, s2.sandbox, s2.money]).toEqual([4, 'year', false, 0]);
+    expect(s2.trips).toBe(S.trips);
+    expect(s2.yr).toEqual(yr);
+    expect(s2.b.map(yearFields)).toEqual(S.b.map(yearFields));
+    // Geduld and the order fraction are kept to three decimals
+    S.b[1].acc = 0.123456;
+    expect(deserialize(json(S)).b[1].acc).toBe(0.123);
+  });
+
+  it('writes year fields only for the Dorfjahr', () => {
+    const raw = cozy();
+    expect([raw.mode, raw.yr]).toEqual(['cozy', null]);
+    expect((raw.b as Record<string, unknown>[])[1]).not.toHaveProperty('pins');
+    expect((json(year().s).b as Record<string, unknown>[])[1]).toHaveProperty('pins');
+  });
+
+  it('loads a version 3 save as the classic game or the sandbox', () => {
+    const s = deserialize(v3());
+    expect([s.v, s.mode, s.sandbox, s.yr]).toEqual([4, 'cozy', false, null]);
+    expect(s.b.every((b) => b.q === -1)).toBe(true);
+    const sb = deserialize({ ...v3(), sandbox: true });
+    expect([sb.mode, sb.sandbox]).toEqual(['sandbox', true]);
+    // version 3 knows no modes; version 4 falls back to the sandbox flag for unknown ones
+    expect(deserialize({ ...v3(), mode: 'year' }).mode).toBe('cozy');
+    expect(deserialize({ ...cozy(), mode: 'party', sandbox: true }).mode).toBe('sandbox');
+    expect(deserialize({ ...cozy(), mode: 'sandbox' }).sandbox).toBe(true);
+  });
+
+  it('gives the post office of older saves its new colour', () => {
+    const raw = v3(), b = raw.b as Record<string, unknown>[];
+    const used = new Set(b.map((q) => `${q.x},${q.y}`));
+    let x = 1;
+    while (used.has(`${x},1`)) x++;
+    b.push({ x, y: 1, t: 'post', c: '#E9B81F', n: '' }, { x: x + 1, y: 1, t: 'house', c: '#e9b81f', n: 'Frei' });
+    const s = deserialize(raw);
+    expect(s.b.find((q) => q.t === 'post')!.c).toBe(SERVICES.post.color);
+    expect(s.b.find((q) => q.x === x + 1 && q.y === 1)!.c).toBe('#e9b81f');
+  });
+
+  it('gives homes without a household one when the game loads', () => {
+    const raw = v3();
+    raw.b = (raw.b as Record<string, unknown>[]).map((b) => (b.t === 'house' ? { ...b, pop: 0, cars: 0, jobs: [] } : b));
+    const g = new Game(deserialize(raw));
+    expect(g.houses().length).toBe(3);
+    for (const h of g.houses()) expect(h.pop).toBeGreaterThanOrEqual(1);
+  });
+
+  it('refuses a Dorfjahr without its year state', () => {
+    const raw = json(year().s);
+    expect(() => deserialize({ ...raw, yr: null })).toThrow(SaveError);
+    expect(() => deserialize({ ...raw, yr: 'x' })).toThrow(SaveError);
+    expect(() => deserialize({ ...raw, v: 5 })).toThrow(SaveError);
+  });
+
+  it('keeps the hearts of a Dorfjahr and room for its destinations', () => {
+    const g = year(), raw = json(g.s);
+    const s = deserialize({ ...raw, trips: 500 });
+    expect([s.level, s.trips]).toEqual([1, 500]);
+    expect(deserialize({ ...cozy(), trips: 500 }).trips).toBe(tripsForLevel(2) - 1);
+    // five more destinations next to the bakery of level 1: a Dorfjahr keeps level + 4, the classic game level + 2
+    const free: number[] = [];
+    for (let i = 0; free.length < 5; i++) if (g.bld[i] < 0 && !g.s.rail[i]) free.push(i);
+    const shops = (save: Record<string, unknown>) => {
+      const b = save.b as Record<string, unknown>[];
+      b.push(...free.map((i, k) => ({ x: i % g.s.cols, y: Math.floor(i / g.s.cols), t: ['cafe', 'farm', 'post', 'lib', 'school'][k], c: '#a0634a', n: '' })));
+      return deserialize(save).b.filter((q) => q.t !== 'house' && q.t !== 'gate').length;
+    };
+    expect(shops(raw)).toBe(1 + 4);
+    expect(shops(cozy())).toBe(1 + 2);
+  });
+
+  it('clamps a damaged Dorfjahr', () => {
+    const raw = json(year().s), yr = raw.yr as Record<string, unknown>, cols = raw.cols as number, rows = raw.rows as number;
+    const bad = {
+      ...yr,
+      inv: { road: -5, main: 1e9, bridge: 2.6, nope: 3 },
+      quarters: [{ k: 0, ax: 1, ay: 1, born: 1 }, { k: 0, ax: 2, ay: 2, born: 1 }, { k: 9, ax: 1, ay: 1 }, { k: 2, ax: 999, ay: 1 }, 'x', { k: 3, ax: 4, ay: 5, born: -3 }],
+      bounds: [5, 5, 2, 2],
+      vote: { day: 2, a: { item: 'kreisel', n: 500 }, b: { item: 'nope', n: 1 }, base: 10, at: 0 },
+      offered: ['kreisel', 'x', 7], needCross: 'ferry', stake: { x: 1, y: 1, t: 'casino', q: 1, at: 0 },
+      rests: -1, lost: 1e12, votes: 'many', ended: 'yes', hard: 1,
+      chron: Array.from({ length: 600 }, (_, d) => ({ day: d + 1, hearts: -4, restAt: [1, -1, 'x'], pick: 'nope' })),
+      today: 'x', hT: 999,
+    };
+    const b = raw.b as Record<string, unknown>[];
+    b[1] = { ...b[1], q: 9, pins: 99, acc: 5, pat: -1, slots: 40, born: 'x', calm: Infinity, rests: -2 };
+    const s = deserialize({ ...raw, yr: bad }), y = s.yr!;
+    expect(y.inv).toEqual({ ...emptyInv(), main: 9999, bridge: 3 });
+    expect(y.quarters).toEqual([{ k: 0, ax: 1, ay: 1, born: 1 }, { k: 3, ax: 4, ay: 5, born: 1 }]);
+    expect(y.bounds).toEqual([0, 0, cols - 1, rows - 1]);
+    expect([y.vote, y.offered, y.needCross, y.stake]).toEqual([null, ['kreisel'], '', null]);
+    expect([y.rests, y.lost, y.votes, y.ended, y.hard]).toEqual([0, 1e6, 0, false, false]);
+    expect(y.chron.length).toBe(500);
+    expect(y.chron[0]).toEqual({ ...emptyChronDay(1), restAt: [1] });
+    expect(y.today).toEqual(emptyChronDay(1));
+    expect(y.hT).toBe(60);
+    expect(yearFields(s.b[1])).toEqual([5, 20, 1, 0, 8, 0, 0, 0]);
+    // bounds beyond the map end at its edge; sane slips stay, with their amounts clamped
+    const ok = deserialize({ ...raw, yr: { ...yr, bounds: [-4, 2, 99, 99], vote: { day: 3, a: { item: 'kreisel', n: 500 }, b: { item: 'road', n: 0, plus: { rail: 3, x: 1 } }, base: 10, at: 5 } } }).yr!;
+    expect(ok.bounds).toEqual([0, 2, cols - 1, rows - 1]);
+    expect(ok.vote).toEqual({ day: 3, a: { item: 'kreisel', n: 99 }, b: { item: 'road', n: 1, plus: { rail: 3 } }, base: 10, at: 5 });
   });
 });

@@ -177,16 +177,17 @@ const BUILD_STATS = ['roundabouts', 'mainRoads', 'trees', 'bridges', 'lightTweak
 
 /**
  * True when a village holds work worth keeping when something replaces it: a level reached,
- * money spent, or anything built or removed. A village that was only looked at is not,
- * so it never pushes a real one out of the "previous village" slot.
+ * money spent, a heart or a vote in the Dorfjahr, or anything built or removed. A village that
+ * was only looked at is not, so it never pushes a real one out of the "previous village" slot.
  */
 export function worthKeeping(S: GameState): boolean {
   if (S.level > 1) return true;
-  if (!S.sandbox && S.money !== START_MONEY + S.earned) return true;
+  if (S.mode === 'cozy' && S.money !== START_MONEY + S.earned) return true;
+  if (S.yr && (S.trips > 0 || S.yr.votes > 0)) return true;
   if (BUILD_STATS.some((k) => (S.stats?.[k] ?? 0) > 0)) return true;
   // plain roads leave no other trace: compare with the map as it was founded
   try {
-    const fresh = createGame({ seed: S.seed, mapType: S.mapType, size: S.size, sandbox: S.sandbox, town: S.town, portrait: S.rows > S.cols }).s;
+    const fresh = createGame({ seed: S.seed, mapType: S.mapType, size: S.size, mode: S.mode, hard: S.yr?.hard, town: S.town, portrait: S.rows > S.cols }).s;
     if (fresh.cols !== S.cols || fresh.rows !== S.rows) return true;
     for (let i = 0; i < S.road.length; i++) if (S.road[i] !== fresh.road[i] || S.conn[i] !== fresh.conn[i]) return true;
     return false;

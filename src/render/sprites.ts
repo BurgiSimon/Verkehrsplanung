@@ -42,8 +42,9 @@ export function icon(g: Ctx, t: BuildingType, x: number, y: number, r: number): 
     g.beginPath(); g.moveTo(0, -1.6); g.lineTo(0.4, -4); g.stroke();
     g.fillStyle = '#4f9a3c'; g.beginPath(); g.ellipse(2.2, -3.6, 2, 1, -0.5, 0, TAU); g.fill();
   } else if (t === 'post') {
-    g.fillStyle = '#f0bf2a'; rr(g, -5.4, -3.6, 10.8, 7.4, 1); g.fill();
-    g.strokeStyle = '#6a4e0c'; g.lineWidth = 0.9;
+    // an envelope in the post office colour, never Post yellow
+    g.fillStyle = SERVICES.post.color; rr(g, -5.4, -3.6, 10.8, 7.4, 1); g.fill();
+    g.strokeStyle = '#fff6df'; g.lineWidth = 0.9;
     g.beginPath(); g.moveTo(-5, -3.2); g.lineTo(0, 0.8); g.lineTo(5, -3.2); g.stroke();
   } else if (t === 'badi') {
     g.fillStyle = '#f4c430'; g.beginPath(); g.arc(2.8, -2.8, 2, 0, TAU); g.fill();
