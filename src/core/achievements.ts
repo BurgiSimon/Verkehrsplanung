@@ -40,6 +40,10 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'tunnel', target: 3, value: (g) => g.s.stats.tunnels },
   { id: 'quests10', target: 10, value: (g) => g.s.stats.quests },
   { id: 'visitors50', target: 50, value: (g) => g.s.stats.visitors },
+  // the Dorfjahr
+  { id: 'year1', target: 1, value: (g) => (g.s.yr?.ended && !g.s.yr.early ? 1 : 0) },
+  { id: 'noRest', target: 1, value: (g) => (g.s.yr?.ended && !g.s.yr.early && g.s.yr.rests === 0 ? 1 : 0) },
+  { id: 'quarters5', target: 5, value: (g) => g.s.yr?.quarters.length ?? 0 },
 ];
 
 /** Unlocks newly reached achievements and returns their ids. Disabled in sandbox mode. */

@@ -30,7 +30,9 @@ describe('year state', () => {
       expect(g.houses().length).toBe(3);
       for (const h of g.houses()) expect([h.q, h.c]).toEqual([0, QUARTER_COLORS[0]]);
       expect(yr.quarters).toEqual([{ k: 0, ax: bk.x, ay: bk.y, born: 1 }]);
-      expect(yr.bounds).toEqual([0, 0, S.cols - 1, S.rows - 1]);
+      // the fog leaves the start village free (year-calendar tests the bounds in detail)
+      for (const b of S.b) expect(g.inBounds(g.I(b.x, b.y))).toBe(true);
+      expect(yr.bounds).not.toEqual([0, 0, S.cols - 1, S.rows - 1]);
       // the same map, buildings and starter street as the classic game
       const c = createGame({ seed: 4711, mapType, size: 'S', sandbox: false, portrait: false }).s;
       expect(S.b.map((b) => [b.t, b.x, b.y, b.pop, b.cars])).toEqual(c.b.map((b) => [b.t, b.x, b.y, b.pop, b.cars]));

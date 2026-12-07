@@ -203,7 +203,7 @@ test('badges stay with the player across villages', async ({ page }) => {
   await page.getByRole('button', { name: 'Dorf gründen', exact: true }).click();
   await page.locator('#b-menu').click();
   await page.getByRole('button', { name: 'Abzeichen' }).click();
-  await expect(page.locator('dialog[open]')).toContainText('Deine bisherigen bleiben dir: 1 von 24');
+  await expect(page.locator('dialog[open]')).toContainText('Deine bisherigen bleiben dir: 1 von 27');
   await expect(page.locator('.badge:not(.off)', { hasText: 'Kreiselglück' })).toBeVisible();
 });
 

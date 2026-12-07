@@ -173,3 +173,72 @@ export function grow(g: Game, seconds: number, each?: (sec: number) => void, ski
     each?.(sec);
   }
 }
+
+/**
+ * A hurried Dorfjahr player: takes slip A of an open vote and links every building without a
+ * driveway to the nearest street, inside the bounds and around the Baugespann, over water and
+ * through rock only where land is much longer. Pieces the Werkhof lacks are put in first.
+ */
+export function autoYear(g: Game): void {
+  const S = g.s;
+  if (S.yr?.vote) g.vote('a');
+  let built = false;
+  for (const b of S.b) {
+    if (b.door >= 0) continue;
+    const path = yearWay(g, b);
+    if (!path) continue;
+    for (let k = 0; k < path.length; k++) {
+      const i = path[k];
+      if (!S.road[i]) {
+        const need = needRoad(g, i, ROAD.LOCAL);
+        if (need && g.free(need) < 1) give(g, { [need]: 1 });
+        if (!g.placeRoad(i)) throw new Error(`autoYear cannot build on tile ${i}`);
+        built = true;
+      }
+      if (k) g.link(path[k - 1], i);
+    }
+  }
+  if (built) g.flush();
+}
+
+/** The cheapest way from building b to a linked street (water and rock count 4 tiles), from b's side; null if there is none. */
+function yearWay(g: Game, b: Building): number[] | null {
+  const S = g.s, N = S.ter.length;
+  const ok = (i: number) => i >= 0 && g.inBounds(i) && g.bld[i] < 0 && !g.isStake(i) && S.ter[i] !== TER.PARK;
+  const step = (i: number) => (!S.road[i] && (S.ter[i] === TER.WATER || S.ter[i] === TER.ROCK) ? 4 : 1);
+  // tracks are crossed straight over (a level crossing), never followed
+  const railOK = (v: number, d: number) => S.ter[v] === TER.GRASS && !S.stop[v] && !S.portals.includes(v)
+    && !(S.rconn[v] & (d & 1 ? 10 : 5)) && (!S.road[v] || !(S.conn[v] & (d & 1 ? 5 : 10)));
+  const cost = new Array<number>(N).fill(Infinity), prev = new Int32Array(N).fill(-1), via = new Int32Array(N).fill(-1);
+  const queue: number[][] = [];
+  const push = (i: number, c: number, from: number, over = -1) => {
+    if (c >= cost[i]) return;
+    cost[i] = c;
+    prev[i] = from;
+    via[i] = over;
+    (queue[c] ??= []).push(i);
+  };
+  const bi = g.I(b.x, b.y);
+  for (const d of b.t === 'gate' ? [g.gateDir(b)] : [0, 1, 2, 3]) {
+    const s = g.nb(bi, d);
+    if (ok(s) && !S.rail[s]) push(s, step(s), -1);
+  }
+  for (let c = 0; c < queue.length; c++) {
+    for (const u of queue[c] ?? []) {
+      if (cost[u] !== c) continue;
+      if (S.road[u] && S.conn[u] && !S.rail[u]) {
+        const path: number[] = [];
+        for (let x = u; x >= 0; x = prev[x]) { path.unshift(x); if (via[x] >= 0) path.unshift(via[x]); }
+        return path;
+      }
+      for (let d = 0; d < 4; d++) {
+        const v = g.nb(u, d);
+        if (!ok(v)) continue;
+        if (!S.rail[v]) { push(v, c + step(v), u); continue; }
+        const w = g.nb(v, d);
+        if (railOK(v, d) && ok(w) && !S.rail[w]) push(w, c + 1 + step(w), u, v);
+      }
+    }
+  }
+  return null;
+}

@@ -20,7 +20,7 @@ import { netChanged, step, unOcc, type Hold } from './traffic';
 import { removeStopFromLines, syncLines } from './transit';
 import type { Building, DayStat, GameEvent, GameMode, GameState, Inv, InvKey, Line, Pax, Stats, TodayStat, Train, Vehicle } from './types';
 import { clampLines, initInventory, needRail, needRoad, usedInv } from './werkhof';
-import { createYearState, yearSecond } from './year';
+import { closeDay, createYearState, initBounds, resolveVote, yearLevelUp, yearOver, yearSecond, yearStatus, type YearStatus } from './year';
 
 export { capOf, emptyStats, isDest, isOpen, isShop, jobsOf, makeBuilding, sellsGoods, stockMax };
 
@@ -227,6 +227,41 @@ export class Game {
     return false;
   }
 
+  /** The Baugespann stands on tile i: a place opens there tomorrow. */
+  isStake(i: number): boolean {
+    const st = this.s.yr?.stake;
+    return !!st && this.I(st.x, st.y) === i;
+  }
+
+  /** Streets, tracks and parks stay off the Baugespann; says so. */
+  private staked(i: number): boolean {
+    if (!this.isStake(i)) return false;
+    this.toast('toast.stakeTile');
+    return true;
+  }
+
+  /** Answers the open Gemeindeversammlung with slip a or b; false if none is open. */
+  vote(pick: 'a' | 'b'): boolean {
+    if (!this.s.yr?.vote) return false;
+    resolveVote(this, pick, false);
+    return true;
+  }
+
+  /**
+   * Plays on after the end of the Dorfjahr; `soft` also lifts the Herausforderung. A year that
+   * ended early goes on to its last day and ends there as usual.
+   */
+  continueYear(soft: boolean): void {
+    const yr = this.s.yr;
+    if (!yr) return;
+    if (soft) yr.hard = false;
+    if (yr.early) { yr.ended = false; yr.early = false; }
+    else yr.cont = true;
+  }
+
+  /** Day, hearts, pieces and what comes next in the Dorfjahr. */
+  yearStatus(): YearStatus { return yearStatus(this); }
+
   // ---------------------------------------------------------------- events
   on(fn: Listener): () => void {
     this.listeners.push(fn);
@@ -259,7 +294,11 @@ export class Game {
   isXing(i: number): boolean { return this.s.road[i] > 0 && this.s.rail[i] > 0 && this.s.kind[i] !== KIND.UNDER; }
 
   hour(): number { return (6 + (this.s.time / DAY) * 24) % 24; }
-  dayN(): number { return Math.floor(((this.s.time / DAY) * 24 + 6) / 24) + 1; }
+  dayN(): number {
+    const d = Math.floor(((this.s.time / DAY) * 24 + 6) / 24) + 1, yr = this.s.yr;
+    // a finished Dorfjahr stays in its last day until it plays on
+    return yr?.ended && !yr.cont ? Math.min(d, YEAR.days) : d;
+  }
   season(): number { return Math.floor((this.dayN() - 1) / SEASON_DAYS) % 4; }
   /** Darkness of the night overlay, 0 – 0.55. */
   dark(): number {
@@ -410,7 +449,7 @@ export class Game {
   }
 
   /** Could a road cross the tracks on tile v heading in direction d? */
-  private crossable(v: number, d: number): boolean {
+  crossable(v: number, d: number): boolean {
     const S = this.s, a = ROAD_AXIS(S.rconn[v]);
     return S.ter[v] === TER.GRASS && !S.stop[v] && !S.portals.includes(v) && a >= 0 && a !== (d & 1) && this.bld[v] < 0
       && (!S.road[v] || ROAD_AXIS(S.conn[v]) === 2 || ROAD_AXIS(S.conn[v]) === (d & 1));
@@ -683,7 +722,7 @@ export class Game {
 
   placeRoad(i: number, type: number = ROAD.LOCAL): boolean {
     const S = this.s;
-    if (!this.fogFree(i)) return false;
+    if (!this.fogFree(i) || this.staked(i)) return false;
     if (S.road[i]) {
       if (type === ROAD.MAIN && S.road[i] === ROAD.LOCAL) {
         const k = needRoad(this, i, type);
@@ -792,7 +831,7 @@ export class Game {
 
   placeRail(i: number): boolean {
     const S = this.s;
-    if (!this.fogFree(i)) return false;
+    if (!this.fogFree(i) || this.staked(i)) return false;
     if (S.rail[i]) return true;
     if (this.year) { if (!this.take(needRail(this, i)!)) return false; }
     else if (S.ter[i] === TER.ROCK && !this.unlocked('tunnel')) { this.toast('toast.tunnelLocked', { n: UNLOCK.tunnel }); return false; }
@@ -911,7 +950,7 @@ export class Game {
 
   plantPark(i: number): boolean {
     const S = this.s;
-    if (!this.fogFree(i)) return false;
+    if (!this.fogFree(i) || this.staked(i)) return false;
     if ((S.ter[i] !== TER.GRASS && S.ter[i] !== TER.TREE) || S.road[i] || S.rail[i] || this.bld[i] >= 0) return false;
     if (!this.take('park') || !this.pay(COST.park)) return false;
     S.ter[i] = TER.PARK;
@@ -1359,6 +1398,8 @@ export class Game {
   }
 
   levelUp(): void {
+    // the Dorfjahr levels with the calendar
+    if (this.year) { yearLevelUp(this); return; }
     const S = this.s;
     S.level++;
     const def = LEVELS[S.level];
@@ -1544,6 +1585,7 @@ export class Game {
       this.heat[i] = this.heat[i] * 0.93 + this.heatAcc[i] * 0.07;
       this.heatAcc[i] = 0;
     }
+    if (this.year && yearOver(this)) return;
     const day = this.dayN();
     if (day !== this.lastDay) {
       const td = S.stats.today;
@@ -1552,6 +1594,7 @@ export class Game {
       if (S.stats.days.length > 30) S.stats.days.shift();
       S.stats.today = { day, trips: 0, time: 0, deliveries: 0, modes: emptyModes(), visitors: 0 };
       this.lastDay = day;
+      if (this.year) closeDay(this, day);
       this.dailyCosts();
       this.newDay();
       this.growHouses();
@@ -1567,11 +1610,16 @@ export class Game {
     stepEvents(this);
     checkQuests(this);
     checkMission(this);
+    this.awardBadges();
+    if (this.year) yearSecond(this);
+  }
+
+  /** Gives the badges reached by now. */
+  awardBadges(): void {
     for (const id of checkAchievements(this)) {
       this.emit({ type: 'achievement', id });
       this.emit({ type: 'sfx', name: 'achievement' });
     }
-    if (this.year) yearSecond(this);
   }
 
   /** Buses and trains cost something every day (not in the sandbox or the Dorfjahr). */
@@ -1758,12 +1806,12 @@ export function createGame(o: NewGameOptions): Game {
   g.updateDoors();
   if (state.yr) {
     // the start village is the first quarter: its homes order from the bakery
-    state.yr.bounds = [0, 0, state.cols - 1, state.rows - 1];
     for (const h of g.houses()) { h.q = 0; h.c = QUARTER_COLORS[0]; }
     if (bk) {
       Object.assign(bk, { q: 0, slots: YEAR.slots.base, born: state.time, acc: YEAR.pin.firstAcc });
       state.yr.quarters.push({ k: 0, ax: bk.x, ay: bk.y, born: 1 });
     }
+    initBounds(g);
     initInventory(g);
   }
   return g;

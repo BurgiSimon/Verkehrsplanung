@@ -400,6 +400,10 @@ const de: Dict = {
   'toast.werkhof.station': 'Kein Bahnhof mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
   'toast.werkhof.train': 'Kein Zug mehr frei. Die nächste Gemeindeversammlung bringt Nachschub.',
   'toast.werkhof.ausbau': 'Kein Ausbau mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.stakeTile': 'Hier steht ein Baugespann: Morgen wird hier gebaut.',
+  'ach.year1': 'Ein ganzes Dorfjahr', 'ach.year1.d': 'Ein Dorfjahr bis zum letzten Tag gespielt.',
+  'ach.noRest': 'Immer offen', 'ach.noRest.d': 'Ein Dorfjahr ohne einen einzigen Ruhetag.',
+  'ach.quarters5': 'Fünf Quartiere', 'ach.quarters5.d': 'Fünf Quartiere in einem Dorf.',
 };
 
 const en: Dict = {
@@ -801,6 +805,10 @@ const en: Dict = {
   'toast.werkhof.station': 'No stations left in the depot. The next town meeting brings more.',
   'toast.werkhof.train': 'No train left in the depot. The next town meeting brings more.',
   'toast.werkhof.ausbau': 'No extensions left in the depot. The next town meeting brings more.',
+  'toast.stakeTile': 'Profile poles stand here: building starts tomorrow.',
+  'ach.year1': 'A whole village year', 'ach.year1.d': 'Played a village year to its last day.',
+  'ach.noRest': 'Always open', 'ach.noRest.d': 'A village year without a single rest day.',
+  'ach.quarters5': 'Five quarters', 'ach.quarters5.d': 'Five quarters in one village.',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };

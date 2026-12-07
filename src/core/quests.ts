@@ -149,7 +149,11 @@ function startEvents(g: Game): void {
   const S = g.s, r = g.rand, L = S.level;
   if (S.events.length) return;
   const se = g.season();
-  if (se === 3 && r() < 0.5) {
+  if (g.year) {
+    // the Dorfjahr only has snow in winter, decided by the village and the day, not the random sequence
+    const k = (S.seed % 100003) + g.dayN();
+    if (se === 3 && hash(k, 41) < 0.5) S.events.push({ k: 'snow', until: S.time + DAY * (0.5 + hash(k, 42) * 0.5), at: -1 });
+  } else if (se === 3 && r() < 0.5) {
     S.events.push({ k: 'snow', until: S.time + DAY * (0.5 + r() * 0.5), at: -1 });
   } else if (L >= 3 && r() < 0.3) {
     const i = roadworkTile(g);
