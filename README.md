@@ -6,6 +6,15 @@ Inspiriert vom Verkehrsplaner-Spiel *Trafficity* (Onramp Games), mit eigener Spi
 
 ![Kreiselglück](public/icons/og.png)
 
+| | | |
+| --- | --- | --- |
+| ![Das ganze Dorf mit Bahnlinie](docs/screenshots/01-overview.webp) | ![Buslinie und Haltestellen](docs/screenshots/02-village-bus.webp) | ![Regionalbahn im Bahnhof, Schranken zu](docs/screenshots/03-station-train.webp) |
+| Das Dorf mit Bahnlinie und Übergängen | Buslinie mit Haltestellen | Regionalbahn im Bahnhof |
+| ![Linien-Werkzeug](docs/screenshots/04-lines-panel.webp) | ![Abend](docs/screenshots/05-evening.webp) | ![Winter](docs/screenshots/06-winter.webp) |
+| Linien planen | Abend | Winter |
+| ![Statistik](docs/screenshots/07-stats.webp) | ![Missionen](docs/screenshots/08-missions.webp) | ![Handy](docs/screenshots/09-phone.webp) |
+| Statistik mit Verkehrsmitteln | Missionen | Auf dem Handy |
+
 ## Spielen
 
 | Aktion | Maus / Tastatur | Touch |
