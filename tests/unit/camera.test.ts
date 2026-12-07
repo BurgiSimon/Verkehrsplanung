@@ -139,3 +139,94 @@ describe('camera fit around panels', () => {
     expect({ s: c.s, ox: c.ox, oy: c.oy }).toEqual(before);
   });
 });
+
+describe('camera bounds (year mode)', () => {
+  const W = 1000, H = 600, WORLD: [number, number] = [32 * 32, 20 * 32];
+  /** A 14×9 tile area inside the world, and a bigger one around it. */
+  const AREA = box(5 * 32, 4 * 32, 19 * 32, 13 * 32), BIGGER = box(3 * 32, 2 * 32, 23 * 32, 16 * 32);
+  const pose = (c: Camera) => ({ s: c.s, ox: c.ox, oy: c.oy, fitS: c.fitS });
+
+  it('without bounds behaves exactly as before', () => {
+    const plain = cam(W, H, WORLD), c = cam(W, H, WORLD);
+    c.setBounds(null, false);
+    expect(pose(c)).toEqual(pose(plain));
+    c.setBounds(AREA, false);
+    expect(pose(c)).not.toEqual(pose(plain));
+    c.setBounds(null, false);
+    expect(pose(c)).toEqual(pose(plain));
+  });
+
+  it('fits the bounds, centred in the space the panels leave free', () => {
+    const goals = box(12, 12, 284, 247), whole = cam(W, H, WORLD, [goals]), c = cam(W, H, WORLD, [goals]);
+    c.setBounds(AREA, false);
+    expect(c.inset.l).toBeGreaterThan(284);
+    expect(c.fitS).toBeGreaterThan(whole.fitS);
+    const [x0, y0] = c.toScreen(AREA.x0, AREA.y0), [x1, y1] = c.toScreen(AREA.x1, AREA.y1);
+    const l = c.inset.l, r = W - c.inset.r, t = c.inset.t, b = H - c.inset.b;
+    expect((x0 + x1) / 2).toBeCloseTo((l + r) / 2, 6);
+    expect((y0 + y1) / 2).toBeCloseTo((t + b) / 2, 6);
+    expect(x0).toBeGreaterThanOrEqual(l);
+    expect(x1).toBeLessThanOrEqual(r);
+    expect(y0).toBeGreaterThanOrEqual(t);
+    expect(y1).toBeLessThanOrEqual(b);
+  });
+
+  it('keeps a zoomed-in view within the bounds and a margin', () => {
+    const c = cam(W, H, WORLD);
+    c.setBounds(AREA, false);
+    c.zoomAt(W / 2, H / 2, 3);
+    c.pan(5000, 5000);
+    const [x0, y0] = c.toScreen(AREA.x0, AREA.y0);
+    expect(x0).toBeCloseTo(60, 6);
+    expect(y0).toBeCloseTo(60, 6);
+    c.pan(-20000, -20000);
+    const [x1, y1] = c.toScreen(AREA.x1, AREA.y1);
+    expect(x1).toBeCloseTo(W - 60, 6);
+    expect(y1).toBeCloseTo(H - 60, 6);
+  });
+
+  it('applies new bounds at once without smooth', () => {
+    const c = cam(W, H, WORLD);
+    c.setBounds(AREA, false);
+    expect(c.gliding()).toBe(false);
+    const end = pose(c);
+    c.step(0.1);
+    expect(pose(c)).toEqual(end);
+    c.fit();
+    expect(pose(c)).toEqual(end);
+  });
+
+  it('glides to new bounds and stops when the player moves', () => {
+    const c = cam(W, H, WORLD);
+    c.setBounds(AREA, false);
+    const s0 = c.s;
+    c.setBounds(BIGGER, true);
+    expect(c.gliding()).toBe(true);
+    expect(c.s).toBe(s0);
+    c.step(0.1);
+    expect(c.s).toBeLessThan(s0);
+    c.step(1);
+    expect(c.gliding()).toBe(false);
+    const end = pose(c);
+    c.fit();
+    for (const [k, v] of Object.entries(pose(c))) expect(v, k).toBeCloseTo(end[k as keyof typeof end], 9);
+    // a pan during a glide wins
+    c.setBounds(null, true);
+    c.pan(-30, 0);
+    const ox = c.ox;
+    c.step(0.5);
+    expect(c.ox).toBe(ox);
+    expect(c.gliding()).toBe(false);
+  });
+
+  it('only clamps a zoomed-in view when the bounds grow', () => {
+    const c = cam(W, H, WORLD);
+    c.setBounds(AREA, false);
+    c.zoomAt(W / 2, H / 2, 2);
+    const before = pose(c);
+    c.setBounds(BIGGER, true);
+    expect(c.gliding()).toBe(false);
+    expect({ s: c.s, ox: c.ox, oy: c.oy }).toEqual({ s: before.s, ox: before.ox, oy: before.oy });
+    expect(c.fitS).toBeLessThan(before.fitS);
+  });
+});

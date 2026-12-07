@@ -1,3 +1,5 @@
+import { QUARTER_COLORS, QUARTER_SHAPES } from '../core/constants';
+
 export interface SeasonPalette {
   g: [string, string];
   edge: string;
@@ -27,11 +29,41 @@ export const ASPHALT_MAIN = '#474d57';
 export const SWISS_RED = '#d52b1e';
 export const SIGN_BLUE = '#2f6fb5';
 
+// ---------------------------------------------------------------- Dorfjahr (year mode)
+
+/** Quarter colour and emblem, by quarter index. */
+export const QUARTER = QUARTER_COLORS.map((c, k) => ({ c, shape: QUARTER_SHAPES[k] }));
+/** Darker asphalt of the year village, so the quarter colours stand out on it. */
+export const ASPHALT_YEAR = '#40464f';
+export const ASPHALT_MAIN_YEAR = '#31363e';
+/** Paper of the order slips, gables and outlines. */
+export const CREAM = '#fff6df';
+/** Wood of the slip board and its hooks. */
+export const PLANK = '#8a5a3c';
+export const HOOK = '#5b3b26';
+/** Background of the Geduld bar. */
+export const BAR_BG = '#e9e1cf';
+/** Light-wood poles of the Baugespann. */
+export const POLE = '#c8a46a';
+/** Nebelmeer outside the playable area, and its winter tone. */
+export const FOG = '#eef2f4';
+export const FOG_WINTER = '#f6f8fa';
+/** Marchsteine (boundary stones) and their outline. */
+export const MARCH = '#d9d4c7';
+export const MARCH_LINE = '#8f8a7d';
+export const WINDSCREEN = '#2d3a4a';
+
 /** Mixes two #rrggbb colours (t = 0: a, 1: b). */
 export function mix(a: string, b: string, t: number): string {
   const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
   const c = (s: number) => Math.round(((x >> s) & 255) + (((y >> s) & 255) - ((x >> s) & 255)) * t);
   return `rgb(${c(16)},${c(8)},${c(0)})`;
+}
+
+/** A #rrggbb colour at opacity a. */
+export function rgba(hex: string, a: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
 export function shade(hex: string, a: number): string {
