@@ -39,6 +39,8 @@ const DYNAMIC: Record<string, string[]> = {
   'ach.': ACHIEVEMENTS.map((a) => a.id),
   'help.': HELP,
   'toast.werkhof.': [...INV_KEYS],
+  'inv.': [...INV_KEYS],
+  'q.': range(0, 5),
 };
 
 /** All source files as text (Vite inlines them). */

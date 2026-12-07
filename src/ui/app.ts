@@ -1,7 +1,7 @@
 import { ACHIEVEMENTS } from '../core/achievements';
 import {
-  BUS, COST, KIND, LEVEL_BONUS, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, LINE_COLORS, MAX_HOUSES, MOOD_GROWTH, ROAD, SIM_DT, STOP, T, TER, TRAIN, UNLOCK,
-  UPGRADE_COST, UPKEEP, LAST_DEF_LEVEL, houseCap, tripsForLevel,
+  BUS, COST, INV_KEYS, KIND, LEVEL_BONUS, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, LINE_COLORS, MAX_HOUSES, MOOD_GROWTH, QUARTER_COLORS, ROAD, SIM_DT, STOP, T,
+  TER, TRAIN, UNLOCK, UPGRADE_COST, UPKEEP, LAST_DEF_LEVEL, YEAR, houseCap, tripsForLevel,
   type MapSize, type MapType, type Mode, type Tool,
 } from '../core/constants';
 import { Game, capOf, createGame, isOpen, isShop, jobsOf, sellsGoods, stockMax } from '../core/game';
@@ -12,7 +12,9 @@ import { mainStations } from '../core/rail';
 import { planTrip } from '../core/routing';
 import { BACKUP_KEY, LEGACY_KEY, SAVE_KEY, deserialize, exportString, importString, serialize } from '../core/save';
 import { createLine, deleteLine, lineProblem, setLineLoop, setLineVehicles } from '../core/transit';
-import type { Building, GameEvent, GameState, Line, Vehicle } from '../core/types';
+import type { Building, GameEvent, GameState, InvKey, Line, Vehicle } from '../core/types';
+import { fleetKey, needRail, needRoad } from '../core/werkhof';
+import type { YearStatus } from '../core/year';
 import { AudioEngine } from '../audio/audio';
 import { Camera, type Box, type Panels } from '../render/camera';
 import { Renderer, type Selection } from '../render/renderer';
@@ -37,8 +39,12 @@ const GROUP_OF: Partial<Record<Tool, Group>> = {
   road: 'roads', main: 'roads', kreisel: 'roads', ampel: 'roads', tree: 'green', park: 'green', stop: 'transit', line: 'transit', rail: 'transit', station: 'transit',
 };
 const GROUP_ICON: Record<Group, keyof typeof ICON> = { roads: 'grpRoads', green: 'grpGreen', transit: 'grpTransit' };
+/** Grouped tools that fit on a narrow dock side by side, with eraser and undo (as many as the biggest group plus its button). */
+const FEW_TOOLS = 5;
 /** What a tool costs per use, as shown under it. */
 const toolCost = (k: Tool): number => (k === 'erase' ? 0 : k === 'line' ? COST.bus : COST[k]);
+/** Dorfjahr: the Werkhof piece a tool's tile counts (the line tool counts buses, or trains once there are only those). */
+const TOOL_PIECE: Partial<Record<Tool, InvKey>> = { road: 'road', main: 'main', kreisel: 'kreisel', ampel: 'ampel', park: 'park', line: 'bus', rail: 'rail', station: 'station' };
 const MISSION_KEY = 'kreiselglueck:missions';
 const MODE_ICON: Record<Mode, keyof typeof ICON> = { car: 'car', walk: 'walk', bus: 'bus', train: 'train' };
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -50,6 +56,15 @@ function shopList(shops: Building[]): string {
   const n = new Map<string, number>();
   for (const b of shops) n.set(b.t, (n.get(b.t) ?? 0) + 1);
   return cap(list([...n].map(([k, c]) => tt('the.' + k, { count: c }))));
+}
+/** Goals panel warnings about places without a door to the street, or families with no way to them. */
+function doorWarnings(st: ReturnType<Game['status']>): [string, string][] {
+  const li: [string, string][] = [];
+  if (st.shopsNoDoor.length) li.push(['warn', t('warn.shops', { count: st.shopsNoDoor.length, shops: shopList(st.shopsNoDoor) })]);
+  if (st.worksNoDoor.length) li.push(['warn', t('warn.works', { count: st.worksNoDoor.length })]);
+  if (st.noDoor) li.push(['warn', t('warn.noDoor', { count: st.noDoor })]);
+  if (st.lost) li.push(['warn', t('warn.lost', { count: st.lost })]);
+  return li;
 }
 /** Phone layouts (same as the CSS): bottom-sheet inspector in portrait, side panel in landscape. */
 const PHONE_MQ = '(max-width:600px), (max-height:500px) and (orientation:landscape)';
@@ -172,6 +187,10 @@ export class App {
   });
   private cv = $<HTMLCanvasElement>('cv');
   private stage = $('stage');
+  private header = document.querySelector<HTMLElement>('header.top')!;
+  /** Last painted state of each Jahresband cell, and of the Werkhof counts on the dock. */
+  private bandKeys: string[] = [];
+  private dockKey = '';
   // saving
   /** Only one tab saves; this one stops when a newer tab takes over. */
   private readonly lock = new TabLock(() => this.onTabLost());
@@ -210,9 +229,9 @@ export class App {
     // audio may only start after a user gesture: take the first one of any kind
     const unlock = () => this.audio.unlock();
     for (const ev of ['pointerdown', 'pointerup', 'keydown', 'click', 'touchend']) addEventListener(ev, unlock, { capture: true, passive: true });
-    // the stage size and the panels floating over the map decide the camera fit
+    // the stage size and the panels floating over the map (header and dock too) decide the camera fit
     const ro = new ResizeObserver(() => this.resize());
-    for (const el of [this.stage, $('goals'), $('tutorial')]) ro.observe(el);
+    for (const el of [this.stage, $('goals'), $('tutorial'), this.header, $('tools')]) ro.observe(el);
     new ResizeObserver(() => this.placeInspector()).observe($('inspector'));
     const goals = $<HTMLDetailsElement>('goals');
     goals.addEventListener('toggle', () => { this.resize(); $('c-level').setAttribute('aria-expanded', String(goals.open)); });
@@ -310,6 +329,8 @@ export class App {
     $('town').title = g.s.town;
     this.cv.setAttribute('aria-label', tt('a11y.canvas', { town: g.s.town }));
     if (!this.g.unlocked(this.tool)) this.tool = 'road';
+    this.applyMode();
+    this.syncBounds();
     this.refreshTools();
     this.hud();
     this.goals();
@@ -454,15 +475,41 @@ export class App {
     // turned to a short landscape screen: the toasts make do with one slot
     if (this.toastQ.single !== oneToast()) this.renderToasts();
     const r = this.stage.getBoundingClientRect();
+    this.hudRoom(r);
     const sized = this.r.resize(r.width, r.height, this.dpr());
     // the map must not slide away under a finger or a dragged road: wait until it is lifted
     this.refit = !sized && smooth && !!this.input?.busy;
     if (this.refit) return;
+    if (this.g) this.syncBounds();
     this.cam.setViewport(r.width, r.height, this.panels(r), smooth && !sized && !this.settings.reducedMotion);
     // turned with the inspector open: the panel moved (sheet or side panel), keep the selection out from under it
     if (sized && this.inspected) this.revealSelection();
     // a resized canvas is blank: draw now, before the browser shows it
     if (this.g) this.r.frame(performance.now() / 1000, 0);
+  }
+
+  /**
+   * The room the floating header and tool dock take at the top and the bottom of the stage, for the
+   * panels on the map (--hud-t, --hud-b in the CSS). Only panels deeper in the page move, so an
+   * observer may call this.
+   */
+  private hudRoom(stage: DOMRect): void {
+    const app = $('app'), top = `${Math.ceil(this.header.getBoundingClientRect().bottom - stage.top)}px`;
+    const bottom = `${Math.ceil(stage.bottom - this.dockTop())}px`;
+    if (app.style.getPropertyValue('--hud-t') !== top) app.style.setProperty('--hud-t', top);
+    if (app.style.getPropertyValue('--hud-b') !== bottom) app.style.setProperty('--hud-b', bottom);
+  }
+
+  /** Top edge of the tool dock, or of the Werkhof tag that sits on it in the Dorfjahr. */
+  private dockTop(): number {
+    const tag = $('d-tag'), top = $('tools').getBoundingClientRect().top;
+    return tag.hidden ? top : Math.min(top, tag.getBoundingClientRect().top);
+  }
+
+  /** Dorfjahr: the camera fits and keeps to the part of the map out of the fog; the classic modes show all of it. */
+  private syncBounds(): void {
+    const b = this.g.year ? this.g.s.yr?.bounds : undefined;
+    this.cam.setBounds(b ? { x0: b[0] * T, y0: b[1] * T, x1: (b[2] + 1) * T, y1: (b[3] + 1) * T } : null, !this.settings.reducedMotion);
   }
 
   /** Panels floating over the map that the camera fit keeps clear. */
@@ -489,7 +536,9 @@ export class App {
     const spot = (x: number, y: number, m: number): Box => ({ x0: (x - m) * T, y0: (y - m) * T, x1: (x + 1 + m) * T, y1: (y + 1 + m) * T });
     const gate = this.g?.gate();
     const focus = S ? [spot(S.start[0], S.start[1], 1), ...(gate ? [spot(gate.x, gate.y, 0)] : [])] : [];
-    return { need: [box(docked ? goals : $('g-sum'))], nice: this.tutBox ? [this.tutBox] : [], focus };
+    // the header's notes, the dock and the Werkhof tag on it (a hidden tag measures empty and is left out)
+    const hud = [...this.header.querySelectorAll<HTMLElement>('.brand, .stats, .ctrl'), $('tools'), $('d-tag')].map(box);
+    return { need: [box(docked ? goals : $('g-sum')), ...hud], nice: this.tutBox ? [this.tutBox] : [], focus };
   }
 
   /**
@@ -542,14 +591,17 @@ export class App {
       case 'sfx': this.audio.sfx(e.name); break;
       case 'season': this.toast(tt('toast.season', { season: tt('season.' + e.season), town: this.g.s.town })); break;
       case 'level': {
-        // sandbox has everything unlocked already, so it only announces the new shop;
-        // the farm shop is not always across the water
-        const sb = this.g.s.sandbox;
-        const lvKey = e.level === 3 && e.across === false ? 'toast.level.3near' : 'toast.level.' + e.level;
-        const base = e.level <= LAST_DEF_LEVEL && !sb ? tt(lvKey)
-          : e.added === 'work' ? tt('toast.levelWork', { n: e.level })
-            : e.added ? tt('toast.level.n', { n: e.level, shop: tt('svc.' + e.added) }) : tt('toast.levelPlain', { n: e.level });
-        this.toast(sb ? base : `${base} ${tt('toast.bonus', { n: money(LEVEL_BONUS) })}`, 6500);
+        // a new day of the Dorfjahr is no level and brings no francs: nothing to announce here
+        if (!this.g.year) {
+          // sandbox has everything unlocked already, so it only announces the new shop;
+          // the farm shop is not always across the water
+          const sb = this.g.s.sandbox;
+          const lvKey = e.level === 3 && e.across === false ? 'toast.level.3near' : 'toast.level.' + e.level;
+          const base = e.level <= LAST_DEF_LEVEL && !sb ? tt(lvKey)
+            : e.added === 'work' ? tt('toast.levelWork', { n: e.level })
+              : e.added ? tt('toast.level.n', { n: e.level, shop: tt('svc.' + e.added) }) : tt('toast.levelPlain', { n: e.level });
+          this.toast(sb ? base : `${base} ${tt('toast.bonus', { n: money(LEVEL_BONUS) })}`, 6500);
+        }
         this.hasProgress = true;
         this.refreshTools();
         this.save();
@@ -569,6 +621,8 @@ export class App {
         break;
       }
       case 'mission': this.missionEnd(e.done, e.stars); break;
+      // the map must not grow away under a finger or a dragged road: the loop refits once it is lifted
+      case 'bounds': if (this.input?.busy) this.refit = true; else this.syncBounds(); break;
       case 'event': {
         const b = e.k === 'festival' ? this.g.s.b[e.at] : undefined;
         this.toast(tt(`toast.event.${e.k}.${e.start ? 'on' : 'off'}`, { shop: b ? tt('svc.' + b.t) : '' }), 5000);
@@ -727,6 +781,8 @@ export class App {
   // ------------------------------------------------------------------ chrome
   private buildChrome(): void {
     $('i-coin').innerHTML = ICON.coin;
+    $('i-heart').innerHTML = ICON.heart;
+    $('i-rest').innerHTML = ICON.rest;
     $('b-menu').innerHTML = ICON.menu;
     $('b-heat').innerHTML = ICON.heat;
     $('b-zin').innerHTML = ICON.zoomIn;
@@ -746,6 +802,7 @@ export class App {
     $('b-zout').addEventListener('click', () => this.zoomCenter(1 / 1.35));
     $('b-fit').addEventListener('click', () => this.cam.fit());
     $('c-time').addEventListener('click', () => this.openStats());
+    $('c-year').addEventListener('click', () => this.openStats());
     $('c-level').addEventListener('click', () => { const g = $<HTMLDetailsElement>('goals'); g.open = !g.open; });
     this.buildTools();
     this.applyStaticTexts();
@@ -767,8 +824,11 @@ export class App {
   private buildTools(): void {
     const row = $('tool-row');
     // the short label (phones) is only visual: the full name is the accessible name, price and tip describe it
-    const btn = (k: Tool) => `<button class="tool" type="button" data-tool="${k}"${GROUP_OF[k] ? ` data-group="${GROUP_OF[k]}"` : ''} aria-label="${esc(tt('tool.' + k))}" aria-describedby="cost-${k} tip-${k}" aria-keyshortcuts="${TOOL_KEYS[k].toUpperCase() === TOOL_KEYS[k] ? TOOL_KEYS[k] : TOOL_KEYS[k].toUpperCase()}">${ICON[k]}<span>${esc(tt('tool.' + k))}</span><span class="s">${esc(tt('tool.' + k + '.s'))}</span><small id="cost-${k}"></small><span id="tip-${k}" hidden>${esc(tt('tool.' + k + '.tip'))}</span></button>`;
-    let html = `<button class="tool grp" type="button" id="b-grp"></button>`, last: Group | undefined;
+    const btn = (k: Tool) => `<button class="tool" type="button" data-tool="${k}"${GROUP_OF[k] ? ` data-group="${GROUP_OF[k]}"` : ''} aria-label="${esc(tt('tool.' + k))}" aria-describedby="cost-${k} tip-${k}" aria-keyshortcuts="${TOOL_KEYS[k].toUpperCase() === TOOL_KEYS[k] ? TOOL_KEYS[k] : TOOL_KEYS[k].toUpperCase()}">${ICON[k]}<span>${esc(tt('tool.' + k))}</span><span class="s">${esc(tt('tool.' + k + '.s'))}</span><small id="cost-${k}"></small><span id="tip-${k}" hidden>${esc(tt('tool.' + k + '.tip'))}</span><span class="cnt" aria-hidden="true" hidden></span></button>`;
+    // Dorfjahr: the dock is the Werkhof; a tag on it names it and holds the loose bridge and tunnel pieces
+    const piece = (id: string, ico: keyof typeof ICON) => `<span class="inv" id="${id}" role="img" hidden>${ICON[ico]}<b></b></span>`;
+    let html = `<span class="dock-tag" id="d-tag" hidden><span class="dock-label" id="d-label"></span>${piece('d-bridge', 'bridgePiece')}${piece('d-tunnel', 'tunnelPiece')}</span>`
+      + '<button class="tool grp" type="button" id="b-grp"></button>', last: Group | undefined;
     for (const k of TOOLS) {
       const gr = GROUP_OF[k];
       if (last && gr !== last) html += '<span class="sep" aria-hidden="true"></span>';
@@ -784,20 +844,33 @@ export class App {
     $('b-grp').addEventListener('click', () => {
       this.audio.unlock();
       this.audio.sfx('click');
-      this.setGroup(GROUPS[(GROUPS.indexOf(this.group) + 1) % GROUPS.length]);
+      // groups without a tool on the dock (a young Dorfjahr) are skipped
+      const shown = GROUPS.filter((gr) => TOOLS.some((k) => GROUP_OF[k] === gr && this.onDock(k)));
+      this.setGroup(shown[(shown.indexOf(this.group) + 1) % shown.length] ?? 'roads');
     });
     this.setGroup(this.group);
+  }
+
+  /** The Dorfjahr leaves tools off the dock until the Werkhof has had pieces for them. */
+  private onDock(k: Tool): boolean {
+    return !this.g.year || this.g.unlocked(k);
   }
 
   /** The tool group shown on narrow screens. */
   private group: Group = 'roads';
   private setGroup(gr: Group): void {
     this.group = gr;
-    $('tools').dataset.g = gr;
+    this.dockGroups();
     const b = $('b-grp'), label = tt('tool.group', { group: tt('grp.' + gr) });
     b.innerHTML = `${ICON[GROUP_ICON[gr]]}<span class="s">${esc(tt('grp.' + gr))}</span><small>${esc(tt('grp.more'))}</small>`;
     b.setAttribute('aria-label', label);
     b.title = label;
+  }
+
+  /** Narrow screens show one group of tools at a time, unless a young Dorfjahr has so few on the dock that all of them fit. */
+  private dockGroups(): void {
+    const few = !!this.g && TOOLS.filter((k) => GROUP_OF[k] && this.onDock(k)).length <= FEW_TOOLS;
+    $('tools').dataset.g = few ? 'all' : this.group;
   }
 
   private applyStaticTexts(): void {
@@ -815,13 +888,41 @@ export class App {
     $('l-money').textContent = tt('hud.money');
     this.setSpeed(this.speed);
     $('tools').setAttribute('aria-label', tt('a11y.tools'));
-    for (const b of document.querySelectorAll<HTMLButtonElement>('.tool[data-tool]')) b.title = tt(`tool.${b.dataset.tool}.tip`);
+    $('d-label').textContent = tt('dock.werkhof');
+    this.toolTips();
     $('b-undo').title = tt('tool.undo.tip', { key: undoKey() });
+    // the Jahresband's marks and the dock's labels are in the language too
+    this.bandKeys = [];
+    this.dockKey = '';
+  }
+
+  /** Tool tips; in the Dorfjahr the eraser gives pieces back to the Werkhof instead of money. */
+  private toolTips(): void {
+    for (const b of document.querySelectorAll<HTMLButtonElement>('.tool[data-tool]')) {
+      const k = b.dataset.tool, tip = tt(k === 'erase' && this.g?.year ? 'tool.erase.year' : `tool.${k}.tip`);
+      b.title = tip;
+      $(`tip-${k}`).textContent = tip;
+    }
+  }
+
+  /** Shows the HUD of the mode: the Dorfjahr's date, hearts and Werkhof, or the classic money, mood and level. */
+  private applyMode(): void {
+    const year = this.g.year;
+    $('app').dataset.mode = this.g.s.mode;
+    for (const id of ['c-year', 'c-hearts']) $(id).hidden = !year;
+    for (const id of ['c-money', 'c-mood', 'c-level']) $(id).hidden = year;
+    if (!year) $('c-rest').hidden = true;
+    // twelve cells, once per game; hud() fills them in
+    $('yr-band').innerHTML = year ? '<i></i>'.repeat(YEAR.days) : '';
+    this.bandKeys = [];
+    this.dockKey = '';
+    this.toolTips();
   }
 
   setTool(k: Tool): void {
     if (!this.g.unlocked(k)) {
-      this.toast(tt('toast.locked.' + k, { n: UNLOCK[k] }), undefined, 'now');
+      // the Dorfjahr has no levels: the Werkhof has never had such pieces
+      this.toast(this.g.year ? tt('toast.werkhof.' + (TOOL_PIECE[k] ?? 'bus')) : tt('toast.locked.' + k, { n: UNLOCK[k] }), undefined, 'now');
       this.audio.sfx('error');
       return;
     }
@@ -843,16 +944,25 @@ export class App {
 
   refreshTools(): void {
     if (!this.g) return;
-    const S = this.g.s;
+    const g = this.g, S = g.s, year = g.year;
     for (const b of document.querySelectorAll<HTMLButtonElement>('.tool[data-tool]')) {
-      const k = b.dataset.tool as Tool, ok = this.g.unlocked(k);
+      const k = b.dataset.tool as Tool, ok = g.unlocked(k), on = k === this.tool;
+      b.hidden = !this.onDock(k);
+      b.classList.toggle('on', on);
+      setAttr(b, 'aria-pressed', String(on));
+      // Dorfjahr: the tile counts the pieces left in the Werkhof
+      const piece = year ? this.toolPiece(k) : null, cnt = b.querySelector<HTMLElement>('.cnt')!, n = piece ? g.free(piece) : 0;
+      cnt.hidden = !piece;
+      if (piece && cnt.textContent !== String(n)) cnt.textContent = String(n);
+      cnt.classList.toggle('zero', !!piece && n <= 0);
+      setAttr(b, 'aria-label', piece ? tt('tool.count', { tool: tt('tool.' + k), n: num(n) }) : tt('tool.' + k));
       const cost = toolCost(k);
-      const poor = ok && !S.sandbox && cost > S.money;
+      const poor = ok && !S.sandbox && !year && cost > S.money;
       b.classList.toggle('lock', !ok);
-      b.classList.toggle('on', k === this.tool);
       b.classList.toggle('poor', poor);
-      setAttr(b, 'aria-pressed', String(k === this.tool));
       const sm = b.querySelector('small')!;
+      // the Dorfjahr pays with pieces, not money: the counts say it all
+      if (year) { sm.textContent = ''; continue; }
       // the long and short forms; phones show the short one
       const long = !ok ? tt('cost.locked', { n: UNLOCK[k] }) : S.sandbox ? tt('cost.free')
         : k === 'erase' ? tt('cost.erase', { n: money(COST.clearTree) }) : tt('cost', { n: money(cost) });
@@ -864,6 +974,31 @@ export class App {
       const html = forms + (poor ? `<span class="sr"> · ${esc(tt('tip.poor'))}</span>` : '');
       if (sm.innerHTML !== html) sm.innerHTML = html;
     }
+    // the Dorfjahr's dock is the Werkhof: its tag, with loose bridge and tunnel pieces once it has had some
+    $('d-tag').hidden = !year;
+    for (const [id, k] of [['d-bridge', 'bridge'], ['d-tunnel', 'tunnel']] as const) {
+      const el = $(id), total = S.yr && year ? S.yr.inv[k] : 0;
+      el.hidden = total <= 0;
+      if (total <= 0) continue;
+      const n = g.free(k), label = tt('goals.invRow', { item: cap(tt('inv.' + k)), free: num(n), total: num(total) });
+      el.querySelector('b')!.textContent = num(n);
+      setAttr(el, 'aria-label', label);
+      el.title = label;
+    }
+    // a divider only after a group with a tool on the dock; a narrow screen's group must have one too
+    let seen = false;
+    for (const el of $('tool-row').children as HTMLCollectionOf<HTMLElement>) {
+      if (el.classList.contains('sep')) { el.hidden = !seen; seen = false; } else if (el.dataset.tool && !el.hidden) seen = true;
+    }
+    if (!TOOLS.some((k) => GROUP_OF[k] === this.group && this.onDock(k))) this.setGroup('roads');
+    else this.dockGroups();
+  }
+
+  /** Dorfjahr: the Werkhof piece the tool's tile counts, if it has one. */
+  private toolPiece(k: Tool): InvKey | null {
+    const inv = this.g.s.yr?.inv;
+    if (k === 'line' && inv && inv.bus <= 0 && inv.train > 0) return 'train';
+    return TOOL_PIECE[k] ?? null;
   }
 
   setPaused(p: boolean): void {
@@ -907,6 +1042,8 @@ export class App {
     setAttr($('c-time'), 'aria-label', tt('hud.timeAria', { clock, n: g.dayN(), season }));
     const night = g.dark() > 0.25;
     if (night !== this.lastNight) { this.lastNight = night; $('i-clock').innerHTML = night ? ICON.moon : ICON.sun; }
+    $<HTMLButtonElement>('b-undo').disabled = !g.canUndo();
+    if (g.year) { this.yearHud(g.yearStatus()); return; }
     const cm = $('c-money');
     if (S.money !== this.moneyShown) {
       if (S.money > this.moneyShown) { cm.classList.add('money-flash'); setTimeout(() => cm.classList.remove('money-flash'), 500); }
@@ -929,10 +1066,47 @@ export class App {
     setAttr($('c-level'), 'aria-label', tt('hud.levelAria', { n: S.level, a: Math.max(0, S.trips - a), b: b - a }));
     $('m-level').style.width = `${Math.max(0, Math.min(100, ((S.trips - a) / (b - a)) * 100))}%`;
     $('t-trips').textContent = `${Math.max(0, S.trips - a)}/${b - a}`;
-    $<HTMLButtonElement>('b-undo').disabled = !g.canUndo();
+  }
+
+  /** The Dorfjahr chips: date and Jahresband, hearts, Ruhetage; and the Werkhof counts on the dock. */
+  private yearHud(st: YearStatus): void {
+    const season = tt('season.' + st.season), cy = $('c-year');
+    $('t-date').textContent = tt('hud.day', { n: st.day, season });
+    // from the second year on, the year comes first: the label ends with what a click does
+    const yearTxt = (st.yearN > 1 ? `${tt('hud.yearN', { n: st.yearN })} · ` : '') + tt('hud.year', { n: st.dayInYear, of: YEAR.days, season });
+    if (cy.title !== yearTxt) { cy.title = yearTxt; cy.setAttribute('aria-label', yearTxt); }
+    const ch = $('c-hearts'), heartsTxt = tt('hud.hearts', { count: st.hearts });
+    $('t-hearts').textContent = num(st.hearts);
+    if (ch.title !== heartsTxt) { ch.title = heartsTxt; ch.setAttribute('aria-label', heartsTxt); }
+    const cr = $('c-rest'), restTxt = tt('hud.rest', { count: st.rests });
+    cr.hidden = !(st.rests > 0 || st.hard);
+    cr.classList.toggle('hard', st.hard);
+    $('t-rest').textContent = num(st.rests);
+    setAttr(cr, 'aria-label', st.hard ? `${restTxt}. ${tt('hud.hard')}` : restTxt);
+    cr.title = st.hard ? tt('hud.hard') : restTxt;
+    this.paintBand(st);
+    const dock = INV_KEYS.map((k) => `${st.free[k]}/${st.inv[k]}`).join();
+    if (dock !== this.dockKey) { this.dockKey = dock; this.refreshTools(); }
+  }
+
+  /** Fills in the Jahresband: days gone, today (how far along), and the marks; each cell only when it changed. */
+  private paintBand(st: YearStatus): void {
+    const cells = $('yr-band').children as HTMLCollectionOf<HTMLElement>, shop = st.nextStake ? tt('svc.' + st.nextStake.t) : '';
+    st.band.forEach((c, k) => {
+      const el = cells[k], p = Math.round(c.p * 100);
+      const key = `${c.season}|${c.done}|${c.now}|${p}|${c.vote}|${c.stake && shop}|${c.quarter}`;
+      if (!el || this.bandKeys[k] === key) return;
+      this.bandKeys[k] = key;
+      el.className = `s${c.season}${c.done ? ' done' : ''}${c.now ? ' now' : ''}`;
+      el.style.setProperty('--p', `${p}%`);
+      el.innerHTML = (c.vote ? `<b class="mk vote" title="${esc(tt('band.vote'))}"></b>` : '')
+        + (c.stake && shop ? `<b class="mk stake" title="${esc(tt('band.stake', { shop }))}"></b>` : '')
+        + (c.quarter >= 0 ? `<b class="mk q" style="--qc:${QUARTER_COLORS[c.quarter]}" title="${esc(tt('band.quarter', { quarter: tt('q.' + c.quarter) }))}"></b>` : '');
+    });
   }
 
   private goals(): void {
+    if (this.g.year) { this.yearGoals(); return; }
     const g = this.g, S = g.s, a = tripsForLevel(S.level), b = tripsForLevel(S.level + 1), st = g.status();
     const m = S.mission, def = m ? missionDef(m.id) : undefined;
     $('g-sum').textContent = def ? tt('goals.sumMission', { name: tt('mission.' + def.id), count: Math.max(0, Math.ceil(missionDaysLeft(g))) }) : tt('goals.sum', { n: S.level, a: num(Math.max(0, S.trips - a)), b: num(b - a) });
@@ -960,10 +1134,7 @@ export class App {
       const shop = e.k === 'festival' && S.b[e.at] ? tt('svc.' + S.b[e.at].t) : '';
       li.push(['event', t('event.' + e.k, { shop })]);
     }
-    if (st.shopsNoDoor.length) li.push(['warn', t('warn.shops', { count: st.shopsNoDoor.length, shops: shopList(st.shopsNoDoor) })]);
-    if (st.worksNoDoor.length) li.push(['warn', t('warn.works', { count: st.worksNoDoor.length })]);
-    if (st.noDoor) li.push(['warn', t('warn.noDoor', { count: st.noDoor })]);
-    if (st.lost) li.push(['warn', t('warn.lost', { count: st.lost })]);
+    li.push(...doorWarnings(st));
     if (st.gate && st.gate.door < 0 && (S.level >= 2 || st.emptyShops)) li.push(['warn', t('warn.gate')]);
     if (st.shopsNoTruck.length) li.push(['warn', t('warn.truck', { count: st.shopsNoTruck.length, shops: shopList(st.shopsNoTruck) })]);
     if (st.emptyShops) li.push(['warn', t('warn.empty', { count: st.emptyShops })]);
@@ -975,6 +1146,21 @@ export class App {
     li.push(['', t(S.sandbox ? 'hint.sandbox' : hintKey('hint.' + Math.min(7, S.level)))]);
     const w = def ? 0 : Math.max(0, Math.min(100, ((S.trips - a) / (b - a)) * 100));
     const html = `${def ? '' : `<span class="meter"><i style="width:${w}%"></i></span>`}${top}<p>${t('goals.hearts', { count: S.trips })} · ${t('goals.people', { count: st.population })}</p><ul>${li.map(([c, x]) => `<li class="${c}">${x}</li>`).join('')}</ul>`;
+    const body = $('g-body');
+    if (body.innerHTML !== html) body.innerHTML = html;
+  }
+
+  /** Dorfjahr goals: what the Werkhof holds, what comes next, and places nobody can reach. */
+  private yearGoals(): void {
+    const g = this.g, ys = g.yearStatus();
+    $('g-sum').textContent = tt('goals.year', { n: ys.day, count: ys.hearts });
+    const stock = INV_KEYS.filter((k) => ys.inv[k] > 0)
+      .map((k) => `<li>${t('goals.invRow', { item: cap(tt('inv.' + k)), free: num(ys.free[k]), total: num(ys.inv[k]) })}</li>`).join('');
+    const li: [string, string][] = [['event', t('goals.nextVote', { n: ys.nextVoteDay })]];
+    if (ys.nextStake) li.push(['event', t('goals.nextStake', { shop: tt('svc.' + ys.nextStake.t), n: ys.nextStake.day })]);
+    if (ys.nextQuarterDay !== null) li.push(['event', t('goals.nextQuarter', { n: ys.nextQuarterDay })]);
+    li.push(...doorWarnings(g.status()));
+    const html = `<h3>${t('goals.inv')}</h3><ul>${stock}</ul><ul>${li.map(([c, x]) => `<li class="${c}">${x}</li>`).join('')}</ul>`;
     const body = $('g-body');
     if (body.innerHTML !== html) body.innerHTML = html;
   }
@@ -1029,16 +1215,22 @@ export class App {
     const bi = g.bld[i];
     if (bi >= 0) return this.buildingLine(S.b[bi]);
     if (S.kind[i] === KIND.LIGHT) return tt('tip.light', { a: S.lightA[i] || LIGHT_DEFAULT, b: S.lightB[i] || LIGHT_DEFAULT });
-    const tool = this.tool;
-    const price = (n: number) => (S.sandbox ? tt('cost.free') : tt('cost', { n: money(n) }));
-    // say so before the click when the town cannot pay
-    const poor = this.affordable(i) ? '' : ` · ${tt('tip.poor')}`;
+    const tool = this.tool, year = g.year;
+    if (year && g.isStake(i)) return tt('tip.stake', { shop: tt('svc.' + S.yr!.stake!.t) });
+    if (year && tool !== 'line' && !g.inBounds(i)) return tt('toast.fog');
+    // the Dorfjahr pays with pieces: the tip says how many are left in the Werkhof
+    const piece = year ? this.pieceAt(i) : null;
+    const price = (n: number) => (year ? (piece ? tt('tip.left', { n: num(g.free(piece)) }) : tt('cost.free')) : S.sandbox ? tt('cost.free') : tt('cost', { n: money(n) }));
+    // say so before the click when the town cannot pay (a Werkhof count of 0 says it already)
+    const poor = year || this.affordable(i) ? '' : ` · ${tt('tip.poor')}`;
+    const lockedBridge = () => (year ? tt('tip.bridgeYear') : tt('tip.bridgeLocked', { n: UNLOCK.bridge }));
+    const lockedTunnel = () => (year ? tt('tip.tunnelYear') : tt('tip.tunnelLocked', { n: UNLOCK.tunnel }));
     switch (tool) {
       case 'road':
       case 'main': {
         const type = tool === 'main' ? ROAD.MAIN : ROAD.LOCAL, p = g.roadPrice(i, type);
-        if (S.ter[i] === TER.WATER && !g.unlocked('bridge')) return tt('tip.bridgeLocked', { n: UNLOCK.bridge });
-        if (S.ter[i] === TER.ROCK && !g.unlocked('tunnel')) return tt('tip.tunnelLocked', { n: UNLOCK.tunnel });
+        if (S.ter[i] === TER.WATER && !g.unlocked('bridge')) return lockedBridge();
+        if (S.ter[i] === TER.ROCK && !g.unlocked('tunnel')) return lockedTunnel();
         if (p < 0) return tt(S.rail[i] ? 'tip.crossingNo' : 'tip.blocked');
         if (p === 0) return S.kind[i] === KIND.ROUNDABOUT ? tt('tip.kreiselTile') : '';
         if (S.road[i]) return tt('tip.upgrade', { price: price(p) }) + poor;
@@ -1068,8 +1260,8 @@ export class App {
       }
       case 'rail': {
         const p = g.railPrice(i);
-        if (S.ter[i] === TER.WATER && !g.unlocked('bridge')) return tt('tip.bridgeLocked', { n: UNLOCK.bridge });
-        if (S.ter[i] === TER.ROCK && !g.unlocked('tunnel')) return tt('tip.tunnelLocked', { n: UNLOCK.tunnel });
+        if (S.ter[i] === TER.WATER && !g.unlocked('bridge')) return lockedBridge();
+        if (S.ter[i] === TER.ROCK && !g.unlocked('tunnel')) return lockedTunnel();
         if (p < 0) return tt(S.road[i] ? 'tip.crossingNo' : 'tip.blocked');
         if (p === 0) return S.rmain[i] ? tt('tip.mainline') : '';
         if (S.road[i]) return tt('tip.crossing', { price: price(p) }) + poor;
@@ -1105,13 +1297,36 @@ export class App {
     }
   }
 
-  /** False when the current tool would cost more than the town has. */
+  /** Dorfjahr: the Werkhof piece the current tool would use up on tile i (null if it takes none). */
+  private pieceAt(i: number): InvKey | null {
+    const g = this.g, S = g.s;
+    switch (this.tool) {
+      case 'road': return needRoad(g, i, ROAD.LOCAL);
+      case 'main': return needRoad(g, i, ROAD.MAIN);
+      case 'kreisel': return S.kind[i] === KIND.ROUNDABOUT ? null : 'kreisel';
+      case 'ampel': return S.kind[i] === KIND.LIGHT ? null : 'ampel';
+      case 'park': return S.ter[i] === TER.PARK ? null : 'park';
+      case 'station': return S.stop[i] ? null : 'station';
+      case 'rail': return needRail(g, i);
+      default: return null;
+    }
+  }
+
+  /** False when the current tool would cost more than the town has; in the Dorfjahr, when the Werkhof has no such piece left. */
   affordable(i: number): boolean {
-    const S = this.g.s;
-    return S.sandbox || i < 0 || this.priceAt(i) <= S.money;
+    const g = this.g, S = g.s;
+    if (S.sandbox || i < 0) return true;
+    if (g.year) { const k = this.pieceAt(i); return !k || g.free(k) > 0; }
+    return this.priceAt(i) <= S.money;
   }
 
   private buildingLine(b: Building): string {
+    // Dorfjahr: homes and destinations belong to a quarter
+    if (this.g.year && b.q >= 0 && b.t !== 'gate') {
+      const quarter = tt('q.' + b.q);
+      if (b.t === 'house') return `${tt('tip.house', { name: b.n, status: this.houseStatus(b) })} · ${tt('tip.quarter', { quarter })}`;
+      return tt('tip.dest', { shop: b.t === 'work' ? tt(b.n) : tt('svc.' + b.t), quarter, pins: b.pins, slots: b.slots, pat: pct(b.pat * 100) });
+    }
     if (b.t === 'house') return tt('tip.house', { name: b.n, status: this.houseStatus(b) });
     if (b.t === 'gate') return tt('tip.gate', { count: b.visits });
     if (b.t === 'work') return tt('tip.work', { name: tt(b.n), n: b.staff, jobs: jobsOf(b) });
@@ -1279,16 +1494,18 @@ export class App {
       return `<div class="row2"><span>${label}</span><span class="bar"><i class="${low ? 'low' : ''}" data-w="${k}W" style="width:${vals[k + 'W']}"></i></span>${V(k, `${a}/${b}`, 'b')}</div>`;
     };
     const act = (a: string, label: string, primary = false, aria = '') => `<button class="btn${primary ? ' primary' : ''}" type="button" data-act="${a}"${aria ? ` aria-label="${esc(aria)}"` : ''}>${label}</button>`;
-    const price = (n: number) => (S.sandbox ? t('cost.free') : t('cost', { n: money(n) }));
+    // the Dorfjahr pays with Werkhof pieces: say how many are left instead of a price
+    const price = (n: number, piece: InvKey) => (g.year ? t('tip.left', { n: num(g.free(piece)) }) : S.sandbox ? t('cost.free') : t('cost', { n: money(n) }));
     const chip = (name: string, col: string) => `<span class="lchip" style="--c:${col}">${esc(name)}</span>`;
-    const upgrade = (b: Building) => b.lvl >= 2 ? `<p class="small">${t('insp.maxLevel')}</p>`
-      : `<p>${act('upgrade', t('insp.upgrade', { price: price(UPGRADE_COST[b.lvl + 1]) }))}</p>`;
+    // upgrades cost money; the Dorfjahr has none (its own extensions come with the Werkhof)
+    const upgrade = (b: Building) => g.year ? '' : b.lvl >= 2 ? `<p class="small">${t('insp.maxLevel')}</p>`
+      : `<p>${act('upgrade', t('insp.upgrade', { price: price(UPGRADE_COST[b.lvl + 1], 'ausbau') }))}</p>`;
     if (sel.kind === 'lines') {
       const d = this.draft, regio = mainStations(g).length;
       const draft = d
         ? `<div class="draft"><p><b>${t(d.mode === 'bus' ? 'line.newBus' : 'line.newRail')}</b> · ${t('line.stops', { count: d.stops.length })}${d.loop ? ` · ${t('line.loop')}` : ''}</p>
            <p class="small">${t(d.stops.length < 2 ? 'line.more' : d.loop || d.stops.length < 3 ? 'line.ready' : 'line.readyLoop')}</p>
-           <div class="btns">${d.stops.length >= 2 ? act('open', t('line.open', { price: price(d.mode === 'bus' ? COST.bus : COST.train) }), true) : ''}${act('drop', t('line.drop'))}</div></div>`
+           <div class="btns">${d.stops.length >= 2 ? act('open', t('line.open', { price: price(d.mode === 'bus' ? COST.bus : COST.train, fleetKey(d.mode)) }), true) : ''}${act('drop', t('line.drop'))}</div></div>`
         : `<p class="small">${t('line.howto')}</p>`;
       const lines = S.lines.map((l) => {
         const max = l.mode === 'bus' ? BUS.max : TRAIN.max, wait = l.stops.reduce((a, st) => a + (g.waiting.get(st) ?? []).filter((p) => p.line === l.id).length, 0);
@@ -1301,7 +1518,7 @@ export class App {
       const cost = S.lines.reduce((a, l) => a + l.n * (l.mode === 'bus' ? UPKEEP.bus : UPKEEP.train), 0);
       return {
         key: `lines:${d ? `${d.mode}${d.stops.length}${d.loop ? 'l' : ''}` : '-'}:${S.lines.map((l) => `${l.id}${l.loop ? 'l' : ''}`).join(',')}`, icon: null, vals,
-        html: `${head(t('line.title'), '')}${draft}${lines ? `<h3>${t('line.list')}</h3>${lines}` : ''}${cost && !S.sandbox ? `<p class="small">${t('line.upkeep', { n: money(cost) })}</p>` : ''}<p class="small">${t(regio ? 'line.regio' : 'line.regioNone', { count: regio })}</p>`,
+        html: `${head(t('line.title'), '')}${draft}${lines ? `<h3>${t('line.list')}</h3>${lines}` : ''}${cost && !S.sandbox && !g.year ? `<p class="small">${t('line.upkeep', { n: money(cost) })}</p>` : ''}<p class="small">${t(regio ? 'line.regio' : 'line.regioNone', { count: regio })}</p>`,
       };
     }
     if (sel.kind === 'train') {
@@ -1398,7 +1615,7 @@ export class App {
         html: `${head(t(under ? 'insp.under' : 'insp.xing'), t(under ? 'insp.underD' : 'insp.xingD'))}
           ${under ? '' : row(t('insp.barrier'), V('bar', t(closed ? 'insp.closedB' : 'insp.openB'), 'b'))}
           ${row(t('insp.waiting'), V('wait', waiting, 'b'))}
-          <p>${under ? act('under', t('insp.underRm')) : act('under', t('insp.underBuild', { price: price(COST.under) }), true)}</p>`,
+          <p>${under ? act('under', t('insp.underRm')) : act('under', t('insp.underBuild', { price: price(COST.under, 'bridge') }), true)}</p>`,
       };
     }
     if (k === KIND.LIGHT) {
@@ -1852,7 +2069,7 @@ export class App {
     const modes: Record<Mode, number> = { car: 0, walk: 0, bus: 0, train: 0 };
     for (const d of [...recent, g.todayStats()]) if (d.modes) for (const m of Object.keys(modes) as Mode[]) modes[m] += d.modes[m];
     const mTotal = modes.car + modes.walk + modes.bus + modes.train;
-    const MODE_COL: Record<Mode, string> = { car: '#d9503f', walk: '#4f9a3c', bus: '#e9b81f', train: '#2f7fc1' };
+    const MODE_COL: Record<Mode, string> = { car: '#d9503f', walk: '#4f9a3c', bus: '#f0a24a', train: '#2f7fc1' };
     const share = (m: Mode) => (mTotal ? Math.round((modes[m] * 100) / mTotal) : 0);
     const split = mTotal
       ? `<div class="split" role="img" aria-label="${esc(`${tt('stats.split')}: ${(Object.keys(modes) as Mode[]).map((m) => `${tt('mode.' + m)} ${pct(share(m))}`).join(', ')}`)}">${(Object.keys(modes) as Mode[]).filter((m) => modes[m]).map((m) => `<i style="flex:${modes[m]};background:${MODE_COL[m]}"></i>`).join('')}</div>

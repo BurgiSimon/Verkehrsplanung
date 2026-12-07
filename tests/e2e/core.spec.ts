@@ -13,11 +13,12 @@ async function tileXY(page: Page, i: number): Promise<[number, number]> {
   }, i);
 }
 
-async function start(page: Page): Promise<string[]> {
+/** Opens the game (a random village unless the hash names one) and closes the start menu. */
+async function start(page: Page, hash = '#e2e'): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('/#e2e');
+  await page.goto('/' + hash);
   await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
   await page.getByRole('button', { name: 'Los geht’s' }).click();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
@@ -127,7 +128,8 @@ test('the eraser warns before a tree the town cannot pay for', async ({ page, is
 });
 
 test('clearing several trees in one stroke says what they cost together', async ({ page, isMobile }) => {
-  const errors = await start(page);
+  // a village with open grass in view on both screens, so the four trees always find a row
+  const errors = await start(page, '#e2e&mode=cozy&seed=4711');
   // four trees in a row on open grass, then let their toasts pass
   const row = await page.evaluate(() => {
     const app = (window as any).__kg, g = app.g, S = g.s, C = S.cols, el = document.getElementById('cv')!, cv = el.getBoundingClientRect();

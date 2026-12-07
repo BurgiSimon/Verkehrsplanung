@@ -9,6 +9,8 @@ import {
 } from '../../src/render/palette';
 import { icon } from '../../src/render/sprites';
 import { KEYS_DE, KEYS_EN, setLang, t } from '../../src/ui/i18n';
+import { ICON } from '../../src/ui/icons';
+import styles from '../../src/styles.css?raw';
 
 // Kreiselglück borrows genre mechanics, never another game's name, look or texts.
 
@@ -17,6 +19,10 @@ const OTHER_GAMES = new RegExp(['mini', '[\\s_-]*', '(?:motor', 'ways?|metro)'].
 /** Swiss brands the game must not lean on. */
 const BRANDS = /SBB|PostAuto|Postauto/;
 const POST_YELLOW = '#ffcc00';
+/** Every script of the game as text (Vite inlines them). */
+const SOURCES = import.meta.glob<string>('../../src/**/*.ts', { query: '?raw', import: 'default', eager: true });
+/** The one colour allowed near Post yellow: the 2.0 post colour that old saves are migrated from. */
+const MIGRATION = "OLD_POST = '#e9b81f'";
 
 const REAL_TOWNS = [
   'Zürich', 'Genf', 'Basel', 'Lausanne', 'Bern', 'Winterthur', 'Luzern', 'St. Gallen', 'Lugano', 'Biel', 'Thun', 'Köniz',
@@ -106,6 +112,29 @@ describe('Kreiselglück keeps its own identity', () => {
     // the 2.0 post office colour was too close
     expect(deltaE('#e9b81f', POST_YELLOW)).toBeLessThan(30);
     for (const [k, s] of Object.entries(SERVICES)) expect(deltaE(s.color, POST_YELLOW), k).toBeGreaterThanOrEqual(30);
+  });
+
+  it('no colour anywhere in the code, styles or page comes close to Post yellow', () => {
+    const files: Record<string, string> = { ...SOURCES, 'src/styles.css': styles, 'index.html': indexHtml };
+    expect(Object.keys(SOURCES).length).toBeGreaterThan(10);
+    const near: string[] = [];
+    let seen = 0;
+    for (const [file, text] of Object.entries(files)) {
+      for (const m of text.replace(MIGRATION, '').matchAll(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi)) {
+        seen++;
+        const hex = m[0].length === 4 ? '#' + [...m[0].slice(1)].map((c) => c + c).join('') : m[0];
+        if (deltaE(hex.toLowerCase(), POST_YELLOW) < 30) near.push(`${file}: ${m[0]}`);
+      }
+    }
+    expect(seen).toBeGreaterThan(200);
+    expect(near).toEqual([]);
+  });
+
+  it('the coin is a plain coin, not a Swiss flag', () => {
+    expect(ICON.coin.toLowerCase()).not.toContain('#d52b1e');
+    // the 2.0 coin was a red disc with two white bars crossing
+    expect(ICON.coin).not.toMatch(/<rect/);
+    expect(ICON.coin).not.toMatch(/fill="#fff"/);
   });
 
   it('the post office pictogram is not Post yellow either', () => {

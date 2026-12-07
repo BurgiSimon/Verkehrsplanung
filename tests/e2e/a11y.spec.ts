@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { startGame } from './helpers';
 
 test.use({ locale: 'de-CH' });
 
@@ -254,6 +255,21 @@ test('HUD and inspector expose their values without chatter', async ({ page }) =
   await expect(more).toHaveAttribute('aria-disabled', 'true');
   await expect(more).toBeFocused();
   expect(await page.evaluate((i) => (window as any).__kg.g.s.lightA[i], i)).toBe(15);
+});
+
+test('every chip of the year HUD has a name, and the dock says what the Werkhof holds', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await startGame(page, '&mode=year&seed=4711&map=river&size=S&tut=0&votes=0&geduld=0');
+  await expect(page.locator('#c-year')).toHaveAttribute('aria-label', 'Dorfjahr: Tag 1 von 12, Frühling. Statistik öffnen');
+  await expect(page.locator('#c-hearts')).toHaveAttribute('aria-label', '0 Herzen: erfüllte Bestellungen');
+  const chips = page.locator('.stats .chip:visible');
+  expect(await chips.count()).toBeGreaterThanOrEqual(3);
+  for (const chip of await chips.all()) await expect(chip).toHaveAccessibleName(/\S/);
+  await expect(page.locator('.tool[data-tool=road]')).toHaveAccessibleName(/^Strasse: \d+ im Werkhof$/);
+  // the count badge is only visual: the name already carries it
+  await expect(page.locator('.tool[data-tool=road] .cnt')).toHaveAttribute('aria-hidden', 'true');
+  expect(errors).toEqual([]);
 });
 
 test('the hover preview shows when the town cannot pay', async ({ page, isMobile }) => {
