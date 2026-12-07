@@ -51,7 +51,7 @@ export function icon(g: Ctx, t: BuildingType, x: number, y: number, r: number): 
     g.strokeStyle = '#fff6df'; g.lineWidth = 0.9;
     g.beginPath(); g.moveTo(-5, -3.2); g.lineTo(0, 0.8); g.lineTo(5, -3.2); g.stroke();
   } else if (t === 'badi') {
-    g.fillStyle = '#f4c430'; g.beginPath(); g.arc(2.8, -2.8, 2, 0, TAU); g.fill();
+    g.fillStyle = '#f59322'; g.beginPath(); g.arc(2.8, -2.8, 2, 0, TAU); g.fill();
     g.strokeStyle = '#2f8fd8'; g.lineWidth = 1.4;
     for (const k of [1, 4]) {
       g.beginPath(); g.moveTo(-5.5, k);
@@ -67,7 +67,7 @@ export function icon(g: Ctx, t: BuildingType, x: number, y: number, r: number): 
   } else if (t === 'school') {
     // a pencil
     g.rotate(-0.75);
-    g.fillStyle = '#f2c230'; g.fillRect(-4.6, -1.7, 7.4, 3.4);
+    g.fillStyle = '#f39a3b'; g.fillRect(-4.6, -1.7, 7.4, 3.4);
     g.fillStyle = '#ef8fa6'; rr(g, -6.4, -1.7, 2, 3.4, 0.7); g.fill();
     g.fillStyle = '#e8d3b0'; g.beginPath(); g.moveTo(2.8, -1.7); g.lineTo(6, 0); g.lineTo(2.8, 1.7); g.fill();
     g.fillStyle = '#3a3a3a'; g.beginPath(); g.moveTo(5, -0.55); g.lineTo(6, 0); g.lineTo(5, 0.55); g.fill();
@@ -202,7 +202,7 @@ export function drawHouse(g: Ctx, b: Building, se: number): void {
 function levelStars(g: Ctx, b: Building): void {
   for (let k = 0; k < b.lvl; k++) {
     const cx = b.x * T + 4.5 + k * 5.5, cy = b.y * T + 28.5;
-    g.fillStyle = '#f2c230'; g.strokeStyle = '#8a6a10'; g.lineWidth = 0.6;
+    g.fillStyle = '#e8a04a'; g.strokeStyle = '#8a6a10'; g.lineWidth = 0.6;
     g.beginPath();
     for (let q = 0; q < 10; q++) {
       const r = q % 2 ? 1.1 : 2.6, a = -Math.PI / 2 + (q * Math.PI) / 5;
@@ -241,7 +241,7 @@ export function drawShop(g: Ctx, b: Building, se: number, c = SERVICES[b.t as ke
   if (b.lvl >= 1) {
     // flower boxes and a bench out front
     g.fillStyle = '#8a5a3c'; g.fillRect(x + 4.5, y + 27, 9, 1.6);
-    for (let k = 0; k < 4; k++) { g.fillStyle = ['#e5484d', '#ffd23f', '#f7b5cb', '#ffffff'][k]; g.beginPath(); g.arc(x + 5.8 + k * 2.2, y + 26.6, 0.9, 0, TAU); g.fill(); }
+    for (let k = 0; k < 4; k++) { g.fillStyle = ['#e5484d', '#f39a3b', '#f7b5cb', '#ffffff'][k]; g.beginPath(); g.arc(x + 5.8 + k * 2.2, y + 26.6, 0.9, 0, TAU); g.fill(); }
   }
   sign(g, b.t, x + 16, y + 7.5, 8.6, c);
   levelStars(g, b);
@@ -557,7 +557,7 @@ function drawParkGround(g: Ctx, game: Game, i: number, se: number, P: SeasonPale
     // pond (frozen in winter)
     g.fillStyle = se === 3 ? '#dceefa' : P.water; g.beginPath(); g.ellipse(cx, cy, 5.6, 4.4, 0.3, 0, TAU); g.fill();
     g.strokeStyle = P.shore; g.lineWidth = 1; g.stroke();
-    if (se < 3) { g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(cx + 1.5, cy - 0.5, 1.4, 0.9, 0, 0, TAU); g.fill(); g.fillStyle = '#f2a33a'; g.fillRect(cx + 2.7, cy - 0.8, 0.9, 0.5); }
+    if (se < 3) { g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(cx + 1.5, cy - 0.5, 1.4, 0.9, 0, 0, TAU); g.fill(); g.fillStyle = '#f39a3b'; g.fillRect(cx + 2.7, cy - 0.8, 0.9, 0.5); }
   } else if (v === 1) {
     // fountain
     g.fillStyle = '#cfc8bb'; g.beginPath(); g.arc(cx, cy, 5.4, 0, TAU); g.fill();
@@ -568,7 +568,7 @@ function drawParkGround(g: Ctx, game: Game, i: number, se: number, P: SeasonPale
     // flower bed
     g.fillStyle = se === 3 ? '#eef2f4' : '#8a6a4a'; g.beginPath(); g.arc(cx, cy, 5.2, 0, TAU); g.fill();
     if (se < 3) for (let q = 0; q < 9; q++) {
-      g.fillStyle = (se === 2 ? ['#e68a2e', '#d4552f', '#ebb83c'] : ['#e5484d', '#ffd23f', '#f7b5cb', '#ffffff', '#8b5cf6'])[q % (se === 2 ? 3 : 5)];
+      g.fillStyle = (se === 2 ? ['#e68a2e', '#d4552f', '#c99a3a'] : ['#e5484d', '#f39a3b', '#f7b5cb', '#ffffff', '#8b5cf6'])[q % (se === 2 ? 3 : 5)];
       const a = q * 2.4, r = q === 0 ? 0 : 1.6 + (q % 3) * 1.1;
       g.beginPath(); g.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1.05, 0, TAU); g.fill();
     }
@@ -577,7 +577,7 @@ function drawParkGround(g: Ctx, game: Game, i: number, se: number, P: SeasonPale
     g.fillStyle = se === 3 ? '#f2f4f6' : '#ecd9a3'; rr(g, cx - 5, cy - 4.5, 10, 9, 2); g.fill();
     g.fillStyle = '#e5484d'; g.fillRect(cx - 3.8, cy - 3.2, 1.6, 6.4);
     g.fillStyle = '#2f8fd8'; g.fillRect(cx - 2.2, cy - 1, 6, 2);
-    g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(cx + 2.4, cy - 2.6, 1, 0, TAU); g.fill();
+    g.fillStyle = '#f39a3b'; g.beginPath(); g.arc(cx + 2.4, cy - 2.6, 1, 0, TAU); g.fill();
   }
 }
 
@@ -707,7 +707,7 @@ export function drawRoads(g: Ctx, game: Game, tiles: number[], se: number): void
       g.beginPath(); g.arc(x, y, T * 0.16, 0, TAU); g.fill(); g.stroke();
       if (se !== 3) {
         for (let q = 0; q < 3; q++) {
-          g.fillStyle = ['#e5484d', '#ffd23f', '#ffffff'][q];
+          g.fillStyle = ['#e5484d', '#f39a3b', '#ffffff'][q];
           g.beginPath(); g.arc(x + Math.cos(q * 2.1) * 2.2, y + Math.sin(q * 2.1) * 2.2, 1.1, 0, TAU); g.fill();
         }
       }

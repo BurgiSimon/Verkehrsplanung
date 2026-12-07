@@ -105,7 +105,8 @@ export class Renderer {
   onEvent(e: GameEvent): void {
     if (e.type === 'invalidate') this.layer.invalidate(e.tiles);
     else if (e.type === 'season') this.initAmbient();
-    else if (e.type === 'heart') this.parts.push({ k: 'h', x: e.x, y: e.y, t: e.pay === 0 && Math.random() < 0.9 ? -Math.random() * 0.6 : 0, life: 1.6, v: e.pay, dx: 0, dy: 0, r: 0, col: '' });
+    // a level-up bursts into hearts that start a little apart; a Dorfjahr heart is one filled order and shows at once
+    else if (e.type === 'heart') this.parts.push({ k: 'h', x: e.x, y: e.y, t: e.pay === 0 && !this.g.year && Math.random() < 0.9 ? -Math.random() * 0.6 : 0, life: 1.6, v: e.pay, dx: 0, dy: 0, r: 0, col: '' });
     else if (e.type === 'coin') this.parts.push({ k: 'c', x: e.x, y: e.y, t: 0, life: 1.6, v: e.pay, dx: 0, dy: 0, r: 0, col: '' });
     else if (e.type === 'puff') {
       for (let k = 0; k < 7; k++) {
@@ -227,7 +228,7 @@ export class Renderer {
         const h = OPP(e), o = RW / 2 + 2.8;
         const px = x * T + MID[e][0] + DX[h] * 3.5 - DY[h] * o, py = y * T + MID[e][1] + DY[h] * 3.5 + DX[h] * o;
         ctx.fillStyle = '#2a2f38'; ctx.beginPath(); ctx.arc(px, py, 2.7, 0, TAU); ctx.fill();
-        ctx.fillStyle = ph < 0 ? '#ffb020' : ph === (e & 1) ? '#3ddc6a' : '#ff4d3d';
+        ctx.fillStyle = ph < 0 ? '#ff8f1f' : ph === (e & 1) ? '#3ddc6a' : '#ff4d3d';
         ctx.beginPath(); ctx.arc(px, py, 1.7, 0, TAU); ctx.fill();
       }
     }
@@ -256,7 +257,7 @@ export class Renderer {
         } else {
           if (a.s > 0.55) continue;
           ctx.globalAlpha = 0.85;
-          ctx.fillStyle = se === 0 ? '#f7bfd0' : ['#e68a2e', '#d4552f', '#ebb83c'][Math.floor(a.s * 6) % 3];
+          ctx.fillStyle = se === 0 ? '#f7bfd0' : ['#e68a2e', '#d4552f', '#c99a3a'][Math.floor(a.s * 6) % 3];
           ctx.beginPath(); ctx.ellipse(a.x, a.y, 1.8, 1, a.r, 0, TAU); ctx.fill();
         }
       }
@@ -269,7 +270,7 @@ export class Renderer {
       const x = c.x, y = c.y - 9 + (rm ? 0 : Math.sin(t * 6 + c.id) * 0.6);
       ctx.fillStyle = '#ffffff';
       ctx.beginPath(); ctx.arc(x, y, 4.6, 0, TAU); ctx.fill();
-      ctx.strokeStyle = '#e0a526'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.strokeStyle = '#e3963a'; ctx.lineWidth = 1.2; ctx.stroke();
       ctx.fillStyle = '#c0392b';
       ctx.fillRect(x - 0.7, y - 2.8, 1.4, 3.4);
       ctx.beginPath(); ctx.arc(x, y + 2.2, 0.8, 0, TAU); ctx.fill();
@@ -324,7 +325,7 @@ export class Renderer {
         ctx.fillStyle = '#ef4b5f'; ctx.fill();
       } else {
         ctx.beginPath(); ctx.arc(p.x, y, 4, 0, TAU);
-        ctx.fillStyle = '#f2c230'; ctx.fill();
+        ctx.fillStyle = '#c9963a'; ctx.fill();
       }
       ctx.lineWidth = 1; ctx.strokeStyle = '#ffffff'; ctx.stroke();
       if (p.v > 0 && cam.s > 0.5) {
@@ -461,7 +462,7 @@ export class Renderer {
     }
     const bx = x + 3, by = y + 1;
     ctx.fillStyle = '#ffffff'; rr(ctx, bx, by, 14, 8, 3); ctx.fill();
-    ctx.strokeStyle = n >= 4 ? '#d52b1e' : '#e0a526'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = n >= 4 ? '#d52b1e' : '#e3963a'; ctx.lineWidth = 1; ctx.stroke();
     ctx.fillStyle = '#4a4f57';
     ctx.beginPath(); ctx.arc(bx + 3.6, by + 2.8, 1.2, 0, TAU); ctx.fill();
     ctx.beginPath(); ctx.ellipse(bx + 3.6, by + 5.6, 1.9, 1.5, 0, Math.PI, 0); ctx.fill();
@@ -497,7 +498,7 @@ export class Renderer {
       for (let i = 0; i < S.stop.length; i++) {
         if (!S.stop[i] || S.lines.some((l) => l.stops.includes(i))) continue;
         const [x, y] = at(i);
-        ctx.strokeStyle = S.stop[i] === STOP.STATION ? '#1d3b6e' : '#e0a526'; ctx.lineWidth = 1.6; ctx.setLineDash([2, 2]);
+        ctx.strokeStyle = S.stop[i] === STOP.STATION ? '#1d3b6e' : '#e3963a'; ctx.lineWidth = 1.6; ctx.setLineDash([2, 2]);
         ctx.beginPath(); ctx.arc(x, y, 6 + (rm ? 0 : Math.sin(t * 3) * 0.6), 0, TAU); ctx.stroke(); ctx.setLineDash([]);
       }
     }

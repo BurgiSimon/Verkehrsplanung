@@ -421,10 +421,14 @@ export class Input {
     this.cameraMoved = true;
   }
 
-  /** Whether the hovered tile can take the current tool; also false when the town cannot pay for it. */
+  /**
+   * Whether the hovered tile can take the current tool; also false when the town cannot pay for it
+   * (in the Dorfjahr: when the Werkhof has no such piece left, the fog hides the tile, or the Baugespann stands there).
+   */
   private valid(i: number): boolean {
-    const app = this.app, g = app.g, S = g.s;
-    switch (app.tool) {
+    const app = this.app, g = app.g, S = g.s, tool = app.tool;
+    if (g.year && tool !== 'line' && (!g.inBounds(i) || (g.isStake(i) && (tool === 'road' || tool === 'main' || tool === 'rail' || tool === 'park')))) return false;
+    switch (tool) {
       case 'road': return g.roadPrice(i, ROAD.LOCAL) >= 0 && app.affordable(i);
       case 'main': return g.roadPrice(i, ROAD.MAIN) >= 0 && app.affordable(i);
       case 'kreisel': case 'ampel': return S.road[i] > 0 && g.deg(i) >= 3 && app.affordable(i);

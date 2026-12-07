@@ -157,6 +157,10 @@ test('new village dialog creates the chosen landscape', async ({ page }) => {
   await page.getByRole('button', { name: 'Neues Dorf' }).click();
   await page.locator('#nv-name').fill('Testwil');
   await page.locator('label.card', { hasText: 'Bergtal' }).click();
+  // three ways to play, the current one chosen; the Herausforderung belongs to the Dorfjahr
+  await expect(page.locator('.cards.modes label.card')).toHaveText([/^Dorfjahr/, /^Gemütlich/, /^Freies Bauen/]);
+  await expect(page.locator('input[name=mode][value=cozy]')).toBeChecked();
+  await expect(page.locator('#nv-hard')).toBeDisabled();
   await page.locator('label.card', { hasText: 'Freies Bauen' }).click();
   await page.getByRole('button', { name: 'Dorf gründen' }).click();
   await expect(page.locator('#town')).toHaveText('Testwil');

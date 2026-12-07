@@ -79,12 +79,12 @@ async function freePlay(page: Page): Promise<void> {
   await expect(page.locator('#tutorial')).toBeHidden();
 }
 
-test('header and tool tray fit from 320 px phones to small tablets', async ({ page }) => {
+test('header and tool tray fit from 320 px phones to laptops', async ({ page }) => {
   const errors = await start(page);
   const cdp = await page.context().newCDPSession(page);
   // notches in landscape (left and right), where the browser lets us fake them
   const notch = (n: number) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, bottom: 0, left: n, right: n } }).then(() => true, () => false);
-  const sizes = [[320, 568, 0], [360, 640, 0], [390, 844, 0], [568, 320, 0], [640, 360, 0], [812, 375, 44], [844, 390, 0], [601, 900, 0], [640, 900, 0], [700, 1000, 0]];
+  const sizes = [[320, 568, 0], [360, 640, 0], [390, 844, 0], [568, 320, 0], [640, 360, 0], [812, 375, 44], [844, 390, 0], [601, 900, 0], [640, 900, 0], [700, 1000, 0], [768, 1024, 0], [1024, 768, 0], [1280, 800, 0]];
   for (const money of [12500, 123456]) for (const [width, height, inset] of sizes) {
     if (!(await notch(inset)) && inset) continue;
     await page.setViewportSize({ width, height });

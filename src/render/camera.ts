@@ -54,6 +54,8 @@ function strips(b: Box, W: number, H: number): Insets[] {
 const size = (i: Insets) => i.l + i.t + i.r + i.b;
 const merge = (a: Insets, b: Insets): Insets => ({ l: Math.max(a.l, b.l), t: Math.max(a.t, b.t), r: Math.max(a.r, b.r), b: Math.max(a.b, b.b) });
 const real = (b: Box) => b.x1 - b.x0 > 0 && b.y1 - b.y0 > 0;
+/** A bigger map wins; at the same size, the one that keeps less of the screen free, so it is not pushed aside for nothing. */
+const bigger = (a: { s: number; ins: Insets }, b: { s: number; ins: Insets }) => a.s > b.s + 1e-9 || (a.s > b.s - 1e-9 && size(a.ins) < size(b.ins));
 
 /** Every way to pick one entry from each list. */
 function* combos<V>(opts: V[][]): Generator<V[]> {
@@ -92,17 +94,17 @@ export function panelInsets(W: number, H: number, ww: number, wh: number, p: Pan
   }
   // the best fit that avoids just the need panels...
   let best = all[0];
-  for (const c of all) if (c.n === 0 && c.s > best.s) best = c;
+  for (const c of all) if (c.n === 0 && bigger(c, best)) best = c;
   // ...or, if that hides a focus spot, the best one that does not, unless it is far smaller
   if (best.hides) {
     let safe = null;
-    for (const c of all) if (c.fits && !c.hides && c.s >= best.s * (1 - FOCUS_COST) && (!safe || c.s > safe.s)) safe = c;
+    for (const c of all) if (c.fits && !c.hides && c.s >= best.s * (1 - FOCUS_COST) && (!safe || bigger(c, safe))) safe = c;
     if (safe) best = safe;
   }
   // then keep as many nice panels free as stay cheap
   const floor = best.s * (1 - NICE_COST);
   for (const c of all) {
-    if (c.s >= floor && (!c.hides || best.hides) && (c.n > best.n || (c.n === best.n && c.s > best.s))) best = c;
+    if (c.s >= floor && (!c.hides || best.hides) && (c.n > best.n || (c.n === best.n && bigger(c, best)))) best = c;
   }
   // scrolling room: for each panel, the thinnest strip along an edge it sits on
   let reach = best.ins;

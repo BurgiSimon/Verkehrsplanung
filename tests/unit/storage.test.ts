@@ -4,7 +4,8 @@ import { createGame } from '../../src/core/game';
 import { deserialize, serialize } from '../../src/core/save';
 import { applySettings, type Settings } from '../../src/settings';
 import {
-  BADGES_KEY, OWNER_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, storeBadges, tryWrite, worthKeeping, write,
+  BADGES_KEY, OWNER_KEY, RECORDS_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, readRecords, storeBadges, storeRecord, tryWrite,
+  worthKeeping, write,
   type Store,
 } from '../../src/storage';
 
@@ -245,11 +246,39 @@ describe('previous village', () => {
   });
 });
 
+describe('best years', () => {
+  it('keep the best hearts per map', () => {
+    const s = new MemStore();
+    expect(readRecords(s)).toEqual({});
+    storeRecord('river-S', 120, s);
+    storeRecord('river-S', 90, s);
+    expect(readRecords(s)).toEqual({ 'river-S': 120 });
+    storeRecord('alps-M', 40, s);
+    storeRecord('river-S', 150, s);
+    expect(readRecords(s)).toEqual({ 'river-S': 150, 'alps-M': 40 });
+    expect(JSON.parse(s.getItem(RECORDS_KEY)!)).toEqual({ 'river-S': 150, 'alps-M': 40 });
+  });
+
+  it('ignore unknown maps and bad numbers, and survive broken or blocked storage', () => {
+    const s = new MemStore();
+    s.setItem(RECORDS_KEY, JSON.stringify({ 'river-S': 12.7, 'moon-S': 5, 'lake-M': -1, 'lake-L': 'x', 'alps-S': Number.MAX_VALUE }));
+    expect(readRecords(s)).toEqual({ 'river-S': 12, 'alps-S': 1e9 });
+    storeRecord('moon-S', 3, s);
+    expect(readRecords(s)['moon-S']).toBeUndefined();
+    s.setItem(RECORDS_KEY, '{oops');
+    expect(readRecords(s)).toEqual({});
+    s.blocked = true;
+    expect(() => storeRecord('lake-S', 7, s)).not.toThrow();
+    expect(() => storeRecord('lake-S', 7, null)).not.toThrow();
+    expect(readRecords(null)).toEqual({});
+  });
+});
+
 describe('settings', () => {
   it('take valid fields from a host snapshot', () => {
-    const base: Settings = { lang: 'de', music: 0.6, sfx: 0.8, muted: false, reducedMotion: false, grid: false };
+    const base: Settings = { lang: 'de', music: 0.6, sfx: 0.8, muted: false, reducedMotion: false, grid: false, nightFast: true };
     applySettings(base, { lang: 'en', music: 7, sfx: Number.NaN, muted: true, grid: 'yes' });
-    expect(base).toEqual({ lang: 'en', music: 1, sfx: 0.8, muted: true, reducedMotion: false, grid: false });
+    expect(base).toEqual({ lang: 'en', music: 1, sfx: 0.8, muted: true, reducedMotion: false, grid: false, nightFast: true });
     expect(applySettings(base, null)).toBe(base);
   });
 });

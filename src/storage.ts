@@ -11,6 +11,8 @@ import type { GameState } from './core/types';
 export const PREV_KEY = 'kreiselglueck:save:prev';
 /** Badges earned in any village: { id: day }. */
 export const BADGES_KEY = 'kreiselglueck:badges';
+/** The best Dorfjahr per map type and size: { 'river-S': hearts }. */
+export const RECORDS_KEY = 'kreiselglueck:records';
 /** Id of the tab that may write the save. */
 export const OWNER_KEY = 'kreiselglueck:owner';
 const PROBE_KEY = 'kreiselglueck:probe';
@@ -90,6 +92,31 @@ export function storeBadges(add: Badges, s: Store | null = getStore()): boolean 
   const all = readBadges(s);
   mergeBadges(all, cleanBadges(add));
   return write(BADGES_KEY, JSON.stringify(all), s);
+}
+
+// ------------------------------------------------------------------ best years
+export type Records = Record<string, number>;
+const RECORD_ID = /^(river|lake|alps)-(S|M|L)$/;
+
+/** The stored best years, with known map keys and whole, non-negative heart counts only. */
+export function readRecords(s: Store | null = getStore()): Records {
+  const out: Records = {};
+  try {
+    const raw = JSON.parse(read(RECORDS_KEY, s) ?? '{}') as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (RECORD_ID.test(k) && typeof v === 'number' && Number.isFinite(v) && v >= 0) out[k] = Math.min(1e9, Math.floor(v));
+    }
+  } catch { /* unreadable: no records */ }
+  return out;
+}
+
+/** Notes a finished year on map `key` ('river-S'); only a better year replaces the best one. */
+export function storeRecord(key: string, hearts: number, s: Store | null = getStore()): void {
+  const all = readRecords(s);
+  if (!RECORD_ID.test(key) || hearts <= (all[key] ?? 0)) return;
+  all[key] = Math.floor(hearts);
+  write(RECORDS_KEY, JSON.stringify(all), s);
 }
 
 // ------------------------------------------------------------------ tab ownership
