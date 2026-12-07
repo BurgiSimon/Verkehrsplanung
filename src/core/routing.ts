@@ -2,9 +2,9 @@ import { DX, DY, KIND, MAIN_SPEED, OPP, ROAD, type ServiceType } from './constan
 import type { Game } from './game';
 import type { Building } from './types';
 
-type HeapItem = [number, number];
+export type HeapItem = [number, number];
 
-function hpush(h: HeapItem[], it: HeapItem): void {
+export function hpush(h: HeapItem[], it: HeapItem): void {
   h.push(it);
   let i = h.length - 1;
   while (i > 0) {
@@ -15,7 +15,7 @@ function hpush(h: HeapItem[], it: HeapItem): void {
   }
 }
 
-function hpop(h: HeapItem[]): HeapItem {
+export function hpop(h: HeapItem[]): HeapItem {
   const top = h[0], last = h.pop()!;
   if (h.length) {
     h[0] = last;
@@ -33,11 +33,14 @@ function hpop(h: HeapItem[]): HeapItem {
   return top;
 }
 
-/** Cost of driving through tile v: base speed, junction delays, live traffic and remembered congestion. */
+/** Cost of driving through tile v: base speed, junction delays, live traffic and remembered congestion. Closed tiles: Infinity. */
 export function tileCost(g: Game, v: number): number {
+  if (g.closed.has(v)) return Infinity;
   const k = g.s.kind[v], o = g.occ.get(v);
   let c = g.s.road[v] === ROAD.MAIN ? 1 / MAIN_SPEED : 1;
   c += k === KIND.ROUNDABOUT ? 0.3 : k === KIND.LIGHT ? 0.6 : g.rdeg(v) >= 3 ? 0.8 : g.deg(v) >= 3 ? 0.15 : 0;
+  // level crossings: now and then the barriers are down
+  if (g.s.rail[v] && k !== KIND.UNDER) c += g.xing.has(v) ? 2 : 0.4;
   if (o) c += o.length * 0.6;
   c += Math.min(2, g.heat[v] * 0.4);
   return c;
@@ -54,7 +57,7 @@ const UTURN_COST = 2;
 const rightOf = (h: number): number => (h + 1) & 3;
 
 /** A street tile with driveways but no real junction: "right in, right out" applies there. */
-const isDrivewayStreet = (g: Game, u: number): boolean => g.s.kind[u] === KIND.PLAIN && g.rdeg(u) < 3 && g.deg(u) >= 3;
+const isDrivewayStreet = (g: Game, u: number): boolean => !g.ctl(u) && g.rdeg(u) < 3 && g.deg(u) >= 3;
 
 /**
  * May a vehicle that entered tile u through edge `ein` leave through road edge `d`?
@@ -63,7 +66,7 @@ const isDrivewayStreet = (g: Game, u: number): boolean => g.s.kind[u] === KIND.P
  */
 export function moveOK(g: Game, u: number, ein: number, d: number): boolean {
   const S = g.s;
-  if (S.kind[u] !== KIND.PLAIN || g.rdeg(u) >= 3) return true;
+  if (g.ctl(u) || g.rdeg(u) >= 3) return true;
   if (!((S.conn[u] >> ein) & 1)) {
     if (g.deg(u) < 3) return true;
     const r = rightOf(OPP(ein));
@@ -142,19 +145,42 @@ export function planFrom(g: Game, from: Building): (to: Building) => Plan | null
   };
 }
 
-export interface TripPlan extends Plan { dest: Building }
+export interface TripPlan extends Plan { dest: Building; cost: number }
 
-/** Nearest reachable building of the given service (by travel cost). */
-export function planTrip(g: Game, h: Building, serv: ServiceType): TripPlan | null {
-  if (h.door < 0) return null;
+/** Nearest reachable building among `dests` (by travel cost). */
+export function planTripTo(g: Game, h: Building, dests: Building[]): TripPlan | null {
+  if (h.door < 0 || !dests.length) return null;
   const sein = OPP(h.door);
   const S = search(g, g.doorT(h), sein);
   let best: Building | null = null, bst = -1, bd = Infinity;
-  for (const b of g.s.b) {
-    if (b.t !== serv || b.door < 0) continue;
+  for (const b of dests) {
+    if (b.door < 0 || b === h) continue;
     const st = bestArrival(g, S, g.doorT(b), OPP(b.door));
     if (st >= 0 && S.dist[st] < bd) { bd = S.dist[st]; best = b; bst = st; }
   }
   if (!best) return null;
-  return { route: tilesTo(S, bst), dest: best, sein, fout: OPP(best.door) };
+  return { route: tilesTo(S, bst), dest: best, sein, fout: OPP(best.door), cost: bd };
+}
+
+/** Nearest reachable building of the given service (by travel cost). */
+export function planTrip(g: Game, h: Building, serv: ServiceType): TripPlan | null {
+  return planTripTo(g, h, g.s.b.filter((b) => b.t === serv));
+}
+
+/**
+ * Route for a bus from tile `src` (entered through `ein`) to the stop on tile `stop`, where it halts
+ * on the way straight through. `fout` is the exit straight on.
+ */
+export function planToStop(g: Game, src: number, ein: number, stop: number): Plan | null {
+  const S = search(g, src, ein);
+  let best = -1, bd = Infinity;
+  for (let e = 0; e < 4; e++) {
+    if (!((g.s.conn[stop] >> e) & 1) || !((g.s.conn[stop] >> OPP(e)) & 1)) continue;
+    const st = stop * 4 + e;
+    // the stop tile itself is the start: only a route that comes back to it counts
+    if (stop === src && e === ein) continue;
+    if (S.dist[st] < bd) { bd = S.dist[st]; best = st; }
+  }
+  if (best < 0) return null;
+  return { route: tilesTo(S, best), sein: ein, fout: OPP(best & 3) };
 }

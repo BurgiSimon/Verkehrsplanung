@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACHIEVEMENTS } from '../../src/core/achievements';
-import { SERVICE_TYPES, UNLOCK, type Tool } from '../../src/core/constants';
+import { LAST_DEF_LEVEL, SERVICE_TYPES, UNLOCK, type Tool } from '../../src/core/constants';
+import { WORK_NAMES } from '../../src/core/buildings';
+import { MISSIONS } from '../../src/core/missions';
 import { KEYS_DE, KEYS_EN, cap, detectLang, list, num, pct, setLang, t, tt } from '../../src/ui/i18n';
 
-const TOOLS: Tool[] = ['road', 'main', 'kreisel', 'ampel', 'tree', 'erase'];
-const HELP = ['goal', 'build', 'junctions', 'driveways', 'goods', 'mood', 'camera', 'keys'];
+const TOOLS: Tool[] = ['road', 'main', 'kreisel', 'ampel', 'tree', 'erase', 'park', 'stop', 'line', 'rail', 'station'];
+const HELP = ['goal', 'build', 'junctions', 'driveways', 'goods', 'people', 'transit', 'rail', 'challenges', 'mood', 'camera', 'keys'];
+const GOALS = ['trips', 'kreisel', 'bridges', 'commutes', 'mood', 'busRides', 'trainRides', 'stations', 'visitors', 'pop', 'share', 'level', 'under'];
+const QUESTS = ['transit', 'walk', 'avg', 'park', 'connect', 'trips', 'visitors', 'noGhost'];
+const EVENTS = ['roadwork', 'snow', 'festival'];
 const range = (a: number, b: number) => Array.from({ length: b - a + 1 }, (_, k) => String(a + k));
 
 /** Keys built at runtime from a prefix: the part after the prefix must be one of these. */
@@ -12,14 +17,22 @@ const DYNAMIC: Record<string, string[]> = {
   'season.': range(0, 3),
   'tool.': [...TOOLS, 'undo'],
   'toast.locked.': TOOLS.filter((k) => UNLOCK[k] > 1),
-  'svc.': [...SERVICE_TYPES, 'gate'],
-  'to.': SERVICE_TYPES,
-  'at.': SERVICE_TYPES,
+  'svc.': [...SERVICE_TYPES, 'gate', 'away', 'work'],
+  'to.': [...SERVICE_TYPES, 'work', 'gate'],
+  'at.': [...SERVICE_TYPES, 'work', 'gate'],
   'the.': SERVICE_TYPES,
-  'next.': [...range(2, 6), 'n'],
-  'next.sb.': range(2, 4),
-  'toast.level.': [...range(2, 6), 'n'],
-  'hint.': range(1, 5),
+  'next.': [...range(2, LAST_DEF_LEVEL), 'n'],
+  'next.sb.': range(2, LAST_DEF_LEVEL),
+  'toast.level.': [...range(2, LAST_DEF_LEVEL), 'n'],
+  'hint.': range(1, 7),
+  'grp.': ['roads', 'green', 'transit'],
+  'mode.': ['car', 'walk', 'bus', 'train'],
+  'mission.': MISSIONS.map((m) => m.id),
+  'goal.': GOALS,
+  'quest.': QUESTS,
+  'event.': EVENTS,
+  'toast.event.': EVENTS.flatMap((k) => [k + '.on', k + '.off']),
+  'work.': WORK_NAMES.map((k) => k.slice(5)),
   'tut.': range(0, 5),
   'map.': ['river', 'lake', 'alps'],
   'size.': ['S', 'M', 'L'],
@@ -108,7 +121,7 @@ describe('plurals and formats', () => {
     expect(t('warn.noDoor', { count: 3 })).toBe('3 Häuser haben noch keine Strasse vor der Tür.');
     setLang('en');
     expect(t('goals.hearts', { count: 1 })).toBe('1 heart in total');
-    expect(t('goals.families', { count: 2 })).toBe('2 families');
+    expect(t('goals.people', { count: 2 })).toBe('2 people in the village');
     expect(tt('tip.gate', { count: 1 })).toBe('Village entrance · 1 delivery');
   });
 
@@ -159,7 +172,7 @@ describe('escaping', () => {
 
   it('a literal entity in a name survives (&amp; is decoded last)', () => {
     expect(tt('toast.imported', { town: 'Tom &amp; Jerry &lt;3' })).toBe('Spielstand geladen: Tom &amp; Jerry &lt;3.');
-    expect(tt('a11y.canvas', { town: "A &#39; B" })).toBe('Karte von A &#39; B. Werkzeuge mit den Tasten 1 bis 6 wählen.');
+    expect(tt('a11y.canvas', { town: "A &#39; B" })).toBe('Karte von A &#39; B. Werkzeuge mit den Tasten 1 bis 9, R und B wählen.');
   });
 
   it('tt strips markup from texts', () => {

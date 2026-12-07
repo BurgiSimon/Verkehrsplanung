@@ -14,6 +14,7 @@ import { KIND, LIGHT_CLEAR, LIGHT_DEFAULT, MAIN_SPEED, OPP, ROAD, T, TAU, VMAX }
 import { CONFS, DEL, PN, PR, RR, SHARED, TH, posAt, type LanePath } from './geometry';
 import type { Game } from './game';
 import { bestArrival, moveOK, search, tilesTo } from './routing';
+import { busAtStop, busDepart, replanBus } from './transit';
 import type { Vehicle } from './types';
 
 /** Seconds without moving after which a vehicle squeezes through (gridlock safety net). */
@@ -36,14 +37,14 @@ type Rule = typeof FREE | typeof THROUGH | typeof GRANT;
  * GRANT: junctions, roundabouts, lights, and turning into or out of a driveway.
  */
 export function entryRule(g: Game, n: number, ein: number, eout: number): Rule {
-  if (g.s.kind[n] !== KIND.PLAIN || g.rdeg(n) >= 3) return GRANT;
+  if (g.ctl(n) || g.rdeg(n) >= 3 || g.isXing(n)) return GRANT;
   if (g.deg(n) === g.rdeg(n)) return FREE;
   const road = g.s.conn[n];
   return (road >> ein) & 1 && (road >> eout) & 1 ? THROUGH : GRANT;
 }
 
 const isDrivewayMove = (g: Game, n: number, ein: number, eout: number): boolean =>
-  g.s.kind[n] === KIND.PLAIN && g.rdeg(n) < 3 && !((g.s.conn[n] >> ein) & 1 && (g.s.conn[n] >> eout) & 1);
+  !g.ctl(n) && g.rdeg(n) < 3 && !((g.s.conn[n] >> ein) & 1 && (g.s.conn[n] >> eout) & 1);
 
 /** Current green axis of a traffic light: 0 = north–south, 1 = east–west, -1 = all red. */
 export function phase(g: Game, i: number): number {
@@ -69,7 +70,7 @@ function bag(m: Map<number, Vehicle[]>, k: number): Vehicle[] {
  * that part, the one behind can take its own path (a car turning right need not wait for one turning left).
  */
 const inLane = (g: Game, o: Vehicle, eout: number): boolean =>
-  o.eout === eout || g.s.kind[o.tile] !== KIND.PLAIN || o.s - o.vlen / 2 < SHARED[o.ein * 4 + o.eout][o.ein * 4 + eout];
+  o.eout === eout || g.ctl(o.tile) || o.s - o.vlen / 2 < SHARED[o.ein * 4 + o.eout][o.ein * 4 + eout];
 
 /** The rearmost vehicle that entered tile n through ein (and that holds up a movement towards eout, if given). */
 function laneLast(g: Game, n: number, ein: number, ex: Vehicle | null, eout = -1): Vehicle | null {
@@ -171,6 +172,9 @@ export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number,
   const CL = g.cl.get(n) ?? [];
   for (const o of CL) if (o !== c && o.cein === ein && !behind(o)) return why('claimedSameEntry', 2);
   if (!exitRoom(g, n, eout, c, G)) return why('exitRoom', 2);
+  // level crossing: barriers down. A car that holds a claim on it is already committed (it stands in the junction
+  // before); the train waits for it instead.
+  if (g.isXing(n) && g.xing.has(n) && c.claim !== n) return why('barrier', 2);
   if (!look && g.s.kind[n] === KIND.LIGHT && phase(g, n) !== (ein & 1)) return why('red', 2);
   if (g.s.kind[n] === KIND.ROUNDABOUT) {
     if (O.length + G.length >= 4) return why('ringFull', 2);
@@ -210,7 +214,7 @@ export function admit(g: Game, c: Vehicle, n: number, ein: number, eout: number,
 }
 
 /** Is tile t a junction (or a roundabout or light)? */
-const inBox = (g: Game, t: number): boolean => t >= 0 && (g.s.kind[t] !== KIND.PLAIN || g.rdeg(t) >= 3);
+const inBox = (g: Game, t: number): boolean => t >= 0 && (g.ctl(t) || g.rdeg(t) >= 3);
 
 /** Would a vehicle crossing tile n with movement mv have to give way to someone turning or committed there? */
 function mustYield(g: Game, c: Vehicle, n: number, mv: number): boolean {
@@ -228,6 +232,7 @@ function mustYield(g: Game, c: Vehicle, n: number, mv: number): boolean {
  * (like a driver giving up on a blocked turn) instead of waiting for the jam to clear.
  */
 function tryDetour(g: Game, c: Vehicle, n: number, nein: number, neout: number): boolean {
+  if (c.kind === 'bus') return false;
   const tgt = c.ph === 'out' ? c.dest : c.home;
   if (tgt.door < 0) return false;
   let best: number[] | null = null, bestCost = Infinity;
@@ -276,6 +281,15 @@ export function step(g: Game, dt: number): void {
       continue;
     }
     c.tt += dt;
+    if (c.kind === 'bus' && c.dwell > 0 && c.st === 'drive') {
+      // a bus at its stop: people get off and on
+      c.dwell -= dt;
+      c.lim = c.s;
+      c.hold = true;
+      c.red = false;
+      if (c.dwell <= 0) { c.dwell = 0; busDepart(g, c); }
+      continue;
+    }
     if (c.st === 'pend') {
       const n = c.route[0];
       c.pendT += dt;
@@ -373,6 +387,7 @@ export function step(g: Game, dt: number): void {
         }
       }
     }
+    if (c.kind === 'bus' && c.stopS >= 0 && c.ri === c.route.length - 1) lim = Math.min(lim, c.stopS);
     if (c.ghost > 0) { lim = Infinity; c.ghost -= dt; }
     c.hold = c.red || !!(lead && lead.hold && lim - c.s < 8);
     c.lim = lim;
@@ -420,7 +435,7 @@ export function step(g: Game, dt: number): void {
           const held = boxed ? [] : pend ? mb.filter((b) => b.t < r.c.reqT) : mb;
           if (rule === GRANT && admit(g, r.c, m, OPP(r.eout), m2, held, n, true) !== 0) res = 2;
           else if (rule === THROUGH && mustYield(g, r.c, m, OPP(r.eout) * 4 + m2)) res = 2;
-          else if (rule !== FREE && S.kind[m] === KIND.PLAIN) { claim = m; cein = OPP(r.eout); ceout = m2; }
+          else if (rule !== FREE && !g.ctl(m)) { claim = m; cein = OPP(r.eout); ceout = m2; }
         }
       }
       if (res === 0) {
@@ -445,8 +460,9 @@ export function step(g: Game, dt: number): void {
   for (const c of g.cars) {
     if (c.dead || c.st !== 'drive') continue;
     const lim = c.lim;
-    const vm = VMAX * c.vspd * (c.path.turn ? 0.7 : 1) * (S.road[c.tile] === ROAD.MAIN ? MAIN_SPEED : 1) * (c.ghost > 0 ? 1.15 : 1);
+    const vm = VMAX * c.vspd * (c.path.turn ? 0.7 : 1) * (S.road[c.tile] === ROAD.MAIN ? MAIN_SPEED : 1) * (c.ghost > 0 ? 1.15 : 1) * (g.snow ? 0.75 : 1);
     const tgt = Math.max(0, Math.min(vm, (lim - c.s) * 3));
+    c.brake = tgt < c.v - 2 || (c.v < 1 && lim - c.s < 4);
     c.v += (tgt - c.v) * Math.min(1, dt * (tgt < c.v ? 9 : 2.2));
     let ns = c.s + c.v * dt;
     if (ns > lim) ns = Math.max(c.s, lim);
@@ -461,8 +477,13 @@ export function step(g: Game, dt: number): void {
       S.mood = Math.max(0, S.mood - 0.5);
       S.stats.ghosts++;
     }
+    if (c.kind === 'bus' && c.stopS >= 0 && c.ri === c.route.length - 1 && c.s >= c.stopS - 0.6) busAtStop(g, c);
     while (c.s >= c.len) {
-      if (c.ri === c.route.length - 1) { g.arrive(c); break; }
+      if (c.ri === c.route.length - 1) {
+        if (c.kind === 'bus') { c.s = c.len - 0.01; busAtStop(g, c); break; }
+        g.arrive(c);
+        break;
+      }
       const n = c.route[c.ri + 1];
       if (c.grant !== n && !(c.ghost > 0) && entryRule(g, n, OPP(c.eout), eoutAt(g, c, c.ri + 1)) === GRANT) { c.s = c.len; break; }
       const rest = c.s - c.len;
@@ -472,7 +493,6 @@ export function step(g: Game, dt: number): void {
     if (!c.dead && c.st === 'drive') setPos(g, c);
   }
   if (g.cars.some((c) => c.dead)) g.cars = g.cars.filter((c) => !c.dead);
-  g.economy(dt);
 }
 
 /** Re-route every vehicle after the road network changed. */
@@ -488,6 +508,7 @@ export function netChanged(g: Game): void {
     c.claim = -1;
     c.reqT = -1;
     if (c.st === 'park') continue;
+    if (c.kind === 'bus') { if (!replanBus(g, c)) g.poof(c, c.home); continue; }
     const tgt = c.ph === 'out' ? c.dest : c.home;
     if (c.st === 'pend') {
       const p = c.ph === 'out' ? g.replanOut(c) : g.planBetween(c.dest, c.home);

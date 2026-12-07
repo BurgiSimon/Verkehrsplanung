@@ -32,6 +32,14 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'seasons', target: 4, value: (g) => Math.min(4, Math.floor((g.dayN() - 1) / SEASON_DAYS)) },
   { id: 'level5', target: 5, value: (g) => g.s.level },
   { id: 'level10', target: 10, value: (g) => g.s.level },
+  { id: 'busLine', target: 1, value: (g) => g.s.lines.filter((l) => l.mode === 'bus').length },
+  { id: 'station', target: 1, value: (g) => g.s.stats.stations },
+  { id: 'transit100', target: 100, value: (g) => g.s.stats.busRides + g.s.stats.trainRides },
+  { id: 'parks5', target: 5, value: (g) => g.s.stats.parks },
+  { id: 'walk100', target: 100, value: (g) => g.s.stats.walks },
+  { id: 'tunnel', target: 3, value: (g) => g.s.stats.tunnels },
+  { id: 'quests10', target: 10, value: (g) => g.s.stats.quests },
+  { id: 'visitors50', target: 50, value: (g) => g.s.stats.visitors },
 ];
 
 /** Unlocks newly reached achievements and returns their ids. Disabled in sandbox mode. */

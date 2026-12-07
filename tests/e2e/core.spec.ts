@@ -139,7 +139,7 @@ test('clearing several trees in one stroke says what they cost together', async 
     };
     for (let i = 0; i < S.road.length; i++) {
       const tiles = [0, 1, 2, 3].map((k) => i + k);
-      if ((i % C) + 3 >= C || !tiles.every((k) => S.ter[k] === 0 && !S.road[k] && g.bld[k] < 0 && hit(k))) continue;
+      if ((i % C) + 3 >= C || !tiles.every((k) => S.ter[k] === 0 && !S.road[k] && !S.rail[k] && g.bld[k] < 0 && hit(k))) continue;
       for (const k of tiles) g.plant(k);
       return tiles;
     }

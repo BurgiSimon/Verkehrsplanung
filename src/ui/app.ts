@@ -1,12 +1,18 @@
 import { ACHIEVEMENTS } from '../core/achievements';
 import {
-  COST, KIND, LEVEL_BONUS, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, MAX_HOUSES, MOOD_GROWTH, ROAD, SIM_DT, STOCK_MAX, T, TER, UNLOCK, houseCap, tripsForLevel,
-  type MapSize, type MapType, type Tool,
+  BUS, COST, KIND, LEVEL_BONUS, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, LINE_COLORS, MAX_HOUSES, MOOD_GROWTH, ROAD, SIM_DT, STOP, T, TER, TRAIN, UNLOCK,
+  UPGRADE_COST, UPKEEP, LAST_DEF_LEVEL, houseCap, tripsForLevel,
+  type MapSize, type MapType, type Mode, type Tool,
 } from '../core/constants';
-import { Game, createGame, isShop } from '../core/game';
+import { Game, capOf, createGame, isOpen, isShop, jobsOf, sellsGoods, stockMax } from '../core/game';
+import { MISSIONS, goalValue, missionDaysLeft, missionDef, setupMission, type MissionDef } from '../core/missions';
+import { bestLine } from '../core/people';
+import { questProgress } from '../core/quests';
+import { mainStations } from '../core/rail';
 import { planTrip } from '../core/routing';
 import { BACKUP_KEY, LEGACY_KEY, SAVE_KEY, deserialize, exportString, importString, serialize } from '../core/save';
-import type { Building, GameEvent, GameState, Vehicle } from '../core/types';
+import { createLine, deleteLine, lineProblem, setLineLoop, setLineVehicles } from '../core/transit';
+import type { Building, GameEvent, GameState, Line, Vehicle } from '../core/types';
 import { AudioEngine } from '../audio/audio';
 import { Camera, type Box, type Panels } from '../render/camera';
 import { Renderer, type Selection } from '../render/renderer';
@@ -18,10 +24,22 @@ import {
 } from '../storage';
 import { ICON, badge, face } from './icons';
 import { cap, esc, getLang, list, money, num, pct, setLang, t, tt, type Lang } from './i18n';
-import { Input } from './input';
+import { Input, TOOL_KEYS } from './input';
 import { ToastQueue, type ToastPrio } from './toasts';
 
-const TOOLS: Tool[] = ['road', 'main', 'kreisel', 'ampel', 'tree', 'erase'];
+/** Tools in toolbar order; erase comes last, it belongs to every group. */
+const TOOLS: Tool[] = ['road', 'main', 'kreisel', 'ampel', 'tree', 'park', 'stop', 'line', 'rail', 'station', 'erase'];
+type Group = 'roads' | 'green' | 'transit';
+const GROUPS: Group[] = ['roads', 'green', 'transit'];
+/** Narrow screens show one group of tools at a time. */
+const GROUP_OF: Partial<Record<Tool, Group>> = {
+  road: 'roads', main: 'roads', kreisel: 'roads', ampel: 'roads', tree: 'green', park: 'green', stop: 'transit', line: 'transit', rail: 'transit', station: 'transit',
+};
+const GROUP_ICON: Record<Group, keyof typeof ICON> = { roads: 'grpRoads', green: 'grpGreen', transit: 'grpTransit' };
+/** What a tool costs per use, as shown under it. */
+const toolCost = (k: Tool): number => (k === 'erase' ? 0 : k === 'line' ? COST.bus : COST[k]);
+const MISSION_KEY = 'kreiselglueck:missions';
+const MODE_ICON: Record<Mode, keyof typeof ICON> = { car: 'car', walk: 'walk', bus: 'bus', train: 'train' };
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
 /** Apple keyboards use ⌘ for undo (Ctrl works too). */
 const isMac = (): boolean => typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
@@ -513,8 +531,9 @@ export class App {
         // the farm shop is not always across the water
         const sb = this.g.s.sandbox;
         const lvKey = e.level === 3 && e.across === false ? 'toast.level.3near' : 'toast.level.' + e.level;
-        const base = e.level <= 6 && e.added && !sb ? tt(lvKey)
-          : e.added ? tt('toast.level.n', { n: e.level, shop: tt('svc.' + e.added) }) : tt('toast.levelPlain', { n: e.level });
+        const base = e.level <= LAST_DEF_LEVEL && !sb ? tt(lvKey)
+          : e.added === 'work' ? tt('toast.levelWork', { n: e.level })
+            : e.added ? tt('toast.level.n', { n: e.level, shop: tt('svc.' + e.added) }) : tt('toast.levelPlain', { n: e.level });
         this.toast(sb ? base : `${base} ${tt('toast.bonus', { n: money(LEVEL_BONUS) })}`, 6500);
         this.hasProgress = true;
         this.refreshTools();
@@ -526,8 +545,90 @@ export class App {
         if (!this.badges[e.id]) { this.badges[e.id] = this.g.s.achievements[e.id] || 1; this.storeBadges(); }
         break;
       case 'heart': if (e.pay !== 0) this.hasProgress = true; break;
+      case 'quest': {
+        const q = e.q, house = q.b >= 0 ? this.g.s.b[q.b] : undefined;
+        const what = tt('quest.' + q.k, { n: num(q.target), name: house?.n ?? '' });
+        const fresh = !e.done && this.g.s.quests.includes(q);
+        this.toast(tt(e.done ? 'toast.questDone' : fresh ? 'toast.questNew' : 'toast.questGone', { what, n: money(q.reward) }), e.done || fresh ? 5500 : 3500);
+        break;
+      }
+      case 'mission': this.missionEnd(e.done, e.stars); break;
+      case 'event': {
+        const b = e.k === 'festival' ? this.g.s.b[e.at] : undefined;
+        this.toast(tt(`toast.event.${e.k}.${e.start ? 'on' : 'off'}`, { shop: b ? tt('svc.' + b.t) : '' }), 5000);
+        break;
+      }
+      case 'day': {
+        // a short summary of yesterday: how people got around
+        const d = this.g.s.stats.days[this.g.s.stats.days.length - 1];
+        if (d?.modes && d.trips >= 10 && (d.modes.walk + d.modes.bus + d.modes.train) > 0) {
+          const share = Math.round(((d.trips - d.modes.car) * 100) / Math.max(1, d.modes.car + d.modes.walk + d.modes.bus + d.modes.train));
+          this.toast(tt('toast.daySum', { n: d.trips, pct: pct(Math.max(0, share)) }), 4000, 'low');
+        }
+        break;
+      }
       default: break;
     }
+  }
+
+  /** A mission ended: stars are kept per browser; a page shows how it went. */
+  private missionEnd(done: boolean, stars: number): void {
+    const m = this.g.s.mission, def = m ? missionDef(m.id) : undefined;
+    if (!def) return;
+    if (done) {
+      const best = this.missionStars();
+      if ((best[def.id] ?? 0) < stars) { best[def.id] = stars; if (!this.lock.lost) write(MISSION_KEY, JSON.stringify(best)); }
+    }
+    this.save();
+    const k = MISSIONS.findIndex((x) => x.id === def.id), next = MISSIONS[k + 1];
+    const starRow = `<p class="stars" role="img" aria-label="${esc(tt('mission.starsAria', { count: stars }))}">${[0, 1, 2].map((q) => `<span class="${q < stars ? 'on' : ''}">${ICON.star}</span>`).join('')}</p>`;
+    this.openDialog(`
+      <h2>${t(done ? 'mission.done' : 'mission.failed', { name: t('mission.' + def.id) })}</h2>
+      ${done ? starRow : ''}
+      <p>${t(done ? 'mission.doneD' : 'mission.failedD')}</p>
+      ${done ? `<ul class="small">${[t('mission.star1'), t('mission.star2', { n: Math.floor(def.days * 0.6) }), t('mission.star3', { n: money(def.budget) })].map((x, q) => `<li>${q < stars ? '★' : '☆'} ${x}</li>`).join('')}</ul>` : ''}
+      <div class="btns">${done && next ? `<button class="btn primary" type="button" data-primary data-a="next">${t('mission.next')}</button>` : ''}${done ? '' : `<button class="btn primary" type="button" data-primary data-a="again">${t('mission.again')}</button>`}<button class="btn" type="button" data-a="list">${t('menu.missions')}</button><button class="btn" type="button" data-a="stay">${t('mission.stay')}</button></div>`, (root) => {
+      root.querySelector('[data-a=next]')?.addEventListener('click', () => next && this.startMission(next));
+      root.querySelector('[data-a=again]')?.addEventListener('click', () => this.startMission(def));
+      root.querySelector('[data-a=list]')!.addEventListener('click', () => this.openMissions());
+      root.querySelector('[data-a=stay]')!.addEventListener('click', () => this.closeDialog());
+    }, { small: true });
+  }
+
+  /** Best stars per mission in this browser. */
+  private missionStars(): Record<string, number> {
+    try {
+      const v = JSON.parse(read(MISSION_KEY) ?? '{}') as unknown;
+      if (!v || typeof v !== 'object') return {};
+      const out: Record<string, number> = {};
+      for (const [k, n] of Object.entries(v as Record<string, unknown>)) if (typeof n === 'number' && n >= 1 && n <= 3) out[k] = Math.floor(n);
+      return out;
+    } catch { return {}; }
+  }
+
+  private startMission(def: MissionDef): void {
+    const g = createGame({ mapType: def.map, size: def.size, sandbox: false, seed: def.seed, portrait: this.portrait() });
+    setupMission(g, def);
+    this.keepPrevious();
+    this.input.cameraMoved = false;
+    this.swapIn(g, false, false);
+    this.toast(tt('toast.mission', { name: tt('mission.' + def.id), n: def.days }), 6000, 'now');
+  }
+
+  openMissions(): void {
+    const best = this.missionStars(), keep = this.worthKeeping(), S = this.g.s;
+    const stars = (n: number) => `<span class="stars sm" role="img" aria-label="${esc(tt('mission.starsAria', { count: n }))}">${[0, 1, 2].map((q) => `<span class="${q < n ? 'on' : ''}">${ICON.star}</span>`).join('')}</span>`;
+    this.openDialog(`
+      <h2>${t('menu.missions')}</h2>
+      <p class="small">${t('mission.lead')}</p>
+      ${keep && !S.mission ? `<p class="warnbox">${t('mission.replace', { town: S.town })}</p>` : ''}
+      <div class="missions">${MISSIONS.map((m, k) => `<div class="mcard"><div><b>${k + 1}. ${t('mission.' + m.id)}</b>${stars(best[m.id] ?? 0)}<span class="small">${t('mission.' + m.id + '.d')}</span><span class="small mg">${m.goals.map((x) => t('goal.' + x.k, { n: num(x.n) })).join(' · ')} · ${t('mission.daysN', { n: m.days })}</span></div><button class="btn" type="button" data-m="${m.id}"${k === 0 ? ' data-focus' : ''}>${t('mission.play')}</button></div>`).join('')}</div>
+      <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
+      for (const b of root.querySelectorAll<HTMLButtonElement>('[data-m]')) {
+        b.addEventListener('click', () => { const def = missionDef(b.dataset.m!); if (def) this.startMission(def); });
+      }
+      root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
+    }, { small: true });
   }
 
   /** Shows a message for `ms`. Game news queues up instead of replacing each other; see ToastPrio. */
@@ -650,12 +751,37 @@ export class App {
   private buildTools(): void {
     const row = $('tool-row');
     // the short label (phones) is only visual: the full name is the accessible name, price and tip describe it
-    row.innerHTML = TOOLS.map((k, n) => `<button class="tool" type="button" data-tool="${k}" aria-label="${esc(tt('tool.' + k))}" aria-describedby="cost-${k} tip-${k}" aria-keyshortcuts="${n + 1}">${ICON[k]}<span>${esc(tt('tool.' + k))}</span><span class="s">${esc(tt('tool.' + k + '.s'))}</span><small id="cost-${k}"></small><span id="tip-${k}" hidden>${esc(tt('tool.' + k + '.tip'))}</span></button>`).join('')
+    const btn = (k: Tool) => `<button class="tool" type="button" data-tool="${k}"${GROUP_OF[k] ? ` data-group="${GROUP_OF[k]}"` : ''} aria-label="${esc(tt('tool.' + k))}" aria-describedby="cost-${k} tip-${k}" aria-keyshortcuts="${TOOL_KEYS[k].toUpperCase() === TOOL_KEYS[k] ? TOOL_KEYS[k] : TOOL_KEYS[k].toUpperCase()}">${ICON[k]}<span>${esc(tt('tool.' + k))}</span><span class="s">${esc(tt('tool.' + k + '.s'))}</span><small id="cost-${k}"></small><span id="tip-${k}" hidden>${esc(tt('tool.' + k + '.tip'))}</span></button>`;
+    let html = `<button class="tool grp" type="button" id="b-grp"></button>`, last: Group | undefined;
+    for (const k of TOOLS) {
+      const gr = GROUP_OF[k];
+      if (last && gr !== last) html += '<span class="sep" aria-hidden="true"></span>';
+      last = gr;
+      html += btn(k);
+    }
+    row.innerHTML = html
       + `<span class="gap"></span><button class="tool" type="button" id="b-undo" aria-label="${esc(tt('tool.undo'))}" aria-keyshortcuts="${isMac() ? 'Meta+Z' : 'Control+Z'}">${ICON.undo}<span>${esc(tt('tool.undo'))}</span><span class="s">${esc(tt('tool.undo.s'))}</span><small>${touchUI() ? '' : esc(undoKey())}</small></button>`;
     for (const b of row.querySelectorAll<HTMLButtonElement>('.tool[data-tool]')) {
       b.addEventListener('click', () => { this.audio.unlock(); this.setTool(b.dataset.tool as Tool); });
     }
     $('b-undo').addEventListener('click', () => { this.audio.unlock(); this.undo(); });
+    $('b-grp').addEventListener('click', () => {
+      this.audio.unlock();
+      this.audio.sfx('click');
+      this.setGroup(GROUPS[(GROUPS.indexOf(this.group) + 1) % GROUPS.length]);
+    });
+    this.setGroup(this.group);
+  }
+
+  /** The tool group shown on narrow screens. */
+  private group: Group = 'roads';
+  private setGroup(gr: Group): void {
+    this.group = gr;
+    $('tools').dataset.g = gr;
+    const b = $('b-grp'), label = tt('tool.group', { group: tt('grp.' + gr) });
+    b.innerHTML = `${ICON[GROUP_ICON[gr]]}<span class="s">${esc(tt('grp.' + gr))}</span><small>${esc(tt('grp.more'))}</small>`;
+    b.setAttribute('aria-label', label);
+    b.title = label;
   }
 
   private applyStaticTexts(): void {
@@ -683,9 +809,20 @@ export class App {
       this.audio.sfx('error');
       return;
     }
+    const was = this.tool;
     this.tool = k;
+    const gr = GROUP_OF[k];
+    if (gr && gr !== this.group) this.setGroup(gr);
     this.audio.sfx('click');
     this.refreshTools();
+    this.r.lines.show = k === 'line';
+    if (k === 'line' && was !== 'line') {
+      this.inspect({ kind: 'lines' });
+      if (!this.g.s.stop.some((x) => x > 0)) this.toast(tt('toast.lineNoStops'), 5000, 'now');
+    } else if (k !== 'line' && was === 'line') {
+      this.dropDraft();
+      if (this.inspected?.kind === 'lines') this.closeInspector();
+    }
   }
 
   refreshTools(): void {
@@ -693,7 +830,7 @@ export class App {
     const S = this.g.s;
     for (const b of document.querySelectorAll<HTMLButtonElement>('.tool[data-tool]')) {
       const k = b.dataset.tool as Tool, ok = this.g.unlocked(k);
-      const cost = k === 'erase' ? 0 : COST[k];
+      const cost = toolCost(k);
       const poor = ok && !S.sandbox && cost > S.money;
       b.classList.toggle('lock', !ok);
       b.classList.toggle('on', k === this.tool);
@@ -781,23 +918,47 @@ export class App {
 
   private goals(): void {
     const g = this.g, S = g.s, a = tripsForLevel(S.level), b = tripsForLevel(S.level + 1), st = g.status();
-    $('g-sum').textContent = tt('goals.sum', { n: S.level, a: num(Math.max(0, S.trips - a)), b: num(b - a) });
+    const m = S.mission, def = m ? missionDef(m.id) : undefined;
+    $('g-sum').textContent = def ? tt('goals.sumMission', { name: tt('mission.' + def.id), count: Math.max(0, Math.ceil(missionDaysLeft(g))) }) : tt('goals.sum', { n: S.level, a: num(Math.max(0, S.trips - a)), b: num(b - a) });
     const li: [string, string][] = [];
-    // sandbox has everything unlocked, so its next level only brings a shop
-    const nl = S.level + 1, next = S.sandbox && nl <= 4 ? 'next.sb.' + nl : nl <= 6 ? 'next.' + nl : 'next.n';
-    li.push(['', t('goals.next', { what: tt(next) })]);
+    let top = '';
+    if (def && m) {
+      // the mission's goals with progress, then the usual hints
+      const rows = def.goals.map((x) => {
+        const v = Math.min(x.n, goalValue(g, x)), done = v >= x.n;
+        return `<li class="goal${done ? ' done' : ''}"><span>${t('goal.' + x.k, { n: num(x.n) })}</span><b>${num(v)}/${num(x.n)}</b></li>`;
+      }).join('');
+      const state = m.done ? t('mission.doneShort', { count: m.stars }) : m.failed ? t('mission.failedShort') : t('mission.left', { count: Math.max(0, Math.ceil(missionDaysLeft(g))) });
+      top = `<div class="mission"><p><b>${t('mission.' + def.id)}</b> · ${state}</p><ul class="goals">${rows}</ul><p class="small">${t('mission.budget', { a: money(m.spent), b: money(def.budget) })}</p></div>`;
+    } else {
+      // sandbox has everything unlocked, so its next level only brings a shop
+      const nl = S.level + 1, next = nl > LAST_DEF_LEVEL ? 'next.n' : S.sandbox ? 'next.sb.' + nl : 'next.' + nl;
+      li.push(['', t('goals.next', { what: tt(next) })]);
+    }
+    for (const q of S.quests) {
+      const p = Math.min(q.target, questProgress(g, q)), house = q.b >= 0 ? S.b[q.b] : undefined;
+      const left = q.until - g.dayN();
+      li.push(['quest', `${t('quest.' + q.k, { n: num(q.target), name: house?.n ?? '' })} <b>${q.target > 1 ? `${num(p)}/${num(q.target)}` : p ? '✓' : ''}</b> <span class="rw">${t('quest.reward', { n: money(q.reward) })} · ${t(left > 0 ? 'quest.days' : 'quest.today', { count: left + 1 })}</span>`]);
+    }
+    for (const e of S.events) {
+      const shop = e.k === 'festival' && S.b[e.at] ? tt('svc.' + S.b[e.at].t) : '';
+      li.push(['event', t('event.' + e.k, { shop })]);
+    }
     if (st.shopsNoDoor.length) li.push(['warn', t('warn.shops', { count: st.shopsNoDoor.length, shops: shopList(st.shopsNoDoor) })]);
+    if (st.worksNoDoor.length) li.push(['warn', t('warn.works', { count: st.worksNoDoor.length })]);
     if (st.noDoor) li.push(['warn', t('warn.noDoor', { count: st.noDoor })]);
     if (st.lost) li.push(['warn', t('warn.lost', { count: st.lost })]);
     if (st.gate && st.gate.door < 0 && (S.level >= 2 || st.emptyShops)) li.push(['warn', t('warn.gate')]);
     if (st.shopsNoTruck.length) li.push(['warn', t('warn.truck', { count: st.shopsNoTruck.length, shops: shopList(st.shopsNoTruck) })]);
     if (st.emptyShops) li.push(['warn', t('warn.empty', { count: st.emptyShops })]);
+    if (st.noPark.length) li.push(['warn', t('warn.noPark', { count: st.noPark.length })]);
+    if (st.queues.length) li.push(['warn', t('warn.queues', { count: st.queues.length, shops: shopList(st.queues) })]);
     // low mood only stops growth in cozy mode, and only while there is room for more homes
     if (S.mood < MOOD_GROWTH) li.push(['warn', t(!S.sandbox && st.houses < houseCap(S.size, S.level) ? 'warn.mood' : 'warn.moodLow')]);
     if (st.houses >= MAX_HOUSES[S.size]) li.push(['', t('goals.full')]);
-    li.push(['', t(S.sandbox ? 'hint.sandbox' : hintKey('hint.' + Math.min(5, S.level)))]);
-    const w = Math.max(0, Math.min(100, ((S.trips - a) / (b - a)) * 100));
-    const html = `<span class="meter"><i style="width:${w}%"></i></span><p>${t('goals.hearts', { count: S.trips })} · ${t('goals.families', { count: st.houses })}</p><ul>${li.map(([c, s]) => `<li class="${c}">${s}</li>`).join('')}</ul>`;
+    li.push(['', t(S.sandbox ? 'hint.sandbox' : hintKey('hint.' + Math.min(7, S.level)))]);
+    const w = def ? 0 : Math.max(0, Math.min(100, ((S.trips - a) / (b - a)) * 100));
+    const html = `${def ? '' : `<span class="meter"><i style="width:${w}%"></i></span>`}${top}<p>${t('goals.hearts', { count: S.trips })} · ${t('goals.people', { count: st.population })}</p><ul>${li.map(([c, x]) => `<li class="${c}">${x}</li>`).join('')}</ul>`;
     const body = $('g-body');
     if (body.innerHTML !== html) body.innerHTML = html;
   }
@@ -861,22 +1022,49 @@ export class App {
       case 'main': {
         const type = tool === 'main' ? ROAD.MAIN : ROAD.LOCAL, p = g.roadPrice(i, type);
         if (S.ter[i] === TER.WATER && !g.unlocked('bridge')) return tt('tip.bridgeLocked', { n: UNLOCK.bridge });
-        if (p < 0) return tt('tip.blocked');
+        if (S.ter[i] === TER.ROCK && !g.unlocked('tunnel')) return tt('tip.tunnelLocked', { n: UNLOCK.tunnel });
+        if (p < 0) return tt(S.rail[i] ? 'tip.crossingNo' : 'tip.blocked');
         if (p === 0) return S.kind[i] === KIND.ROUNDABOUT ? tt('tip.kreiselTile') : '';
         if (S.road[i]) return tt('tip.upgrade', { price: price(p) }) + poor;
         if (S.ter[i] === TER.WATER) return tt('tip.bridge', { price: price(p) }) + poor;
+        if (S.ter[i] === TER.ROCK) return tt('tip.tunnel', { price: price(p) }) + poor;
+        if (S.rail[i]) return tt('tip.crossing', { price: price(p) }) + poor;
         return tt(tool === 'main' ? 'tip.main' : 'tip.road', { price: price(p) }) + poor;
       }
       case 'kreisel':
         if (S.kind[i] === KIND.ROUNDABOUT) return tt('tip.kreiselTile');
-        return S.road[i] && g.deg(i) >= 3 ? tt('tip.kreisel', { price: price(COST.kreisel) }) + poor : tt('tip.needs3');
+        return S.road[i] && g.deg(i) >= 3 && !S.rail[i] ? tt('tip.kreisel', { price: price(COST.kreisel) }) + poor : tt('tip.needs3');
       case 'ampel':
-        return S.road[i] && g.deg(i) >= 3 ? tt('tip.ampel', { price: price(COST.ampel) }) + poor : tt('tip.needs3');
+        return S.road[i] && g.deg(i) >= 3 && !S.rail[i] ? tt('tip.ampel', { price: price(COST.ampel) }) + poor : tt('tip.needs3');
       case 'tree':
-        return S.ter[i] === TER.GRASS && !S.road[i] ? tt('tip.tree', { price: price(COST.tree) }) + poor : '';
+        return S.ter[i] === TER.GRASS && !S.road[i] && !S.rail[i] ? tt('tip.tree', { price: price(COST.tree) }) + poor : '';
+      case 'park':
+        return (S.ter[i] === TER.GRASS || S.ter[i] === TER.TREE) && !S.road[i] && !S.rail[i] ? tt('tip.park', { price: price(COST.park) }) + poor : '';
+      case 'stop': {
+        if (S.stop[i] === STOP.BUS) return tt('tip.stopHere');
+        const why = g.stopProblem(i);
+        return why ? tt(why) : tt('tip.stop', { price: price(COST.stop) }) + poor;
+      }
+      case 'station': {
+        if (S.stop[i] === STOP.STATION) return tt('tip.stationHere');
+        const why = g.stationProblem(i);
+        return why ? tt(why) : tt('tip.station', { price: price(COST.station) }) + poor;
+      }
+      case 'rail': {
+        const p = g.railPrice(i);
+        if (S.ter[i] === TER.WATER && !g.unlocked('bridge')) return tt('tip.bridgeLocked', { n: UNLOCK.bridge });
+        if (S.ter[i] === TER.ROCK && !g.unlocked('tunnel')) return tt('tip.tunnelLocked', { n: UNLOCK.tunnel });
+        if (p < 0) return tt(S.road[i] ? 'tip.crossingNo' : 'tip.blocked');
+        if (p === 0) return S.rmain[i] ? tt('tip.mainline') : '';
+        if (S.road[i]) return tt('tip.crossing', { price: price(p) }) + poor;
+        return tt(S.ter[i] === TER.WATER ? 'tip.railBridge' : S.ter[i] === TER.ROCK ? 'tip.railTunnel' : 'tip.rail', { price: price(p) }) + poor;
+      }
+      case 'line':
+        return S.stop[i] ? tt(this.draft ? 'tip.lineNext' : 'tip.lineStart') : tt('tip.lineTap');
       case 'erase':
-        if (S.ter[i] === TER.TREE && !S.road[i]) return tt('tip.clearTree', { price: price(COST.clearTree) }) + poor;
-        return S.road[i] ? tt('tip.erase') : '';
+        if (S.ter[i] === TER.TREE && !S.road[i] && !S.rail[i]) return tt('tip.clearTree', { price: price(COST.clearTree) }) + poor;
+        if (S.rmain[i] && !S.road[i] && !S.stop[i]) return tt('tip.mainline');
+        return S.road[i] || S.rail[i] || S.stop[i] || S.ter[i] === TER.PARK ? tt('tip.erase') : '';
     }
     return '';
   }
@@ -891,8 +1079,12 @@ export class App {
       case 'kreisel': return S.kind[i] === KIND.ROUNDABOUT ? 0 : COST.kreisel - (S.kind[i] === KIND.LIGHT ? COST.ampel : 0);
       case 'ampel': return S.kind[i] === KIND.LIGHT ? 0 : COST.ampel - (S.kind[i] === KIND.ROUNDABOUT ? COST.kreisel : 0);
       case 'tree': return COST.tree;
+      case 'park': return COST.park;
+      case 'stop': return S.stop[i] ? 0 : COST.stop;
+      case 'station': return S.stop[i] ? 0 : COST.station;
+      case 'rail': return Math.max(0, g.railPrice(i));
       // the eraser is free, except for clearing a tree
-      case 'erase': return S.ter[i] === TER.TREE && !S.road[i] && g.bld[i] < 0 ? COST.clearTree : 0;
+      case 'erase': return S.ter[i] === TER.TREE && !S.road[i] && !S.rail[i] && g.bld[i] < 0 ? COST.clearTree : 0;
       default: return 0;
     }
   }
@@ -906,12 +1098,15 @@ export class App {
   private buildingLine(b: Building): string {
     if (b.t === 'house') return tt('tip.house', { name: b.n, status: this.houseStatus(b) });
     if (b.t === 'gate') return tt('tip.gate', { count: b.visits });
-    return tt('tip.shop', { shop: tt('svc.' + b.t), n: b.vis, stock: b.stock, max: STOCK_MAX });
+    if (b.t === 'work') return tt('tip.work', { name: tt(b.n), n: b.staff, jobs: jobsOf(b) });
+    if (!sellsGoods(b.t)) return tt('tip.service', { shop: tt('svc.' + b.t), n: b.vis, cap: capOf(b) });
+    return tt('tip.shop', { shop: tt('svc.' + b.t), n: b.vis, stock: b.stock, max: stockMax(b) });
   }
 
   private houseStatus(b: Building): string {
-    if (b.car) return this.vehicleStatus(b.car);
     if (b.door < 0) return tt('status.noRoad');
+    if (b.car) return this.vehicleStatus(b.car);
+    if (b.out > 0) return tt('status.away', { count: b.out });
     if (b.want) return tt('status.wants', { to: tt('to.' + b.want) });
     return tt('status.home');
   }
@@ -919,13 +1114,73 @@ export class App {
   /** What a vehicle is doing, e.g. 'unterwegs zur Bäckerei', or 'in der Bäckerei' while parked there. */
   private vehicleStatus(c: Vehicle): string {
     if (c.kind === 'truck') return c.ph === 'out' ? tt('status.deliver', { to: tt('to.' + c.dest.t) }) : tt('status.return');
+    if (c.kind === 'bus') return c.dwell > 0 ? tt('status.busStop') : tt('status.busRun');
+    if (c.qd) return tt('status.queue');
     if (c.st === 'park') return tt('at.' + c.dest.t);
     return c.ph === 'out' ? tt('status.out', { to: tt('to.' + c.dest.t) }) : tt('status.back');
   }
 
+  private lineName(l: Pick<Line, 'mode' | 'id'>): string {
+    return tt(l.mode === 'bus' ? 'line.bus' : 'line.rail', { n: l.id });
+  }
+
   private carStatus(c: Vehicle): string {
     const status = this.vehicleStatus(c);
-    return c.kind === 'truck' ? tt('tip.truck', { status }) : tt('tip.car', { name: c.home.n, status });
+    if (c.kind === 'truck') return tt('tip.truck', { status });
+    if (c.kind === 'bus') {
+      const l = this.g.s.lines.find((q) => q.id === c.line);
+      return tt('tip.bus', { line: l ? this.lineName(l) : '', n: c.pax.length });
+    }
+    if (c.ext) return tt(c.ext === 1 ? 'tip.commuter' : 'tip.visitor', { status });
+    return tt('tip.car', { name: c.home.n, status });
+  }
+
+  // ------------------------------------------------------------------ lines
+  /** The line being drawn with the line tool. */
+  private draft: { mode: 'bus' | 'rail'; stops: number[]; loop: boolean } | null = null;
+
+  /** A tap with the line tool: adds the stop to the line being drawn. */
+  lineTap(i: number): void {
+    const S = this.g.s, k = S.stop[i];
+    const no = (key: string) => { this.toast(tt(key), 4000, 'now'); this.audio.sfx('error'); };
+    if (!k) { no('toast.lineTap'); return; }
+    const mode = k === STOP.BUS ? 'bus' : 'rail';
+    if (this.draft && this.draft.mode !== mode) { no(mode === 'bus' ? 'toast.lineModeRail' : 'toast.lineModeBus'); return; }
+    const d = this.draft ?? (this.draft = { mode, stops: [], loop: false });
+    if (d.stops.length >= 3 && i === d.stops[0] && !d.loop) {
+      d.loop = true;
+      this.toast(tt('toast.lineLoop'), 3000, 'now');
+    } else if (d.stops[d.stops.length - 1] === i) return;
+    else if (d.stops.includes(i)) { no('toast.lineTwice'); return; }
+    else d.stops.push(i);
+    this.audio.sfx('click');
+    this.syncDraft();
+    this.inspect({ kind: 'lines' });
+  }
+
+  private syncDraft(): void {
+    const S = this.g.s, id = S.lines.reduce((m, l) => Math.max(m, l.id), 0) + 1;
+    this.r.lines.draft = this.draft ? this.draft.stops.slice() : [];
+    this.r.lines.color = LINE_COLORS[(id - 1) % LINE_COLORS.length];
+  }
+
+  private dropDraft(): void {
+    this.draft = null;
+    if (this.g) this.syncDraft();
+  }
+
+  /** Opens the drawn line (asks the village to pay for the first vehicle). */
+  private openDraft(): void {
+    const d = this.draft, g = this.g;
+    if (!d) return;
+    const why = lineProblem(g, d.mode, d.stops, d.loop);
+    if (why) { this.toast(tt(why), 5000, 'now'); this.audio.sfx('error'); return; }
+    g.pushUndo();
+    const l = createLine(g, d.mode, d.stops, d.loop);
+    if (!l) { g.dropUndo(); return; }
+    this.dropDraft();
+    this.toast(tt(d.mode === 'bus' ? 'toast.lineBus' : 'toast.lineRail', { line: this.lineName(l) }), 4500, 'now');
+    this.hasProgress = true;
   }
 
   // ------------------------------------------------------------------ inspector
@@ -972,7 +1227,8 @@ export class App {
     const sel = this.inspected, el = $('inspector'), S = this.g.s;
     if (!sel || el.hidden) return;
     let wx: number, wy: number;
-    if (sel.kind === 'car') { wx = sel.car.x; wy = sel.car.y; } else {
+    if (sel.kind === 'lines') return;
+    if (sel.kind === 'car') { wx = sel.car.x; wy = sel.car.y; } else if (sel.kind === 'train') { wx = sel.tr.x; wy = sel.tr.y; } else {
       const b = sel.kind === 'building' ? S.b[sel.id] : null;
       const i = sel.kind === 'tile' ? sel.i : b ? b.y * S.cols + b.x : -1;
       if (i < 0) return;
@@ -1001,36 +1257,134 @@ export class App {
     const V = (k: string, v: string | number, tag = 'span') => { vals[k] = String(v); return `<${tag} data-v="${k}">${v}</${tag}>`; };
     // title and short subtitle; the icon, if any, is put in front of them. A long description goes below, at full width.
     const head = (title: string, sub: string, desc = '') => `<div class="ih"><div><h2>${title}</h2>${sub ? `<p class="sub">${sub}</p>` : ''}</div></div>${desc ? `<p class="sub desc">${desc}</p>` : ''}`;
+    const row = (label: string, v: string) => `<div class="row2"><span>${label}</span>${v}</div>`;
+    const bar = (label: string, k: string, a: number, b: number, low: boolean) => {
+      vals[k + 'W'] = `${Math.max(0, Math.min(100, (a / Math.max(1, b)) * 100))}%`;
+      return `<div class="row2"><span>${label}</span><span class="bar"><i class="${low ? 'low' : ''}" data-w="${k}W" style="width:${vals[k + 'W']}"></i></span>${V(k, `${a}/${b}`, 'b')}</div>`;
+    };
+    const act = (a: string, label: string, primary = false, aria = '') => `<button class="btn${primary ? ' primary' : ''}" type="button" data-act="${a}"${aria ? ` aria-label="${esc(aria)}"` : ''}>${label}</button>`;
+    const price = (n: number) => (S.sandbox ? t('cost.free') : t('cost', { n: money(n) }));
+    const chip = (name: string, col: string) => `<span class="lchip" style="--c:${col}">${esc(name)}</span>`;
+    const upgrade = (b: Building) => b.lvl >= 2 ? `<p class="small">${t('insp.maxLevel')}</p>`
+      : `<p>${act('upgrade', t('insp.upgrade', { price: price(UPGRADE_COST[b.lvl + 1]) }))}</p>`;
+    if (sel.kind === 'lines') {
+      const d = this.draft, regio = mainStations(g).length;
+      const draft = d
+        ? `<div class="draft"><p><b>${t(d.mode === 'bus' ? 'line.newBus' : 'line.newRail')}</b> · ${t('line.stops', { count: d.stops.length })}${d.loop ? ` · ${t('line.loop')}` : ''}</p>
+           <p class="small">${t(d.stops.length < 2 ? 'line.more' : d.loop || d.stops.length < 3 ? 'line.ready' : 'line.readyLoop')}</p>
+           <div class="btns">${d.stops.length >= 2 ? act('open', t('line.open', { price: price(d.mode === 'bus' ? COST.bus : COST.train) }), true) : ''}${act('drop', t('line.drop'))}</div></div>`
+        : `<p class="small">${t('line.howto')}</p>`;
+      const lines = S.lines.map((l) => {
+        const max = l.mode === 'bus' ? BUS.max : TRAIN.max, wait = l.stops.reduce((a, st) => a + (g.waiting.get(st) ?? []).filter((p) => p.line === l.id).length, 0);
+        vals[`${l.id}-`] = String(l.n <= 1);
+        vals[`${l.id}+`] = String(l.n >= max);
+        return `<div class="lrow"><span class="dot" style="background:${l.color}"></span><div class="lname"><b>${esc(this.lineName(l))}</b><span class="small">${t('line.stops', { count: l.stops.length })} · ${t(l.loop ? 'line.loop' : 'line.back')} · ${V('w' + l.id, t('line.waiting', { count: wait }))}</span></div>
+          <span class="stepper"><button type="button" data-act="less:${l.id}" data-dis="${l.id}-" aria-disabled="${l.n <= 1}" aria-label="${esc(tt('line.less', { line: this.lineName(l) }))}">−</button><output aria-live="polite">${V('n' + l.id, t(l.mode === 'bus' ? 'line.buses' : 'line.trains', { count: l.n }))}</output><button type="button" data-act="more:${l.id}" data-dis="${l.id}+" aria-disabled="${l.n >= max}" aria-label="${esc(tt('line.more1', { line: this.lineName(l) }))}">+</button></span>
+          <span class="lbtns">${l.stops.length >= 3 ? act('loop:' + l.id, t(l.loop ? 'line.makeBack' : 'line.makeLoop')) : ''}${act('del:' + l.id, t('line.delete'), false, tt('line.deleteAria', { line: this.lineName(l) }))}</span></div>`;
+      }).join('');
+      const cost = S.lines.reduce((a, l) => a + l.n * (l.mode === 'bus' ? UPKEEP.bus : UPKEEP.train), 0);
+      return {
+        key: `lines:${d ? `${d.mode}${d.stops.length}${d.loop ? 'l' : ''}` : '-'}:${S.lines.map((l) => `${l.id}${l.loop ? 'l' : ''}`).join(',')}`, icon: null, vals,
+        html: `${head(t('line.title'), '')}${draft}${lines ? `<h3>${t('line.list')}</h3>${lines}` : ''}${cost && !S.sandbox ? `<p class="small">${t('line.upkeep', { n: money(cost) })}</p>` : ''}<p class="small">${t(regio ? 'line.regio' : 'line.regioNone', { count: regio })}</p>`,
+      };
+    }
+    if (sel.kind === 'train') {
+      const tr = sel.tr;
+      if (tr.dead) return null;
+      const l = S.lines.find((q) => q.id === tr.line);
+      const title = tr.kind === 'local' && l ? esc(this.lineName(l)) : t(tr.kind === 'ir' ? 'insp.ir' : 'insp.regio');
+      return {
+        key: `tr:${tr.id}`, icon: null, vals,
+        html: `${head(title, V('st', t(tr.st === 'dwell' ? 'insp.trainStop' : tr.kind === 'ir' ? 'insp.irD' : 'insp.trainRun')))}${bar(t('insp.pax'), 'pax', tr.pax.length, tr.cap, false)}${row(t('insp.wagons'), `<b>${tr.wagons}</b>`)}`,
+      };
+    }
     if (sel.kind === 'car') {
       const c = sel.car;
       if (c.dead) return null;
+      if (c.kind === 'bus') {
+        const l = S.lines.find((q) => q.id === c.line);
+        return { key: `bus:${c.id}`, icon: null, vals, html: `${head(l ? esc(this.lineName(l)) : t('insp.busT'), V('st', esc(cap(this.vehicleStatus(c)))))}${bar(t('insp.pax'), 'pax', c.pax.length, BUS.cap, false)}` };
+      }
       // the heading names the family, so the subtitle is just the status; no trip timer while parked
       const parked = c.st === 'park';
-      return { key: `car:${c.id}:${parked ? 'p' : 'd'}`, icon: null, vals, html: `${head(t(c.kind === 'truck' ? 'insp.truck' : 'insp.car', { name: c.home.n }), V('st', esc(cap(this.vehicleStatus(c)))))}${parked ? '' : `<p>${V('time', t('insp.time', { n: Math.round(c.tt) }))}</p>`}` };
+      const title = c.kind === 'truck' ? t('insp.truck') : c.ext === 1 ? t('insp.commuter') : c.ext === 2 ? t('insp.visitor') : t('insp.car', { name: c.home.n });
+      return { key: `car:${c.id}:${parked ? 'p' : 'd'}`, icon: null, vals, html: `${head(title, V('st', esc(cap(this.vehicleStatus(c)))))}${parked ? '' : `<p>${V('time', t('insp.time', { n: Math.round(c.tt) }))}</p>`}` };
     }
     if (sel.kind === 'building') {
       const b = S.b[sel.id];
       if (!b) return null;
       if (b.t === 'house') {
+        const modeIco = (m?: Mode) => (m ? `<i class="mi" title="${esc(tt('mode.' + m))}">${ICON[MODE_ICON[m]]}</i>` : '');
         const log = b.log.length
-          ? `<ol>${b.log.map((l) => `<li><span>${esc(tt('svc.' + l.to))}</span><span>${t('stats.sec', { n: l.secs })}</span></li>`).join('')}</ol>`
+          ? `<ol>${b.log.slice(0, 4).map((l) => `<li><span>${modeIco(l.m)}${esc(tt(l.to === 'gate' ? 'svc.away' : 'svc.' + l.to))}</span><span>${t('stats.sec', { n: l.secs })}</span></li>`).join('')}</ol>`
           : `<p class="small">${t('insp.logEmpty')}</p>`;
-        return { key: `b:${b.id}`, icon: 'house', vals, html: `${head(t('insp.family', { name: b.n }), V('st', esc(cap(this.houseStatus(b)))))}<p class="small">${V('trees', t('insp.trees', { n: g.treesNear(b) }))}</p><h3>${t('insp.log')}</h3>${V('log', log, 'div')}` };
+        const jobs = b.jobs.length
+          ? b.jobs.map((j) => (j >= 0 && S.b[j] ? tt(S.b[j].n) : tt(j === -2 ? 'insp.jobOut' : 'insp.jobNone'))).join(', ')
+          : tt('insp.jobNone');
+        const bl = bestLine(g, b), line = bl ? (bl.id < 0 ? tt('insp.regio') : (() => { const l = S.lines.find((q) => q.id === bl.id); return l ? this.lineName(l) : ''; })()) : '';
+        return {
+          key: `b:${b.id}:${b.lvl}`, icon: 'house', vals,
+          html: `${head(t('insp.family', { name: b.n }), V('st', esc(cap(this.houseStatus(b)))))}
+            ${bar(t('insp.hap'), 'hap', Math.round(b.hap), 100, b.hap < MOOD_GROWTH)}
+            <ul class="facts">
+              <li><span>${t('insp.people')}</span>${V('pop', t('insp.peopleV', { n: b.pop, cars: b.cars }), 'b')}</li>
+              ${b.jobs.some((j) => j !== -1) ? `<li><span>${t('insp.jobs')}</span><b>${esc(jobs)}</b></li>` : ''}
+              ${S.lines.length || mainStations(g).length ? `<li><span>${t('insp.transit')}</span>${V('line', esc(line || tt('insp.noTransit')), 'b')}</li>` : ''}
+            </ul>
+            <p class="small">${V('trees', t('insp.green', { n: g.treesNear(b), p: g.parksNear(b) }))} · ${t('insp.houseLvl', { n: b.lvl + 1 })}</p>
+            <h3>${t('insp.log')}</h3>${V('log', log, 'div')}`,
+        };
       }
       if (b.t === 'gate') {
         const open = b.door >= 0;
         return { key: `b:${b.id}:${open ? 'ok' : 'x'}`, icon: 'gate', vals, html: `${head(t('svc.gate'), '', `${t('insp.gateD')}${open ? '' : ` ${t('insp.gateConnect')}`}`)}<div class="row2"><span>${t('stats.deliveries')}</span>${V('del', b.visits, 'b')}</div><div class="row2"><span>${t('insp.gateTrucks')}</span>${V('tr', b.trucks, 'b')}</div>` };
       }
-      vals.stockW = `${(b.stock / STOCK_MAX) * 100}%`;
+      if (b.t === 'work') {
+        const locals = S.b.reduce((a, h) => a + (h.t === 'house' ? h.jobs.filter((j) => j === b.id).length : 0), 0);
+        return {
+          key: `b:${b.id}:${b.lvl}`, icon: 'work', vals,
+          html: `${head(esc(tt(b.n)), V('st', b.door < 0 ? t('insp.noDoor') : t('insp.workSub', { n: b.staff })), t('insp.workD'))}
+            ${bar(t('insp.staff'), 'staff', b.staff, jobsOf(b), false)}
+            ${bar(t('insp.parking'), 'park', b.vis, capOf(b), b.vis >= capOf(b))}
+            ${row(t('insp.locals'), V('loc', t('insp.localsV', { a: locals, b: jobsOf(b) }), 'b'))}
+            ${row(t('insp.noPark'), V('np', b.noPark, 'b'))}
+            ${upgrade(b)}`,
+        };
+      }
+      const goods = sellsGoods(b.t), open = isOpenNow(g, b);
       return {
-        key: `b:${b.id}:${b.stock < 4 ? 'low' : 'ok'}`, icon: b.t, vals,
-        html: `${head(t('svc.' + b.t), V('st', b.door < 0 ? t('insp.noDoor') : t('insp.shopSub', { n: b.vis })))}
-          <div class="row2"><span>${t('insp.stock')}</span><span class="bar"><i class="${b.stock < 4 ? 'low' : ''}" data-w="stockW" style="width:${vals.stockW}"></i></span>${V('stock', `${b.stock}/${STOCK_MAX}`, 'b')}</div>
-          <div class="row2"><span>${t('insp.visits')}</span>${V('vis', b.visits, 'b')}</div><div class="row2"><span>${t('insp.deliveries')}</span>${V('dl', b.deliveries, 'b')}</div>`,
+        key: `b:${b.id}:${b.stock < 4 ? 'low' : 'ok'}:${b.lvl}`, icon: b.t, vals,
+        html: `${head(t('svc.' + b.t), V('st', b.door < 0 ? t('insp.noDoor') : open ? t('insp.shopSub', { n: b.vis }) : t('insp.closed')))}
+          ${bar(t('insp.places'), 'vis', b.vis, capOf(b), false)}
+          ${row(t('insp.queue'), V('q', b.queue.length, 'b'))}
+          ${goods ? bar(t('insp.stock'), 'stock', b.stock, stockMax(b), b.stock < 4) : ''}
+          <div class="row2"><span>${t('insp.visits')}</span>${V('vis2', b.visits, 'b')}</div>${goods ? `<div class="row2"><span>${t('insp.deliveries')}</span>${V('dl', b.deliveries, 'b')}</div>` : ''}
+          ${upgrade(b)}`,
       };
     }
     const i = sel.i, k = S.kind[i];
     const waiting = (g.occ.get(i) ?? []).filter((c) => c.v < 2).length;
+    if (S.stop[i]) {
+      const st = S.stop[i] === STOP.STATION, n = g.waiting.get(i)?.length ?? 0;
+      const chips = S.lines.filter((l) => l.stops.includes(i)).map((l) => chip(this.lineName(l), l.color)).join('') + (st && S.rmain[i] ? chip(tt('insp.regio'), '#d33a2c') : '');
+      return {
+        key: `t:${i}:stop:${chips}`, icon: null, vals,
+        html: `${head(t(st ? 'insp.station' : 'insp.stop', { town: S.town }), t(st ? 'insp.stationD' : 'insp.stopD'))}
+          ${row(t('insp.waitingPeople'), V('wait', n, 'b'))}
+          <div class="chips">${chips || `<span class="small">${t('insp.noLines')}</span>`}</div>
+          <p class="btns">${g.unlocked('line') ? act('draw', t('insp.drawLine'), true) : ''}${act('rm', t('insp.remove'))}</p>`,
+      };
+    }
+    if (S.road[i] && S.rail[i]) {
+      const under = k === KIND.UNDER, closed = g.xing.has(i);
+      return {
+        key: `t:${i}:${under ? 'under' : 'xing'}`, icon: null, vals,
+        html: `${head(t(under ? 'insp.under' : 'insp.xing'), t(under ? 'insp.underD' : 'insp.xingD'))}
+          ${under ? '' : row(t('insp.barrier'), V('bar', t(closed ? 'insp.closedB' : 'insp.openB'), 'b'))}
+          ${row(t('insp.waiting'), V('wait', waiting, 'b'))}
+          <p>${under ? act('under', t('insp.underRm')) : act('under', t('insp.underBuild', { price: price(COST.under) }), true)}</p>`,
+      };
+    }
     if (k === KIND.LIGHT) {
       // each button names its direction and reports when it is at its limit (it stays focusable)
       const stepper = (axis: number, v: number, label: string) => {
@@ -1047,6 +1401,39 @@ export class App {
       return { key: `t:${i}:kreisel`, icon: null, vals, html: `${head(t('insp.kreisel'), t('insp.kreiselD'))}<div class="row2"><span>${t('insp.waiting')}</span>${V('wait', waiting, 'b')}</div><p><button class="btn" type="button" data-rm="1">${t('insp.remove')}</button></p>` };
     }
     return null;
+  }
+
+  /** A button in the inspector was pressed. */
+  private inspectorAct(sel: NonNullable<Selection>, a: string): void {
+    const g = this.g, S = g.s, [name, arg] = a.split(':'), l = arg ? S.lines.find((q) => q.id === Number(arg)) : undefined;
+    let ok = true;
+    switch (name) {
+      case 'open': this.openDraft(); break;
+      case 'drop': this.dropDraft(); break;
+      case 'less': case 'more':
+        if (!l) break;
+        g.pushUndo();
+        ok = setLineVehicles(g, l, l.n + (name === 'more' ? 1 : -1));
+        if (!ok) g.dropUndo();
+        break;
+      case 'loop': if (l) { g.pushUndo(); setLineLoop(g, l, !l.loop); } break;
+      case 'del': if (l) { g.pushUndo(); deleteLine(g, l); } break;
+      case 'upgrade': {
+        const b = sel.kind === 'building' ? S.b[sel.id] : undefined;
+        if (b) { g.pushUndo(); ok = g.upgrade(b); if (!ok) g.dropUndo(); }
+        break;
+      }
+      case 'under': if (sel.kind === 'tile') { g.pushUndo(); ok = g.toggleUnder(sel.i); if (!ok) g.dropUndo(); } break;
+      case 'rm': if (sel.kind === 'tile') { g.pushUndo(); g.erase(sel.i); this.closeInspector(); return; } break;
+      case 'draw':
+        if (sel.kind !== 'tile') break;
+        this.setTool('line');
+        this.lineTap(sel.i);
+        return;
+    }
+    if (!ok) this.audio.sfx('error');
+    else if (name === 'less' || name === 'more' || name === 'loop') this.audio.sfx('click');
+    this.renderInspector(true);
   }
 
   /** Builds the inspector once per selection, then only updates its live fields (so buttons keep working). */
@@ -1072,7 +1459,8 @@ export class App {
     }
     // keep keyboard focus on the same control when the panel is rebuilt
     const ae = document.activeElement as HTMLElement | null;
-    const refocus = ae && el.contains(ae) ? (ae.dataset.ax ? `[data-ax="${ae.dataset.ax}"][data-d="${ae.dataset.d}"]` : ae.dataset.rm ? '[data-rm]' : '[data-close]') : '';
+    const refocus = ae && el.contains(ae)
+      ? (ae.dataset.ax ? `[data-ax="${ae.dataset.ax}"][data-d="${ae.dataset.d}"]` : ae.dataset.rm ? '[data-rm]' : ae.dataset.act ? `[data-act="${ae.dataset.act}"]` : '[data-close]') : '';
     el.dataset.key = view.key;
     el.innerHTML = `<button class="x" type="button" data-close="1" aria-label="${t('insp.close')}">${ICON.close}</button>${view.html}`;
     el.querySelector('h2')?.setAttribute('id', 'insp-title');
@@ -1108,6 +1496,12 @@ export class App {
       g.erase(sel.i);
       this.closeInspector();
     });
+    for (const btn of el.querySelectorAll<HTMLButtonElement>('[data-act]')) {
+      btn.addEventListener('click', () => {
+        if (btn.getAttribute('aria-disabled') === 'true') { this.audio.sfx('error'); return; }
+        this.inspectorAct(sel, btn.dataset.act!);
+      });
+    }
   }
 
   // ------------------------------------------------------------------ dialogs
@@ -1212,7 +1606,7 @@ export class App {
 
   openMenu(boot = false): void {
     const g = this.g, primary = this.hasProgress ? t('menu.continue') : t('menu.start');
-    const items: [string, string][] = [['new', 'menu.new'], ['settings', 'menu.settings'], ['stats', 'menu.stats'], ['ach', 'menu.achievements'], ['help', 'menu.help'], ['save', 'menu.save']];
+    const items: [string, string][] = [['new', 'menu.new'], ['missions', 'menu.missions'], ['stats', 'menu.stats'], ['ach', 'menu.achievements'], ['settings', 'menu.settings'], ['help', 'menu.help'], ['save', 'menu.save']];
     this.openDialog(`
       <h2>Kreiselglück</h2>
       ${this.saveNotices()}
@@ -1230,6 +1624,7 @@ export class App {
       for (const b of root.querySelectorAll('[data-a=save-fix]')) b.addEventListener('click', () => this.openSave());
       const on = (a: string, f: () => void) => root.querySelector(`[data-a=${a}]`)!.addEventListener('click', f);
       on('new', () => this.openNewGame());
+      on('missions', () => this.openMissions());
       on('settings', () => this.openSettings());
       on('stats', () => this.openStats());
       on('ach', () => this.openAchievements());
@@ -1439,11 +1834,27 @@ export class App {
       ? `<div class="chart" style="--n:${days.length}" role="img" aria-label="${esc(`${tt('stats.days')}. ${days.map((d) => `${d.today ? tt('stats.today') : tt('stats.dayN', { n: d.day })}: ${d.trips}`).join(', ')}`)}">${days.map((d) => `<div><em>${d.trips}</em><i class="${d.today ? 'today' : ''}" style="height:${(d.trips / max) * 100}%"></i></div>`).join('')}</div>
          <div class="chart-x" style="--n:${days.length}">${days.map((d) => `<span>${d.today ? t('stats.today') : d.day}</span>`).join('')}</div>`
       : `<p class="small">${t('stats.empty')}</p>`;
+    // how people got around in the last days: the modal split
+    const modes: Record<Mode, number> = { car: 0, walk: 0, bus: 0, train: 0 };
+    for (const d of [...recent, g.todayStats()]) if (d.modes) for (const m of Object.keys(modes) as Mode[]) modes[m] += d.modes[m];
+    const mTotal = modes.car + modes.walk + modes.bus + modes.train;
+    const MODE_COL: Record<Mode, string> = { car: '#d9503f', walk: '#4f9a3c', bus: '#e9b81f', train: '#2f7fc1' };
+    const share = (m: Mode) => (mTotal ? Math.round((modes[m] * 100) / mTotal) : 0);
+    const split = mTotal
+      ? `<div class="split" role="img" aria-label="${esc(`${tt('stats.split')}: ${(Object.keys(modes) as Mode[]).map((m) => `${tt('mode.' + m)} ${pct(share(m))}`).join(', ')}`)}">${(Object.keys(modes) as Mode[]).filter((m) => modes[m]).map((m) => `<i style="flex:${modes[m]};background:${MODE_COL[m]}"></i>`).join('')}</div>
+         <div class="legend" aria-hidden="true">${(Object.keys(modes) as Mode[]).map((m) => `<span><i style="background:${MODE_COL[m]}"></i>${ICON[MODE_ICON[m]]}${t('mode.' + m)} ${pct(share(m))}</span>`).join('')}</div>`
+      : `<p class="small">${t('stats.splitEmpty')}</p>`;
+    const st = g.status(), h3 = (k: string) => `<h3 style="margin:0;font:600 16px Fredoka,Nunito,sans-serif">${t(k)}</h3>`;
+    const transit = S.lines.length || S.stats.busRides || S.stats.trainRides || S.stats.stations;
     this.openDialog(`
       <h2>${t('stats.title')}</h2>
-      <div class="kpis">${kpi(num(S.trips), 'stats.trips')}${kpi(avg, 'stats.avg')}${kpi(num(g.houses().length), 'stats.families')}${kpi(pct(S.mood), 'stats.mood')}</div>
-      <h3 style="margin:0;font:600 16px Fredoka,Nunito,sans-serif">${t('stats.days')}</h3>
+      <div class="kpis">${kpi(num(S.trips), 'stats.trips')}${kpi(avg, 'stats.avg')}${kpi(num(st.population), 'stats.people')}${kpi(pct(S.mood), 'stats.mood')}</div>
+      ${h3('stats.days')}
       ${chart}
+      ${h3('stats.split')}
+      ${split}
+      ${transit ? `<div class="kpis">${kpi(num(S.lines.length), 'stats.lines')}${kpi(num(S.stats.busRides), 'stats.busRides')}${kpi(num(S.stats.trainRides), 'stats.trainRides')}${kpi(num(S.stats.visitors), 'stats.visitors')}</div>` : ''}
+      <div class="kpis">${kpi(num(g.houses().length), 'stats.families')}${kpi(num(S.stats.walks), 'stats.walks')}${kpi(num(S.stats.commutes), 'stats.commutes')}${kpi(num(S.stats.parks), 'stats.parks')}</div>
       <div class="kpis k5">${kpi(num(roads), 'stats.roads')}${kpi(num(kreisel), 'stats.kreisel')}${kpi(num(lights), 'stats.lights')}${kpi(num(bridges), 'stats.bridges')}${kpi(num(S.stats.deliveries), 'stats.deliveries')}</div>
       <p class="small">${esc(S.town)} · ${t('map.' + S.mapType)} · ${t('size.' + S.size)} · ${t('stats.seed', { seed: S.seed })}</p>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
@@ -1475,7 +1886,7 @@ export class App {
   openHelp(): void {
     this.openDialog(`
       <h2>${t('help.title')}</h2>
-      <div class="help">${['goal', 'build', 'junctions', 'driveways', 'goods', 'mood', 'camera', ...(touchUI() ? [] : ['keys'])].map((k) => `<p>${t(hintKey('help.' + k), { key: undoKey(), pct: pct(MOOD_GROWTH) })}</p>`).join('')}</div>
+      <div class="help">${['goal', 'build', 'junctions', 'driveways', 'goods', 'people', 'transit', 'rail', 'challenges', 'mood', 'camera', ...(touchUI() ? [] : ['keys'])].map((k) => `<p>${t(hintKey('help.' + k), { key: undoKey(), pct: pct(MOOD_GROWTH) })}</p>`).join('')}</div>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
       root.querySelector('[data-a=back]')!.addEventListener('click', () => this.openMenu());
     }, { small: true });
@@ -1632,6 +2043,12 @@ export function showFatal(err: unknown): void {
   el.addEventListener('close', () => { closeNonModal(el); show(); });
   show();
   console.error(err);
+}
+
+/** Is the shop open right now? */
+function isOpenNow(g: Game, b: Building): boolean {
+  const h = g.hour();
+  return isOpen(b.t, h);
 }
 
 export { isShop };

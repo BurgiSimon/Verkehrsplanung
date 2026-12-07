@@ -44,7 +44,7 @@ test('runs in a sandboxed, CSP-restricted frame with the host API', async ({ pag
   await expect(f.locator('dialog[open]')).toHaveCount(0);
   const frame = page.frames().find((x) => x.url().endsWith('/game.html'))!;
   const snap = await frame.evaluate(() => (window as any).__snap());
-  expect(snap.v).toBe(2);
+  expect(snap.v).toBe(3);
   await page.waitForTimeout(500);
   expect(errors).toEqual([]);
   expect(requests).toEqual(['http://embed.test/', 'http://embed.test/game.html']);

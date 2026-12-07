@@ -1,19 +1,32 @@
-import { DX, DY, KIND, OPP, ROAD, RW, T, TAU, TER, type Tool } from '../core/constants';
+import { BUS, DX, DY, KIND, OPP, ROAD, RW, STOP, T, TAU, TER, type Tool } from '../core/constants';
+import { sellsGoods } from '../core/buildings';
 import type { Game } from '../core/game';
 import { MID, edgePt } from '../core/geometry';
+import { isPax } from '../core/people';
+import { wagonPoses } from '../core/rail';
 import { hash } from '../core/rng';
 import { phase } from '../core/traffic';
-import type { GameEvent, Vehicle } from '../core/types';
+import type { GameEvent, Train, Vehicle } from '../core/types';
 import type { Camera } from './camera';
 import { StaticLayer } from './chunks';
 import { PAL } from './palette';
-import { NOSE, drawCar, drawTruck, icon, makeBeam, rr } from './sprites';
+import { drawBarrier, drawFestival, drawPerson, drawRoadworks, drawTrain } from './railway';
+import { NOSE, drawBus, drawCar, drawTruck, icon, makeBeam, rr, windowsOf } from './sprites';
 
 interface Particle { k: 'h' | 'c' | 'p'; x: number; y: number; t: number; life: number; v: number; dx: number; dy: number; r: number; col: string }
 interface Ambient { x: number; y: number; s: number; p: number; r: number }
 
 export interface HoverInfo { tile: number; tool: Tool; ok: boolean }
-export type Selection = { kind: 'building'; id: number } | { kind: 'tile'; i: number } | { kind: 'car'; car: Vehicle } | null;
+export type Selection =
+  | { kind: 'building'; id: number }
+  | { kind: 'tile'; i: number }
+  | { kind: 'car'; car: Vehicle }
+  | { kind: 'train'; tr: Train }
+  | { kind: 'lines' }
+  | null;
+
+/** Lines shown on the map while the line tool is active: the existing ones and the one being drawn. */
+export interface LineOverlay { show: boolean; draft: number[]; color: string; focus: number }
 
 export interface RenderOptions { reducedMotion: boolean; showGrid: boolean; showHeat: boolean }
 
@@ -28,6 +41,7 @@ export class Renderer {
   hoverCar: Vehicle | null = null;
   selection: Selection = null;
   opts: RenderOptions = { reducedMotion: false, showGrid: false, showHeat: false };
+  lines: LineOverlay = { show: false, draft: [], color: '#e2007a', focus: -1 };
   dpr = 1;
 
   constructor(private canvas: HTMLCanvasElement, private g: Game, private cam: Camera) {
@@ -138,20 +152,43 @@ export class Renderer {
       ctx.stroke();
     }
 
-    // vehicles
+    // vehicles (dimmed inside tunnels)
+    const tunnel = (x: number, y: number) => {
+      const tx = Math.floor(x / T), ty = Math.floor(y / T);
+      return tx >= 0 && ty >= 0 && tx < S.cols && ty < S.rows && S.ter[ty * S.cols + tx] === TER.ROCK;
+    };
     for (const c of g.cars) {
-      if (c.dead) continue;
-      if (c.st === 'drive') {
-        if (!inView(c.x, c.y)) continue;
-        if (c.kind === 'truck') drawTruck(ctx, c.x, c.y, c.ang, c.ghost > 0 ? 0.5 : 1);
-        else drawCar(ctx, c.x, c.y, c.ang, c.color, c.ghost > 0 ? 0.5 : 1);
-      } else if (c.st === 'pend') {
-        const [x, y, a] = this.pendPose(c);
-        if (!inView(x, y)) continue;
-        if (c.kind === 'truck') drawTruck(ctx, x, y, a, 1);
-        else drawCar(ctx, x, y, a, c.color, 1);
-      }
+      if (c.dead || (c.st !== 'drive' && c.st !== 'pend')) continue;
+      const [x, y, a] = c.st === 'drive' ? [c.x, c.y, c.ang] : this.pendPose(c);
+      if (!inView(x, y)) continue;
+      const al = (c.st === 'drive' && c.ghost > 0 ? 0.5 : 1) * (tunnel(x, y) ? 0.22 : 1), br = c.st === 'drive' && c.brake;
+      if (c.kind === 'truck') drawTruck(ctx, x, y, a, al, br);
+      else if (c.kind === 'bus') drawBus(ctx, x, y, a, c.color, al, br, c.pax.length / BUS.cap);
+      else drawCar(ctx, x, y, a, c.color, al, c.style, br);
     }
+
+    // trains, cut off at the edge of the map where they come and go
+    if (g.trains.length) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, 0, S.cols * T, S.rows * T); ctx.clip();
+      for (const tr of g.trains) {
+        if (tr.dead) continue;
+        const poses = wagonPoses(tr);
+        if (!poses.some(([x, y]) => inView(x, y, 30))) continue;
+        drawTrain(ctx, g, tr, poses, dk);
+      }
+      ctx.restore();
+    }
+
+    // people on foot and waiting at stops
+    const detail = cam.s > 0.9;
+    for (const p of g.pax) {
+      if (p.dead || (p.st !== 'walk' && p.st !== 'wait') || !inView(p.x, p.y)) continue;
+      drawPerson(ctx, p, t, detail, rm);
+    }
+
+    // roadworks
+    for (const i of g.closed) drawRoadworks(ctx, g, i);
 
     // night: tint first, then the lights on top so they stay bright
     // (the traffic view has no headlight beams: they would wash out the jam colours)
@@ -161,9 +198,10 @@ export class Renderer {
       this.drawBeams(dk, inView);
     }
 
-    // traffic lights
+    // traffic lights and level crossings
     for (let y = ty0; y <= ty1; y++) for (let x = tx0; x <= tx1; x++) {
       const i = y * S.cols + x;
+      if (g.isXing(i)) { drawBarrier(ctx, g, i, g.barrier.get(i) ?? 0, t, rm); continue; }
       if (S.kind[i] !== KIND.LIGHT) continue;
       const ph = phase(g, i), m = g.cm(i);
       for (let e = 0; e < 4; e++) {
@@ -176,6 +214,8 @@ export class Renderer {
       }
     }
 
+    if (this.lines.show || this.lines.draft.length) this.drawLines(t, rm);
+
     // seasonal ambience
     if (!rm) {
       const MW = S.cols * T, MH = S.rows * T;
@@ -186,7 +226,11 @@ export class Renderer {
         a.x = (a.x + MW) % MW;
         a.y = (a.y + MH) % MH;
         if (!inView(a.x, a.y, 4)) continue;
-        if (se === 3) { ctx.globalAlpha = 0.85; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(a.x, a.y, 0.7 + a.s * 0.9, 0, TAU); ctx.fill(); }
+        if (se === 3) {
+          ctx.globalAlpha = 0.85; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(a.x, a.y, 0.7 + a.s * 0.9, 0, TAU); ctx.fill();
+          // a snowstorm: twice the flakes
+          if (g.snow) { ctx.beginPath(); ctx.arc((a.x + 37) % MW, (a.y + 53) % MH, 0.6 + a.s * 0.8, 0, TAU); ctx.fill(); }
+        }
         else if (se === 1) {
           if (dk < 0.15) continue;
           ctx.globalAlpha = dk * 1.6 * (0.5 + 0.5 * Math.sin(t * 3 + a.p));
@@ -213,7 +257,7 @@ export class Renderer {
       ctx.beginPath(); ctx.arc(x, y + 2.2, 0.8, 0, TAU); ctx.fill();
     }
 
-    // wishes and shop states
+    // wishes, queues and shop states
     for (const b of S.b) {
       if (!inView(b.x * T + T / 2, b.y * T, 30)) continue;
       if (b.t === 'house' && b.want && !b.car) {
@@ -225,13 +269,21 @@ export class Renderer {
         ctx.lineWidth = warn ? 1.6 + (rm ? 0 : Math.sin(t * 5)) : 0.8;
         ctx.stroke();
         icon(ctx, b.want, x, y, 5.2);
-      } else if (b.t !== 'house' && b.t !== 'gate' && b.stock === 0 && b.door >= 0) {
+        continue;
+      }
+      if (b.t === 'house' || b.t === 'gate') continue;
+      if (sellsGoods(b.t) && b.stock === 0 && b.door >= 0) {
         const x = b.x * T + T - 4, y = b.y * T + 4;
         ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(x, y, 5, 0, TAU); ctx.fill();
         ctx.strokeStyle = '#d52b1e'; ctx.lineWidth = 1.2; ctx.stroke();
         ctx.fillStyle = '#a0714a'; ctx.fillRect(x - 2.6, y - 2, 5.2, 4);
         ctx.strokeStyle = '#6b4a2a'; ctx.lineWidth = 0.6; ctx.strokeRect(x - 2.6, y - 2, 5.2, 4);
       }
+      if (b.queue.length && b.door >= 0) this.drawQueue(b.x * T, b.y * T, b.door, b.queue.filter(isPax).map((p) => p.color), b.queue.length, cam.s > 0.9);
+    }
+    for (const e of S.events) {
+      const b = e.k === 'festival' ? S.b[e.at] : undefined;
+      if (b && inView(b.x * T + T / 2, b.y * T, 30)) drawFestival(ctx, b.x * T, b.y * T, t, rm);
     }
 
     // particles; with reduced motion they stay in place and only fade
@@ -276,6 +328,72 @@ export class Renderer {
     return [(n % S.cols) * T + e[0] - DX[h] * 5, Math.floor(n / S.cols) * T + e[1] - DY[h] * 5, Math.atan2(DY[h], DX[h])];
   }
 
+  /** People waiting outside a full place, and a bubble with how many. */
+  private drawQueue(x: number, y: number, door: number, cols: string[], n: number, detail: boolean): void {
+    const ctx = this.ctx, cx = x + T / 2 + DX[door] * (T / 2 - 3), cy = y + T / 2 + DY[door] * (T / 2 - 3);
+    if (detail) {
+      cols.slice(0, 6).forEach((c, k) => {
+        const o = (k + 1) * 2.6 * (k % 2 ? -1 : 1) * 0.5 + (k % 2 ? -1.3 : 1.3);
+        const px = cx - DY[door] * o, py = cy + DX[door] * o;
+        ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(px, py - 0.4, 1.2, 1.5, 0, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#f1c9a5'; ctx.beginPath(); ctx.arc(px, py - 2.2, 0.9, 0, TAU); ctx.fill();
+      });
+    }
+    const bx = x + 3, by = y + 1;
+    ctx.fillStyle = '#ffffff'; rr(ctx, bx, by, 14, 8, 3); ctx.fill();
+    ctx.strokeStyle = n >= 4 ? '#d52b1e' : '#e0a526'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = '#4a4f57';
+    ctx.beginPath(); ctx.arc(bx + 3.6, by + 2.8, 1.2, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(bx + 3.6, by + 5.6, 1.9, 1.5, 0, Math.PI, 0); ctx.fill();
+    ctx.font = '700 5.6px Fredoka, Nunito, sans-serif';
+    ctx.fillText(String(n), bx + 7, by + 6.2);
+  }
+
+  /** Bus and train lines while the line tool is active: rings at their stops, dashed links, and the line being drawn. */
+  private drawLines(t: number, rm: boolean): void {
+    const ctx = this.ctx, S = this.g.s, L = this.lines;
+    const at = (i: number): [number, number] => [(i % S.cols) * T + T / 2, Math.floor(i / S.cols) * T + T / 2];
+    const path = (stops: number[], loop: boolean, col: string, w: number, dash: number[]) => {
+      if (stops.length < 2) return;
+      ctx.strokeStyle = col; ctx.lineWidth = w; ctx.setLineDash(dash); ctx.lineCap = 'round';
+      ctx.beginPath();
+      stops.forEach((s, k) => { const [x, y] = at(s); if (k) ctx.lineTo(x, y); else ctx.moveTo(x, y); });
+      if (loop) ctx.closePath();
+      ctx.stroke();
+      ctx.setLineDash([]);
+    };
+    if (L.show) {
+      for (const l of S.lines) {
+        ctx.globalAlpha = L.focus < 0 || L.focus === l.id ? 0.85 : 0.3;
+        path(l.stops, l.loop, l.color, L.focus === l.id ? 3 : 2, [5, 4]);
+        for (const s of l.stops) {
+          const [x, y] = at(s);
+          ctx.strokeStyle = l.color; ctx.lineWidth = 2.4; ctx.fillStyle = '#ffffff';
+          ctx.beginPath(); ctx.arc(x, y, 5.5, 0, TAU); ctx.fill(); ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+      // stops not on any line yet
+      for (let i = 0; i < S.stop.length; i++) {
+        if (!S.stop[i] || S.lines.some((l) => l.stops.includes(i))) continue;
+        const [x, y] = at(i);
+        ctx.strokeStyle = S.stop[i] === STOP.STATION ? '#1d3b6e' : '#e0a526'; ctx.lineWidth = 1.6; ctx.setLineDash([2, 2]);
+        ctx.beginPath(); ctx.arc(x, y, 6 + (rm ? 0 : Math.sin(t * 3) * 0.6), 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+      }
+    }
+    if (L.draft.length) {
+      path(L.draft, false, L.color, 3.2, [6, 3]);
+      L.draft.forEach((s, k) => {
+        const [x, y] = at(s);
+        ctx.fillStyle = L.color; ctx.beginPath(); ctx.arc(x, y, 6.5, 0, TAU); ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.4; ctx.stroke();
+        ctx.fillStyle = '#ffffff'; ctx.font = '700 7px Fredoka, Nunito, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(k + 1), x, y + 0.3);
+        ctx.textAlign = 'start'; ctx.textBaseline = 'alphabetic';
+      });
+    }
+  }
+
   /** Darkens the whole screen for the night and tints it at dusk. */
   private drawNight(dk: number, du: number): void {
     if (dk <= 0 && du <= 0) return;
@@ -301,8 +419,18 @@ export class Renderer {
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = wa;
       ctx.fillStyle = '#ffd77a';
-      if (b.t === 'house') { ctx.fillRect(x + 8.5, y + 18.5, 4, 4); ctx.fillRect(x + 20, y + 18.5, 4, 4); }
-      else { rr(ctx, x + 5, y + 21, 10, 5.5, 1); ctx.fill(); }
+      for (const [wx, wy, ww, wh] of windowsOf(b)) ctx.fillRect(wx, wy, ww, wh);
+    }
+    // lamps at stations and bus stops
+    const S = g.s;
+    for (let i = 0; i < S.stop.length; i++) {
+      if (!S.stop[i]) continue;
+      const x = (i % S.cols) * T, y = Math.floor(i / S.cols) * T;
+      if (!inView(x + T / 2, y + T / 2, 40)) continue;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = wa * 0.45;
+      ctx.drawImage(this.glow, x - 6, y - 6, T + 12, T + 12);
+      ctx.globalCompositeOperation = 'source-over';
     }
     ctx.globalAlpha = 1;
   }
@@ -318,10 +446,17 @@ export class Renderer {
       if (c.dead || (c.st !== 'drive' && c.st !== 'pend')) continue;
       const [x, y, ang] = c.st === 'drive' ? [c.x, c.y, c.ang] : this.pendPose(c);
       if (!inView(x, y)) continue;
-      const cs = Math.cos(ang) * k, sn = Math.sin(ang) * k, truck = c.kind === 'truck';
+      const cs = Math.cos(ang) * k, sn = Math.sin(ang) * k, big = c.kind !== 'car';
       ctx.setTransform(cs, sn, -sn, cs, (x * cam.s + cam.ox) * this.dpr, (y * cam.s + cam.oy) * this.dpr);
       ctx.globalAlpha = c.st === 'drive' && c.ghost > 0 ? a * 0.5 : a;
-      ctx.drawImage(this.beam, truck ? NOSE.truck : NOSE.car, truck ? -6 : -5.5, 11, truck ? 12 : 11);
+      ctx.drawImage(this.beam, NOSE[c.kind], big ? -6 : -5.5, 11, big ? 12 : 11);
+    }
+    for (const tr of this.g.trains) {
+      if (tr.dead || !inView(tr.x, tr.y)) continue;
+      const cs = Math.cos(tr.ang) * k, sn = Math.sin(tr.ang) * k;
+      ctx.setTransform(cs, sn, -sn, cs, (tr.x * cam.s + cam.ox) * this.dpr, (tr.y * cam.s + cam.oy) * this.dpr);
+      ctx.globalAlpha = a;
+      ctx.drawImage(this.beam, 1, -7, 18, 14);
     }
     ctx.restore();
   }
@@ -355,8 +490,16 @@ export class Renderer {
   /** Selection and hover outlines; the selection pulses unless motion is reduced. */
   private drawSelection(t: number, rm: boolean): void {
     const ctx = this.ctx, S = this.g.s, sel = this.selection;
+    if (sel?.kind === 'train' && !sel.tr.dead) {
+      const [x, y] = [sel.tr.x, sel.tr.y];
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(x, y, 12 + (rm ? 0 : Math.sin(t * 4)), 0, TAU); ctx.stroke();
+    }
     const car = this.hoverCar ?? (sel?.kind === 'car' ? sel.car : null);
-    if (car && !car.dead && car.st === 'drive') {
+    if (car && !car.dead && car.st === 'drive' && car.kind === 'bus') {
+      ctx.strokeStyle = car.color; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(car.x, car.y, 13, 0, TAU); ctx.stroke();
+    } else if (car && !car.dead && car.st === 'drive') {
       const tg = car.ph === 'out' ? car.dest : car.home;
       ctx.strokeStyle = 'rgba(255,255,255,.9)';
       ctx.lineWidth = 2;

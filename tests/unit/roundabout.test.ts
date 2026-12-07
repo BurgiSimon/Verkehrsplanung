@@ -31,7 +31,8 @@ function clashes(g: Game, secs: number, d: number): { pairs: number; first: stri
 it('cars from different entries never drive through each other on a busy roundabout', () => {
   for (const seed of [7, 9]) {
     // a street grid that grows into a busy village, then roundabouts on every four-way crossing
-    const g = sandbox(seed, 'river', 'M');
+    // no railway here: barriers that close now and then are a test of their own
+    const g = sandbox(seed, 'river', 'M', false);
     grid(g, g.s.cols - 2);
     g.s.level = 20;
     g.flush();
@@ -45,7 +46,8 @@ it('cars from different entries never drive through each other on a busy roundab
     const trips = g.s.trips;
     // entering cars used to stop half inside the ring, and cars from two entries to stack on a shared exit
     const r = clashes(g, 300, 3);
-    expect(g.s.trips - trips, `seed ${seed}`).toBeGreaterThan(100);
+    // (one bakery for the whole grid: families skip it while it is packed)
+    expect(g.s.trips - trips, `seed ${seed}`).toBeGreaterThan(40);
     expect(r.pairs, `seed ${seed}: ${r.first}`).toBe(0);
   }
 }, 120_000);

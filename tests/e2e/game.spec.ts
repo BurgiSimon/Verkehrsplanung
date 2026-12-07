@@ -66,6 +66,57 @@ test('dragging a road connects the waiting family', async ({ page, isMobile }) =
   expect(errors).toEqual([]);
 });
 
+test('a road dragged along a track is taken back, a road across it stays', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'mouse drag');
+  const errors = await start(page);
+  await page.getByRole('button', { name: 'Los geht’s' }).click();
+  // four straight, crossable track tiles in a row, with free grass on both sides of the first
+  const run: { along: number[]; across: number[] } | null = await page.evaluate(() => {
+    const app = (window as any).__kg, g = app.g, S = g.s, C = S.cols, N = S.road.length;
+    const cv = document.getElementById('cv')!.getBoundingClientRect();
+    const onMap = (i: number) => {
+      const [x, y] = app.cam.toScreen((i % C) * 32 + 16, Math.floor(i / C) * 32 + 16);
+      return document.elementFromPoint(cv.left + x, cv.top + y)?.id === 'cv';
+    };
+    const crossable = (i: number, m: number) => i >= 0 && i < N && S.rail[i] && S.rconn[i] === m && !S.stop[i] && !S.road[i] && S.ter[i] === 0 && !S.portals.includes(i) && onMap(i);
+    const free = (i: number) => i >= 0 && i < N && !S.rail[i] && !S.road[i] && g.bld[i] < 0 && S.ter[i] === 0 && onMap(i);
+    for (const [m, step, side] of [[10, 1, C], [5, C, 1]] as const) {
+      for (let i = 0; i < N; i++) {
+        const along = [0, 1, 2, 3].map((k) => i + k * step);
+        if (step === 1 && Math.floor(along[3] / C) !== Math.floor(i / C)) continue;
+        if (!along.every((j) => crossable(j, m))) continue;
+        const across = [i - side, i, i + side];
+        if (free(across[0]) && free(across[2])) return { along, across };
+      }
+    }
+    return null;
+  });
+  expect(run).not.toBeNull();
+  const drag = async (tiles: number[]) => {
+    const [x0, y0] = await tileXY(page, tiles[0]);
+    await page.mouse.move(x0, y0);
+    await page.mouse.down();
+    for (const i of tiles.slice(1)) {
+      const [x, y] = await tileXY(page, i);
+      await page.mouse.move(x, y, { steps: 4 });
+    }
+    await page.mouse.up();
+  };
+  const money = await page.evaluate(() => (window as any).__kg.g.s.money);
+  await drag(run!.along);
+  const after = await page.evaluate((along) => {
+    const S = (window as any).__kg.g.s;
+    return { roads: along.filter((i: number) => S.road[i]).length, money: S.money };
+  }, run!.along);
+  expect(after).toEqual({ roads: 0, money });
+  await drag(run!.across);
+  const crossing = await page.evaluate((i) => { const S = (window as any).__kg.g.s; return { road: S.road[i], conn: S.conn[i], rail: S.rail[i] }; }, run!.across[1]);
+  expect(crossing.road).toBeGreaterThan(0);
+  expect(crossing.rail).toBeGreaterThan(0);
+  expect(crossing.conn).toBeGreaterThan(0);
+  expect(errors).toEqual([]);
+});
+
 test('settings switch the language and persist', async ({ page }) => {
   await start(page);
   await page.getByRole('button', { name: 'Einstellungen' }).click();
@@ -199,7 +250,7 @@ async function carWhere(page: Page, want: 'junction' | 'along' | 'side'): Promis
   const found = await page.evaluate((want) => {
     const app = (window as any).__kg, g = app.g, S = g.s, C = S.cols, cv = document.getElementById('cv')!;
     const r = cv.getBoundingClientRect();
-    const free = (i: number) => i >= 0 && S.ter[i] === 0 && !S.road[i] && g.bld[i] < 0;
+    const free = (i: number) => i >= 0 && S.ter[i] === 0 && !S.road[i] && !S.rail[i] && g.bld[i] < 0;
     const onMap = (wx: number, wy: number) => {
       const [x, y] = app.cam.toScreen(wx, wy);
       return x > 40 && y > 40 && x < r.width - 40 && y < r.height - 40 && document.elementFromPoint(r.left + x, r.top + y) === cv;
