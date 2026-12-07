@@ -83,6 +83,8 @@ function offer(g: Game): void {
 export function dayQuests(g: Game, last: DayStat): void {
   const S = g.s;
   if (S.sandbox) return;
+  // the Dorfjahr has no quests (their rewards are money)
+  if (g.year) { startEvents(g); return; }
   // quests measured over the whole of yesterday
   for (const q of S.quests) {
     if (q.k === 'avg' && last.trips >= 5 && last.time / last.trips <= q.target) q.prog = 1;

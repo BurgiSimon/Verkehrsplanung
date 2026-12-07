@@ -20,7 +20,7 @@ import { netChanged, step, unOcc, type Hold } from './traffic';
 import { removeStopFromLines, syncLines } from './transit';
 import type { Building, DayStat, GameEvent, GameMode, GameState, Inv, InvKey, Line, Pax, Stats, TodayStat, Train, Vehicle } from './types';
 import { clampLines, initInventory, needRail, needRoad, usedInv } from './werkhof';
-import { createYearState } from './year';
+import { createYearState, yearSecond } from './year';
 
 export { capOf, emptyStats, isDest, isOpen, isShop, jobsOf, makeBuilding, sellsGoods, stockMax };
 
@@ -1167,9 +1167,9 @@ export class Game {
 
   planBetween(from: Building, to: Building): Plan | null { return plan(this, from, to); }
 
-  /** Re-plans a car that has not left yet; families may switch to another shop of the same kind. */
+  /** Re-plans a car that has not left yet; families may switch to another shop of the same kind (not with an order to fill). */
   replanOut(c: Vehicle): Plan | null {
-    if (c.kind === 'truck' || c.ext || c.serv === 'work' || !c.serv) return plan(this, c.home, c.dest);
+    if (c.kind === 'truck' || c.ext || c.serv === 'work' || !c.serv || c.pin >= 0) return plan(this, c.home, c.dest);
     let best: Plan | null = null, bc = Infinity;
     const route = planFrom(this, c.home);
     for (const b of this.s.b) {
@@ -1225,7 +1225,8 @@ export class Game {
       S.stats.today.deliveries++;
       const pay = S.sandbox ? 0 : 6;
       this.earn(pay);
-      this.emit({ type: 'coin', x: b.x * T + T / 2, y: b.y * T + 2, pay });
+      // the Dorfjahr has no money, so no coin either
+      if (!this.year) this.emit({ type: 'coin', x: b.x * T + T / 2, y: b.y * T + 2, pay });
       this.emit({ type: 'sfx', name: 'delivery' });
       return;
     }
@@ -1251,15 +1252,18 @@ export class Game {
     if (ext === 2) {
       S.stats.visitors++;
       S.stats.today.visitors++;
-      const pay = S.sandbox || !paid ? 0 : 6;
+      const pay = !this.cash || !paid ? 0 : 6;
       this.earn(pay);
       if (pay) this.emit({ type: 'coin', x: at.x * T + T / 2, y: at.y * T + 2, pay });
     }
   }
 
-  /** A family member is back home: hearts, francs, mood and the trip log. */
+  /**
+   * A family member is back home: hearts, francs, mood and the trip log. In the Dorfjahr hearts come
+   * from filled orders only (see fulfilPin), so a trip home just counts for mood and the log.
+   */
   completeTrip(b: Building, to: BuildingType, tt: number, ideal: number, mode: Mode, paid: boolean, wk: number, fare: number): void {
-    const S = this.s;
+    const S = this.s, year = this.year;
     if (wk >= 0) {
       if (b.commute[wk]) b.commute[wk].st = 2;
       S.stats.commutes++;
@@ -1268,7 +1272,7 @@ export class Game {
       // jammed roads make people stay home a little more often
       b.wt = (5 + this.rand() * 12) * (S.mood < 60 ? 1 + (60 - S.mood) / 30 : 1);
     }
-    S.trips++;
+    if (!year) S.trips++;
     b.visits++;
     b.log.unshift({ to, secs: Math.round(tt), day: this.dayN(), m: mode });
     if (b.log.length > 6) b.log.length = 6;
@@ -1281,12 +1285,13 @@ export class Game {
     b.hap = Math.max(0, Math.min(100, b.hap + (sat * 100 + this.envBonus(b) - b.hap) * 0.25));
     const pay = S.sandbox || !paid ? 0 : Math.round(3 + (4 * S.mood) / 100) + fare;
     this.earn(pay);
-    S.stats.today.trips++;
+    if (!year) S.stats.today.trips++;
     S.stats.today.time += tt;
     S.stats.today.modes[mode]++;
     if (mode === 'walk') S.stats.walks++;
     const h = this.hour();
     if (h >= 21 || h < 6) S.stats.nightTrips++;
+    if (year) return;
     this.emit({ type: 'heart', x: b.x * T + T / 2, y: b.y * T + 2, pay });
     this.emit({ type: 'sfx', name: 'trip' });
     // a few levels at most per trip, so a broken save cannot stall the game
@@ -1324,7 +1329,8 @@ export class Game {
     if (c.kind === 'bus') { for (const p of c.pax) dropPax(this, p, c.tile >= 0 ? c.tile : c.route[0]); c.pax = []; }
     else if (c.kind === 'truck') b.trucks = Math.max(0, b.trucks - 1);
     else if (!c.ext) {
-      if (c.st === 'pend' && c.ph === 'out' && c.wk < 0) { b.want = c.serv; b.tryT = 1.5; }
+      // the family tries again soon (in the Dorfjahr the order goes back to the dispatcher instead)
+      if (c.st === 'pend' && c.ph === 'out' && c.wk < 0 && !this.year) { b.want = c.serv; b.tryT = 1.5; }
       if (c.wk >= 0 && c.ph === 'out' && c.st === 'pend' && b.commute[c.wk]) b.commute[c.wk].st = 0;
       this.carHome(c);
       if (c.wk < 0) b.leis = Math.max(0, b.leis - 1);
@@ -1388,12 +1394,15 @@ export class Game {
     if (this.hAcc < 0.25) return;
     const d = this.hAcc;
     this.hAcc = 0;
-    const h = this.hour(), night = h < 6 || h >= 22;
+    const h = this.hour(), night = h < 6 || h >= 22, year = this.year;
     for (const b of S.b) {
       if (b.t === 'gate') { this.dispatchTrucks(b, d, night); continue; }
       if (b.t !== 'house') { if (b.queue.length) admitQueue(this, b); continue; }
-      this.houseTick(b, d, h, night);
+      // in the Dorfjahr families only set off to fill orders (see dispatch)
+      if (!year) this.houseTick(b, d, h, night);
     }
+    // no guests, commuters or classic growth in the Dorfjahr
+    if (year) return;
     this.outsideTick(d, h, night);
     S.hT -= d;
     if (S.hT <= 0) {
@@ -1562,6 +1571,7 @@ export class Game {
       this.emit({ type: 'achievement', id });
       this.emit({ type: 'sfx', name: 'achievement' });
     }
+    if (this.year) yearSecond(this);
   }
 
   /** Buses and trains cost something every day (not in the sandbox or the Dorfjahr). */
@@ -1618,6 +1628,9 @@ export class Game {
 
   // ---------------------------------------------------------------- loop
   tick(dt: number): void {
+    // a finished Dorfjahr stands still until the player plays on
+    const yr = this.s.yr;
+    if (yr && yr.ended && !yr.cont) return;
     step(this, dt);
     stepRail(this, dt);
     stepPax(this, dt);

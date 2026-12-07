@@ -559,7 +559,8 @@ export class App {
         this.toast(tt('toast.achievement', { name: tt('ach.' + e.id) }), 4500);
         if (!this.badges[e.id]) { this.badges[e.id] = this.g.s.achievements[e.id] || 1; this.storeBadges(); }
         break;
-      case 'heart': if (e.pay !== 0) this.hasProgress = true; break;
+      // a Dorfjahr heart (a filled order) carries no francs but is progress all the same
+      case 'heart': if (e.pay !== 0 || this.g.year) this.hasProgress = true; break;
       case 'quest': {
         const q = e.q, house = q.b >= 0 ? this.g.s.b[q.b] : undefined;
         const what = tt('quest.' + q.k, { n: num(q.target), name: house?.n ?? '' });

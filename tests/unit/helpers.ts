@@ -1,7 +1,8 @@
 import { KIND, ROAD, TER } from '../../src/core/constants';
 import { createGame, type Game } from '../../src/core/game';
 import type { MapSize, MapType } from '../../src/core/constants';
-import type { Inv, InvKey } from '../../src/core/types';
+import type { Building, Inv, InvKey } from '../../src/core/types';
+import { needRoad } from '../../src/core/werkhof';
 
 /** A sandbox village; `rail: false` leaves out the regional railway (for tests of road traffic alone). */
 export function sandbox(seed: number, mapType: MapType = 'river', size: MapSize = 'S', rail = true): Game {
@@ -38,6 +39,42 @@ export function lay(g: Game, x0: number, y0: number, x1: number, y1: number, bri
     } else prev = -1;
     if (x === x1 && y === y1) break;
   }
+}
+
+/**
+ * Lays the shortest street from building a to building b (over water and through rock too, but not
+ * across tracks), takes the Werkhof pieces it needs in a Dorfjahr, and updates the network.
+ * Returns the street's tiles from a to b.
+ */
+export function connect(g: Game, a: Building, b: Building): number[] {
+  const S = g.s;
+  const ok = (i: number) => !S.rail[i] && (S.road[i] > 0 || (g.bld[i] < 0 && S.ter[i] !== TER.PARK));
+  // the entrance can only be reached from the map side
+  const sides = (x: Building) => (x.t === 'gate' ? [g.gateDir(x)] : [0, 1, 2, 3]);
+  const ends = (x: Building) => (x.door >= 0 ? [g.doorT(x)] : sides(x).map((d) => g.nb(g.I(x.x, x.y), d)).filter((i) => i >= 0 && ok(i)));
+  const goal = new Set(ends(b)), q = ends(a), prev = new Map<number, number>(q.map((i) => [i, -1]));
+  let end = -1;
+  for (let h = 0; h < q.length && end < 0; h++) {
+    const u = q[h];
+    if (goal.has(u)) { end = u; break; }
+    for (let d = 0; d < 4; d++) {
+      const v = g.nb(u, d);
+      if (v >= 0 && !prev.has(v) && ok(v)) { prev.set(v, u); q.push(v); }
+    }
+  }
+  if (end < 0) throw new Error(`no way from ${a.t} ${a.id} to ${b.t} ${b.id}`);
+  const path: number[] = [];
+  for (let u = end; u >= 0; u = prev.get(u)!) path.unshift(u);
+  for (const i of path) {
+    const k = S.yr ? needRoad(g, i, ROAD.LOCAL) : null;
+    if (k) give(g, { [k]: 1 });
+    if (!g.placeRoad(i)) throw new Error(`cannot build on tile ${i}`);
+  }
+  for (let k = 1; k < path.length; k++) g.link(path[k - 1], path[k]);
+  // also when every tile was street already: a building just placed beside it gets its door
+  g.netDirty = true;
+  g.flush();
+  return path;
 }
 
 /** A street grid every third row/column on the start side of the map. */

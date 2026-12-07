@@ -58,14 +58,13 @@ describe('year state', () => {
     expect([c.s.money, c.s.earned]).toEqual([START_MONEY + 25, 25]);
   });
 
-  it('a Dorfjahr played for a while has hearts, levels and deliveries but no income', () => {
+  it('a Dorfjahr played for a while has hearts and deliveries but no income', () => {
     const g = year('river', 11);
     // the helper's roads come from the Werkhof, so the village never needs money
     give(g, { road: 400, bridge: 40 });
     let rich = false;
     grow(g, 400, () => { rich ||= g.s.money !== 0 || g.s.earned !== 0; });
     expect(g.s.trips).toBeGreaterThan(0);
-    expect(g.s.level).toBeGreaterThan(1);
     expect(g.s.stats.deliveries).toBeGreaterThan(0);
     expect([g.s.money, g.s.earned, rich]).toEqual([0, 0, false]);
   });
