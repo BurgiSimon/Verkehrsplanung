@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DAY, HOUR, T, YEAR } from '../../src/core/constants';
+import { DAY, HOUR, SERVICES, T, YEAR } from '../../src/core/constants';
 import { createGame, type Game } from '../../src/core/game';
 import type { Building, GameEvent, Pax, Vehicle } from '../../src/core/types';
 import { startTripTo } from '../../src/core/people';
@@ -70,8 +70,7 @@ describe('year demand: orders', () => {
     const g = yearGame(4711), bk = bakery(g), S = g.s;
     // the bakery's busy morning, the day it opens
     expect(g.hour()).toBe(7.5);
-    expect(pinRate(g, bk)).toBeCloseTo((1 / 14) * (3 / 2.5), 3);
-    expect(pinRate(g, bk)).toBeCloseTo(0.0857, 3);
+    expect(pinRate(g, bk)).toBeCloseTo(YEAR.pin.base * (SERVICES.bakery.hours[0][2] / YEAR.pin.peakDiv), 6);
     S.time = at(1, 12);
     expect(pinRate(g, bk)).toBeCloseTo(YEAR.pin.base * YEAR.pin.offPeak * (1 + (YEAR.pin.ramp * (S.time - bk.born)) / DAY), 6);
     // established places get busier, up to a limit
@@ -112,13 +111,16 @@ describe('year demand: dispatch by quarter', () => {
     connect(g, b, bk);
     expect(lone.door).toBe(-1);
     const sent = new Set<number>();
-    const watch = () => { for (const w of travellers(g)) if (w.pin === bk.id) sent.add(w.home.id); };
+    // travellers already on their way when a home changes quarter set off for the old one
+    let earlier = new Set<Vehicle | Pax>();
+    const watch = () => { for (const w of travellers(g)) if (w.pin === bk.id && !earlier.has(w)) sent.add(w.home.id); };
     let first = -1;
     play(g, 30, () => { watch(); if (first < 0 && sent.size) first = S.time; });
     expect(first).toBeGreaterThan(0);
     b.q = 1;
     bk.pins = bk.slots;
     sent.clear();
+    earlier = new Set(travellers(g));
     play(g, 60, watch);
     expect([...sent]).toEqual([a.id]);
     // nobody ever set off without an order
@@ -225,16 +227,15 @@ describe('year demand: Geduld and Ruhetag', () => {
     expect(bk.door).toBe(-1);
     bk.pins = bk.slots + 2;
     yearSecond(g);
-    expect(bk.pat).toBeCloseTo(1 / 30 + 2 / 90, 9);
+    const P = YEAR.pat, up = P.rise + 2 * P.over;
+    expect(bk.pat).toBeCloseTo(up, 9);
     yearSecond(g);
-    expect(bk.pat).toBeCloseTo(2 * (1 / 30 + 2 / 90), 9);
+    expect(bk.pat).toBeCloseTo(2 * up, 9);
     bk.pins = bk.slots - 1;
     yearSecond(g);
-    expect(bk.pat).toBeCloseTo(2 * (1 / 30 + 2 / 90) - 1 / 60, 9);
+    expect(bk.pat).toBeCloseTo(2 * up - P.slow, 9);
     bk.pins = 0;
-    yearSecond(g);
-    yearSecond(g);
-    yearSecond(g);
+    for (let k = Math.ceil((2 * up - P.slow) / P.fall); k > 0; k--) yearSecond(g);
     expect(bk.pat).toBe(0);
   });
 
@@ -242,7 +243,7 @@ describe('year demand: Geduld and Ruhetag', () => {
     const [g, bk] = lonely(), S = g.s, yr = S.yr!, ev = events(g);
     Object.assign(bk, { pins: bk.slots + 2, pat: 0.99 });
     yearSecond(g);
-    expect([bk.pins, bk.pat, bk.calm, bk.rests]).toEqual([bk.slots, YEAR.pat.after, S.time + 2 * HOUR, 1]);
+    expect([bk.pins, bk.pat, bk.calm, bk.rests]).toEqual([bk.slots, YEAR.pat.after, S.time + YEAR.calmHours * HOUR, 1]);
     expect([yr.rests, yr.lost, yr.today.rests, yr.today.restAt, yr.ended]).toEqual([1, 2, 1, [bk.id], false]);
     expect(ev).toContainEqual({ type: 'rest', b: bk.id, lost: 2 });
     expect(ev).toContainEqual({ type: 'sfx', name: 'rest' });
@@ -251,7 +252,8 @@ describe('year demand: Geduld and Ruhetag', () => {
   it('takes no orders for two hours after a Ruhetag, and Geduld holds meanwhile', () => {
     const [g, bk] = lonely(), S = g.s, ev = events(g);
     S.time = at(2, 7);
-    Object.assign(bk, { pins: bk.slots + 2, pat: 0.99, acc: 0.9 });
+    // an order is nearly due, but not within the second of the Ruhetag
+    Object.assign(bk, { pins: bk.slots + 2, pat: 0.99, acc: 1 - 1.5 * pinRate(g, bk) });
     yearSecond(g);
     const { calm, pat, acc } = bk;
     expect(calm).toBeCloseTo(at(2, 9), 6);
