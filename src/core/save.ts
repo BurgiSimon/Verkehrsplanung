@@ -274,7 +274,8 @@ export function deserialize(raw: unknown): GameState {
   }
   // a job at a building that is no workplace (any more) is no job
   for (const h of b) h.jobs = h.jobs.map((j) => (j >= 0 && b[j]?.t !== 'work' ? -1 : j));
-  const lines = readLines(o.lines, N, stop);
+  // undo can leave a line of the Dorfjahr without vehicles when the Werkhof has too few
+  const lines = readLines(o.lines, N, stop, year ? 0 : 1);
 
   const startRaw = Array.isArray(o.start) ? o.start : [0, 0];
   const achievements: Record<string, number> = {};
@@ -365,7 +366,7 @@ function readChronDay(x: Record<string, unknown>): ChronDay {
   };
 }
 
-function readLines(o: unknown, N: number, stop: Uint8Array): Line[] {
+function readLines(o: unknown, N: number, stop: Uint8Array, minN: number): Line[] {
   if (!Array.isArray(o)) return [];
   const out: Line[] = [], ids = new Set<number>();
   for (const q of o.slice(0, 32)) {
@@ -378,7 +379,7 @@ function readLines(o: unknown, N: number, stop: Uint8Array): Line[] {
     if (new Set(stops).size < 2) continue;
     ids.add(id);
     out.push({
-      id, mode, stops, loop: r.loop === true && stops.length >= 3, n: num(r.n, 1, mode === 'bus' ? BUS.max : TRAIN.max, 1) | 0,
+      id, mode, stops, loop: r.loop === true && stops.length >= 3, n: num(r.n, minN, mode === 'bus' ? BUS.max : TRAIN.max, 1) | 0,
       color: color(r.color, LINE_COLORS[(id - 1) % LINE_COLORS.length]),
     });
   }

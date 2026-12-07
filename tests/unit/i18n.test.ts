@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACHIEVEMENTS } from '../../src/core/achievements';
-import { LAST_DEF_LEVEL, SERVICE_TYPES, UNLOCK, type Tool } from '../../src/core/constants';
+import { INV_KEYS, LAST_DEF_LEVEL, SERVICE_TYPES, UNLOCK, type Tool } from '../../src/core/constants';
 import { WORK_NAMES } from '../../src/core/buildings';
 import { MISSIONS } from '../../src/core/missions';
 import { KEYS_DE, KEYS_EN, cap, detectLang, list, num, pct, setLang, t, tt } from '../../src/ui/i18n';
@@ -38,6 +38,7 @@ const DYNAMIC: Record<string, string[]> = {
   'size.': ['S', 'M', 'L'],
   'ach.': ACHIEVEMENTS.map((a) => a.id),
   'help.': HELP,
+  'toast.werkhof.': [...INV_KEYS],
 };
 
 /** All source files as text (Vite inlines them). */

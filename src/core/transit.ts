@@ -10,6 +10,7 @@ import { mainStations, railPlanToStop, regioRuns, syncTrains } from './rail';
 import { planToStop } from './routing';
 import { eoutAt } from './traffic';
 import type { Line, Vehicle } from './types';
+import { fleetKey } from './werkhof';
 
 /** Stops in the order vehicles serve them: round and round, or there and back again. */
 export function lineCycle(l: Pick<Line, 'stops' | 'loop'>): number[] {
@@ -120,7 +121,7 @@ export function createLine(g: Game, mode: 'bus' | 'rail', stops: number[], loop:
   const S = g.s;
   const why = lineProblem(g, mode, stops, loop);
   if (why) { g.toast(why); return null; }
-  if (!g.payOther(mode === 'bus' ? COST.bus : COST.train)) return null;
+  if (!g.take(fleetKey(mode)) || !g.payOther(mode === 'bus' ? COST.bus : COST.train)) return null;
   const id = S.lines.reduce((m, l) => Math.max(m, l.id), 0) + 1;
   const l: Line = { id, mode, stops: stops.slice(), loop: loop && stops.length >= 3, n: 1, color: LINE_COLORS[(id - 1) % LINE_COLORS.length] };
   S.lines.push(l);
@@ -130,12 +131,13 @@ export function createLine(g: Game, mode: 'bus' | 'rail', stops: number[], loop:
   return l;
 }
 
-/** Adds or takes away a vehicle (half the price back). */
+/** Adds or takes away vehicles (half the price back; in the Dorfjahr they come from the Werkhof). */
 export function setLineVehicles(g: Game, l: Line, n: number): boolean {
   const max = l.mode === 'bus' ? BUS.max : TRAIN.max, price = l.mode === 'bus' ? COST.bus : COST.train;
   n = Math.max(1, Math.min(max, n));
   if (n === l.n) return false;
-  if (n > l.n) { if (!g.payOther(price * (n - l.n))) return false; } else g.refund(Math.floor(price / 2) * (l.n - n));
+  if (n < l.n) g.refund(Math.floor(price / 2) * (l.n - n));
+  else if (!g.take(fleetKey(l.mode), n - l.n) || !g.payOther(price * (n - l.n))) return false;
   l.n = n;
   g.netDirty = true;
   g.editN++;

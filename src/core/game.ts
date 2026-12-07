@@ -18,7 +18,8 @@ import { plan, planFrom, type Plan } from './routing';
 import { railNetChanged, regioRuns, stepRail } from './rail';
 import { netChanged, step, unOcc, type Hold } from './traffic';
 import { removeStopFromLines, syncLines } from './transit';
-import type { Building, DayStat, GameEvent, GameMode, GameState, Line, Pax, Stats, TodayStat, Train, Vehicle } from './types';
+import type { Building, DayStat, GameEvent, GameMode, GameState, Inv, InvKey, Line, Pax, Stats, TodayStat, Train, Vehicle } from './types';
+import { clampLines, initInventory, needRail, needRoad, usedInv } from './werkhof';
 import { createYearState } from './year';
 
 export { capOf, emptyStats, isDest, isOpen, isShop, jobsOf, makeBuilding, sellsGoods, stockMax };
@@ -99,6 +100,8 @@ export class Game {
   noPatience = false;
   /** Land part per tile (4-neighbour, not water or rock), -1 on water and rock. Derived. */
   land: Int32Array = new Int32Array(0);
+  /** Werkhof pieces in use, and the edit and lines they were counted for. */
+  private usedCache: { key: string; inv: Inv } | null = null;
   private hAcc = 0;
   private secAcc = 0;
   private listeners: Listener[] = [];
@@ -184,6 +187,46 @@ export class Game {
     this.s.earned += n;
   }
 
+  // ---------------------------------------------------------------- Werkhof (Dorfjahr)
+  /** Werkhof pieces the map and the lines use now. */
+  used(): Inv {
+    const key = `${this.editN}|${this.s.lines.map((l) => `${l.id}:${l.n}:${l.mode}`).join(',')}`;
+    if (this.usedCache?.key !== key) this.usedCache = { key, inv: usedInv(this) };
+    return this.usedCache.inv;
+  }
+
+  /** Pieces of kind k left in the Werkhof (unlimited outside the Dorfjahr). */
+  free(k: InvKey): number {
+    return this.s.yr ? this.s.yr.inv[k] - this.used()[k] : Infinity;
+  }
+
+  /** May n pieces of kind k be built? If not, says that the Werkhof has run out. Outside the Dorfjahr always. */
+  take(k: InvKey, n = 1): boolean {
+    if (!this.year || this.free(k) >= n) return true;
+    this.lack(k);
+    return false;
+  }
+
+  private lack(k: InvKey): void {
+    this.toast('toast.werkhof.' + k);
+    this.emit({ type: 'sfx', name: 'error' });
+  }
+
+  /** May the village build on tile i? In the Dorfjahr only inside the bounds; the fog hides the rest. */
+  inBounds(i: number): boolean {
+    const yr = this.s.yr;
+    if (!yr) return true;
+    const x = i % this.s.cols, y = Math.floor(i / this.s.cols), [x0, y0, x1, y1] = yr.bounds;
+    return x >= x0 && x <= x1 && y >= y0 && y <= y1;
+  }
+
+  /** Inside the bounds; otherwise says that the fog is in the way. */
+  private fogFree(i: number): boolean {
+    if (this.inBounds(i)) return true;
+    this.toast('toast.fog');
+    return false;
+  }
+
   // ---------------------------------------------------------------- events
   on(fn: Listener): () => void {
     this.listeners.push(fn);
@@ -232,7 +275,18 @@ export class Game {
     if (h >= 5 && h < 7.5) return Math.sin(((h - 5) / 2.5) * Math.PI) * 0.6;
     return 0;
   }
-  unlocked(t: Tool | 'bridge' | 'tunnel'): boolean { return this.s.sandbox || this.s.level >= UNLOCK[t]; }
+  /** Can the tool (or bridges and tunnels) be used? In the Dorfjahr once the Werkhof has had such pieces. */
+  unlocked(t: Tool | 'bridge' | 'tunnel'): boolean {
+    const yr = this.s.yr;
+    if (!yr) return this.s.sandbox || this.s.level >= UNLOCK[t];
+    switch (t) {
+      case 'road': case 'tree': case 'erase': return true;
+      case 'stop': return yr.inv.bus > 0;
+      // one tool draws bus and train lines
+      case 'line': return yr.inv.bus > 0 || yr.inv.train > 0;
+      default: return yr.inv[t] > 0;
+    }
+  }
 
   // ---------------------------------------------------------------- buildings
   freeT(i: number): boolean {
@@ -563,9 +617,11 @@ export class Game {
     this.netDirty = true;
     this.emit({ type: 'invalidate', tiles: i === null || Array.isArray(i) ? i : [i] });
   }
-  canPay(c: number): boolean { return this.s.sandbox || this.s.money >= c; }
+  /** Building costs money: only in the classic game (the sandbox has plenty, the Dorfjahr none). */
+  private get cash(): boolean { return this.s.mode === 'cozy'; }
+  canPay(c: number): boolean { return !this.cash || this.s.money >= c; }
   pay(c: number): boolean {
-    if (this.s.sandbox) return true;
+    if (!this.cash) return true;
     if (this.s.money < c) {
       this.toast('toast.money');
       this.emit({ type: 'sfx', name: 'error' });
@@ -577,11 +633,12 @@ export class Game {
   }
   /** Pays for something that undo does not take back (vehicles, extensions). */
   payOther(c: number): boolean {
+    if (!this.cash) return true;
     if (!this.pay(c)) return false;
-    if (!this.s.sandbox) this.otherSpent += c;
+    this.otherSpent += c;
     return true;
   }
-  refund(c: number): void { if (!this.s.sandbox) this.s.money += c; }
+  refund(c: number): void { if (this.cash) this.s.money += c; }
 
   /** A refunded roundabout no longer counts for badges. */
   private dropKreisel(i: number): void {
@@ -626,9 +683,11 @@ export class Game {
 
   placeRoad(i: number, type: number = ROAD.LOCAL): boolean {
     const S = this.s;
+    if (!this.fogFree(i)) return false;
     if (S.road[i]) {
       if (type === ROAD.MAIN && S.road[i] === ROAD.LOCAL) {
-        if (!this.pay(COST.main - COST.road)) return false;
+        const k = needRoad(this, i, type);
+        if ((k && !this.take(k)) || !this.pay(COST.main - COST.road)) return false;
         S.road[i] = ROAD.MAIN;
         S.stats.mainRoads++;
         this.emit({ type: 'sfx', name: 'place' });
@@ -637,15 +696,16 @@ export class Game {
       return true;
     }
     if (this.bld[i] >= 0 || S.ter[i] === TER.PARK) return false;
-    if (S.ter[i] === TER.ROCK && !this.unlocked('tunnel')) {
+    if (!this.year && S.ter[i] === TER.ROCK && !this.unlocked('tunnel')) {
       this.toast('toast.tunnelLocked', { n: UNLOCK.tunnel });
       return false;
     }
-    if (S.ter[i] === TER.WATER && !S.rail[i] && !this.unlocked('bridge')) {
+    if (!this.year && S.ter[i] === TER.WATER && !S.rail[i] && !this.unlocked('bridge')) {
       this.toast('toast.bridgeLocked', { n: UNLOCK.bridge });
       return false;
     }
     if (S.rail[i] && !this.railCrossable(i)) { this.toast('toast.crossing'); return false; }
+    if (!this.take(needRoad(this, i, type)!)) return false;
     const price = this.roadPrice(i, type);
     if (price < 0 || !this.pay(price)) return false;
     if (S.ter[i] === TER.TREE) {
@@ -732,9 +792,11 @@ export class Game {
 
   placeRail(i: number): boolean {
     const S = this.s;
+    if (!this.fogFree(i)) return false;
     if (S.rail[i]) return true;
-    if (S.ter[i] === TER.ROCK && !this.unlocked('tunnel')) { this.toast('toast.tunnelLocked', { n: UNLOCK.tunnel }); return false; }
-    if (S.ter[i] === TER.WATER && !this.unlocked('bridge')) { this.toast('toast.bridgeLocked', { n: UNLOCK.bridge }); return false; }
+    if (this.year) { if (!this.take(needRail(this, i)!)) return false; }
+    else if (S.ter[i] === TER.ROCK && !this.unlocked('tunnel')) { this.toast('toast.tunnelLocked', { n: UNLOCK.tunnel }); return false; }
+    else if (S.ter[i] === TER.WATER && !this.unlocked('bridge')) { this.toast('toast.bridgeLocked', { n: UNLOCK.bridge }); return false; }
     const price = this.railPrice(i);
     if (price < 0) { if (S.road[i]) this.toast('toast.crossing'); return false; }
     if (!this.pay(price)) return false;
@@ -821,8 +883,12 @@ export class Game {
   placeStop(i: number, kind: 1 | 2): 'ok' | 'exists' | 'fail' {
     const S = this.s;
     if (S.stop[i] === kind) return 'exists';
+    if (!this.fogFree(i)) return 'fail';
     const why = kind === STOP.BUS ? this.stopProblem(i) : this.stationProblem(i);
     if (why) { this.toast(why); this.emit({ type: 'sfx', name: 'error' }); return 'fail'; }
+    // bus stops are free once the village has a bus; stations are Werkhof pieces
+    if (this.year && kind === STOP.BUS && !this.unlocked('stop')) { this.lack('bus'); return 'fail'; }
+    if (kind === STOP.STATION && !this.take('station')) return 'fail';
     if (!this.pay(kind === STOP.BUS ? COST.stop : COST.station)) return 'fail';
     S.stop[i] = kind;
     if (kind === STOP.STATION) S.stats.stations++;
@@ -845,8 +911,9 @@ export class Game {
 
   plantPark(i: number): boolean {
     const S = this.s;
+    if (!this.fogFree(i)) return false;
     if ((S.ter[i] !== TER.GRASS && S.ter[i] !== TER.TREE) || S.road[i] || S.rail[i] || this.bld[i] >= 0) return false;
-    if (!this.pay(COST.park)) return false;
+    if (!this.take('park') || !this.pay(COST.park)) return false;
     S.ter[i] = TER.PARK;
     S.stats.parks++;
     this.emit({ type: 'sfx', name: 'tree' });
@@ -865,7 +932,7 @@ export class Game {
       this.changed(i);
       return true;
     }
-    if (!this.pay(COST.under)) return false;
+    if (!this.take('bridge') || !this.pay(COST.under)) return false;
     S.kind[i] = KIND.UNDER;
     this.emit({ type: 'sfx', name: 'place' });
     this.changed(i);
@@ -914,7 +981,7 @@ export class Game {
       S.ter[i] = TER.GRASS;
       this.emit({ type: 'puff', x: (i % S.cols) * T + T / 2, y: Math.floor(i / S.cols) * T + T / 2, color: '#7cb85a' });
       // the eraser is free otherwise, so say what this cost (phones show no tool prices)
-      if (!S.sandbox) this.emit({ type: 'toast', key: 'toast.treeFee', params: { n: COST.clearTree }, ms: 1800 });
+      if (this.cash) this.emit({ type: 'toast', key: 'toast.treeFee', params: { n: COST.clearTree }, ms: 1800 });
       this.changed(i);
       return true;
     }
@@ -923,6 +990,7 @@ export class Game {
 
   plant(i: number): boolean {
     const S = this.s;
+    if (!this.fogFree(i)) return false;
     if (S.ter[i] !== TER.GRASS || S.road[i] || S.rail[i] || this.bld[i] >= 0) return false;
     if (!this.pay(COST.tree)) return false;
     S.ter[i] = TER.TREE;
@@ -945,7 +1013,8 @@ export class Game {
     }
     if (this.deg(i) < 3 || S.rail[i]) { this.toast('toast.needs3'); return false; }
     const back = S.kind[i] === KIND.LIGHT ? COST.ampel : 0;
-    if (!S.sandbox && S.money + back < COST.kreisel) { this.toast('toast.money'); this.emit({ type: 'sfx', name: 'error' }); return false; }
+    if (!this.take('kreisel')) return false;
+    if (this.cash && S.money + back < COST.kreisel) { this.toast('toast.money'); this.emit({ type: 'sfx', name: 'error' }); return false; }
     this.refund(back);
     this.pay(COST.kreisel);
     S.kind[i] = KIND.ROUNDABOUT;
@@ -961,7 +1030,8 @@ export class Game {
     if (S.kind[i] === KIND.LIGHT) return 'exists';
     if (!S.road[i] || this.deg(i) < 3 || S.rail[i]) { this.toast('toast.needs3'); return 'fail'; }
     const back = S.kind[i] === KIND.ROUNDABOUT ? COST.kreisel : 0;
-    if (!S.sandbox && S.money + back < COST.ampel) { this.toast('toast.money'); this.emit({ type: 'sfx', name: 'error' }); return 'fail'; }
+    if (!this.take('ampel')) return 'fail';
+    if (this.cash && S.money + back < COST.ampel) { this.toast('toast.money'); this.emit({ type: 'sfx', name: 'error' }); return 'fail'; }
     this.refund(back);
     this.dropKreisel(i);
     this.pay(COST.ampel);
@@ -982,11 +1052,15 @@ export class Game {
     this.editN++;
   }
 
-  /** Extends a shop or workplace by one level. */
+  /**
+   * Extends a shop or workplace by one level. In the Dorfjahr a destination of a quarter takes an
+   * Ausbau piece and gets more hooks for orders (never more orders).
+   */
   upgrade(b: Building): boolean {
-    if (!isDest(b.t) || b.lvl >= 2) return false;
-    if (!this.payOther(UPGRADE_COST[b.lvl + 1])) return false;
+    if (b.lvl >= 2 || (this.year ? b.q < 0 || b.t === 'house' : !isDest(b.t))) return false;
+    if (this.year ? !this.take('ausbau') : !this.payOther(UPGRADE_COST[b.lvl + 1])) return false;
     b.lvl++;
+    if (this.year) b.slots = Math.min(YEAR.slots.max, b.slots + YEAR.slots.ausbau);
     if (b.t === 'work') this.assignJobs();
     this.emit({ type: 'sfx', name: 'level' });
     this.emit({ type: 'invalidate', tiles: [this.I(b.x, b.y)] });
@@ -1012,6 +1086,8 @@ export class Game {
   undo(): boolean {
     const u = this.undoStack.pop();
     if (!u) { this.toast('toast.nothingUndo'); return false; }
+    // lines that exist now (in the Dorfjahr, those undo brings back may have to give up vehicles)
+    const lineIds = new Set(this.s.lines.map((l) => l.id));
     const S = this.s, curTer = S.ter, curRoad = S.road, curConn = S.conn, curKind = S.kind, curRail = S.rail, curRconn = S.rconn, curStop = S.stop;
     S.ter = u.ter; S.road = u.road; S.conn = u.conn; S.kind = u.kind; S.lightA = u.lightA; S.lightB = u.lightB;
     S.rail = u.rail; S.rconn = u.rconn; S.stop = u.stop;
@@ -1055,6 +1131,7 @@ export class Game {
     }
     for (const l of S.lines) l.stops = l.stops.filter((t) => S.stop[t] === (l.mode === 'bus' ? STOP.BUS : STOP.STATION));
     S.lines = S.lines.filter((l) => l.stops.length >= 2);
+    if (this.year) clampLines(this, lineIds);
     // name the tiles that changed, so the map redraws them at once
     const diff: number[] = [];
     for (let i = 0; i < S.road.length; i++) {
@@ -1487,10 +1564,10 @@ export class Game {
     }
   }
 
-  /** Buses and trains cost something every day. */
+  /** Buses and trains cost something every day (not in the sandbox or the Dorfjahr). */
   private dailyCosts(): void {
     const S = this.s;
-    if (S.sandbox) return;
+    if (!this.cash) return;
     let cost = 0;
     for (const l of S.lines) cost += l.n * (l.mode === 'bus' ? 12 : 30);
     if (!cost) return;
@@ -1674,6 +1751,7 @@ export function createGame(o: NewGameOptions): Game {
       Object.assign(bk, { q: 0, slots: YEAR.slots.base, born: state.time, acc: YEAR.pin.firstAcc });
       state.yr.quarters.push({ k: 0, ax: bk.x, ay: bk.y, born: 1 });
     }
+    initInventory(g);
   }
   return g;
 }

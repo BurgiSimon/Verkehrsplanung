@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { INV_KEYS, QUARTER_COLORS, START_MONEY, TER, YEAR, type MapType } from '../../src/core/constants';
 import { createGame } from '../../src/core/game';
 import { createYearState, dayStart, emptyChronDay, yhash } from '../../src/core/year';
-import { grow } from './helpers';
+import { give, grow } from './helpers';
 
 const MAPS: MapType[] = ['river', 'lake', 'alps'];
 const year = (mapType: MapType = 'river', seed = 4711) => createGame({ mode: 'year', seed, mapType, size: 'S', portrait: false });
@@ -60,14 +60,14 @@ describe('year state', () => {
 
   it('a Dorfjahr played for a while has hearts, levels and deliveries but no income', () => {
     const g = year('river', 11);
-    // money for the helper's roads: without income it can only fall
-    g.s.money = 1e6;
-    let last = g.s.money, rose = false;
-    grow(g, 400, () => { rose ||= g.s.money > last; last = g.s.money; });
+    // the helper's roads come from the Werkhof, so the village never needs money
+    give(g, { road: 400, bridge: 40 });
+    let rich = false;
+    grow(g, 400, () => { rich ||= g.s.money !== 0 || g.s.earned !== 0; });
     expect(g.s.trips).toBeGreaterThan(0);
     expect(g.s.level).toBeGreaterThan(1);
     expect(g.s.stats.deliveries).toBeGreaterThan(0);
-    expect([g.s.earned, rose]).toEqual([0, false]);
+    expect([g.s.money, g.s.earned, rich]).toEqual([0, 0, false]);
   });
 
   it('dayStart matches the day count of the game', () => {

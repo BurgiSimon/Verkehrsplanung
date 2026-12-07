@@ -386,6 +386,20 @@ const de: Dict = {
   'ach.tunnel': 'Durch den Berg', 'ach.tunnel.d': '3 Tunnelfelder gebaut.',
   'ach.quests10': 'Zuverlässig', 'ach.quests10.d': '10 Aufträge erfüllt.',
   'ach.visitors50': 'Beliebtes Ausflugsziel', 'ach.visitors50.d': '50 Ausflügler im Dorf.',
+  // ---- 3.0: Dorfjahr, the Werkhof and the fog
+  'toast.fog': 'Im Nebel kann noch nicht gebaut werden.',
+  'toast.werkhof.road': 'Keine Strassenstücke mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.main': 'Keine Hauptstrassenstücke mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.bridge': 'Keine Brückenteile mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.tunnel': 'Keine Tunnelteile mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.kreisel': 'Kein Kreisel mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.ampel': 'Keine Ampel mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.park': 'Kein Park mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.bus': 'Kein Bus mehr frei. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.rail': 'Keine Gleisstücke mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.station': 'Kein Bahnhof mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.train': 'Kein Zug mehr frei. Die nächste Gemeindeversammlung bringt Nachschub.',
+  'toast.werkhof.ausbau': 'Kein Ausbau mehr im Werkhof. Die nächste Gemeindeversammlung bringt Nachschub.',
 };
 
 const en: Dict = {
@@ -773,6 +787,20 @@ const en: Dict = {
   'ach.tunnel': 'Through the mountain', 'ach.tunnel.d': 'Built 3 tunnel tiles.',
   'ach.quests10': 'Reliable', 'ach.quests10.d': 'Completed 10 tasks.',
   'ach.visitors50': 'Popular getaway', 'ach.visitors50.d': '50 day trippers in the village.',
+  // ---- 3.0: Dorfjahr, the Werkhof and the fog
+  'toast.fog': 'You can’t build in the fog yet.',
+  'toast.werkhof.road': 'No road pieces left in the depot. The next town meeting brings more.',
+  'toast.werkhof.main': 'No main road pieces left in the depot. The next town meeting brings more.',
+  'toast.werkhof.bridge': 'No bridge pieces left in the depot. The next town meeting brings more.',
+  'toast.werkhof.tunnel': 'No tunnel pieces left in the depot. The next town meeting brings more.',
+  'toast.werkhof.kreisel': 'No roundabouts left in the depot. The next town meeting brings more.',
+  'toast.werkhof.ampel': 'No traffic lights left in the depot. The next town meeting brings more.',
+  'toast.werkhof.park': 'No parks left in the depot. The next town meeting brings more.',
+  'toast.werkhof.bus': 'No bus left in the depot. The next town meeting brings more.',
+  'toast.werkhof.rail': 'No track pieces left in the depot. The next town meeting brings more.',
+  'toast.werkhof.station': 'No stations left in the depot. The next town meeting brings more.',
+  'toast.werkhof.train': 'No train left in the depot. The next town meeting brings more.',
+  'toast.werkhof.ausbau': 'No extensions left in the depot. The next town meeting brings more.',
 };
 
 const DICTS: Record<Lang, Dict> = { de, en };

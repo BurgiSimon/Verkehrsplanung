@@ -1,10 +1,28 @@
 import { KIND, ROAD, TER } from '../../src/core/constants';
 import { createGame, type Game } from '../../src/core/game';
 import type { MapSize, MapType } from '../../src/core/constants';
+import type { Inv, InvKey } from '../../src/core/types';
 
 /** A sandbox village; `rail: false` leaves out the regional railway (for tests of road traffic alone). */
 export function sandbox(seed: number, mapType: MapType = 'river', size: MapSize = 'S', rail = true): Game {
   return createGame({ seed, mapType, size, sandbox: true, portrait: false, rail });
+}
+
+/** A Dorfjahr village whose places never run out of patience. */
+export function yearGame(seed: number, mapType: MapType = 'river', size: MapSize = 'S'): Game {
+  const g = createGame({ mode: 'year', seed, mapType, size, portrait: false });
+  g.noPatience = true;
+  return g;
+}
+
+/** Lifts the fog of a Dorfjahr from the whole map. */
+export function noFog(g: Game): void {
+  g.s.yr!.bounds = [0, 0, g.s.cols - 1, g.s.rows - 1];
+}
+
+/** Puts pieces into the Werkhof of a Dorfjahr. */
+export function give(g: Game, pieces: Partial<Inv>): void {
+  for (const [k, n] of Object.entries(pieces)) g.s.yr!.inv[k as InvKey] += n;
 }
 
 /** Lays a straight road from (x0,y0) to (x1,y1) through buildable tiles. */
@@ -67,7 +85,7 @@ export function run(g: Game, seconds: number): RunResult {
   };
 }
 
-/** Connects every building without a driveway to the nearest street, like a hurried player (who pays for it). */
+/** Connects every building without a driveway to the nearest street, like a hurried player (who pays for it, or uses pieces in a Dorfjahr). */
 export function autoConnect(g: Game, skipGate = false): void {
   const S = g.s, gate = g.gate();
   // with skipGate the entrance stays unconnected: no road on its entry tile either
@@ -104,7 +122,7 @@ export function autoConnect(g: Game, skipGate = false): void {
     for (let u = end; u >= 0; u = prev.get(u)!) path.push(u);
     let cost = 0;
     for (const i of path) if (!S.road[i]) cost += S.ter[i] === TER.WATER ? 40 : 12;
-    if (!S.sandbox && S.money < cost + 20) continue;
+    if (S.mode === 'cozy' && S.money < cost + 20) continue;
     for (let k = 0; k < path.length; k++) { g.placeRoad(path[k], ROAD.LOCAL); if (k) g.link(path[k - 1], path[k]); }
   }
 }
