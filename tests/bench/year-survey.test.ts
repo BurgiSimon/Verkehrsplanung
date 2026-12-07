@@ -8,10 +8,10 @@
  * from the street towards the building through `placeRoad` / `link`, so the Werkhof decides how
  * far it gets. Apart from skipping the tutorial (as the app's skip button does) it only plays
  * through the game's own calls, never writing the state. Fully deterministic for a given code
- * version. SURVEY_SEEDS=1,2,3, SURVEY_SIZE=M and SURVEY_MAPS=river measure other villages;
+ * version. SURVEY_SEEDS=1,2,3, SURVEY_SIZE=M or L and SURVEY_MAPS=river measure other villages;
  * SURVEY_TRACE=1 also prints a line per day and one per Ruhetag. With the default seeds and maps
- * a missed target fails the survey; other villages only print, unless SURVEY_STRICT=1
- * (SURVEY_STRICT=0 never fails).
+ * a missed target fails the survey, on every size; other villages only print, unless
+ * SURVEY_STRICT=1 (SURVEY_STRICT=0 never fails).
  */
 import { expect, it } from 'vitest';
 import { ROAD, TER, type MapSize, type MapType } from '../../src/core/constants';
@@ -139,6 +139,10 @@ interface Row {
   dests: number;
   houses: number;
   starve: number;
+  /** The fewest free road pieces at the end of any second before day 8. */
+  low: number;
+  /** Free road pieces when the year ends (at midnight after day 12). */
+  spare: number;
   wall: number;
 }
 
@@ -148,7 +152,7 @@ function play(seed: number, mapType: MapType): Row {
   const S = g.s, yr = S.yr!;
   // the player skips the tutorial (as `tut=0` in the e2e hash): Geduld cannot rise during its first step
   S.tutorial = -1;
-  let firstRest = 0, run = 0, starve = 0;
+  let firstRest = 0, run = 0, starve = 0, low = Infinity;
   const day = { n: 1, hearts: 0, rests: 0, zero: 0, pins: 0, maxPins: 0, maxPat: 0 };
   g.on((e) => {
     if (e.type === 'pin') day.pins++;
@@ -180,11 +184,12 @@ function play(seed: number, mapType: MapType): Row {
     if (g.free('road') === 0) day.zero++;
     run = g.dayN() < 8 && g.free('road') === 0 ? run + 1 : 0;
     starve = Math.max(starve, run);
+    if (g.dayN() < 8) low = Math.min(low, g.free('road'));
   }
   trace();
   return {
     seed, map: mapType, hearts: S.trips, rests: yr.rests, firstRest, quarters: yr.quarters.length,
-    dests: S.b.filter(isDest).length, houses: g.houses().length, starve, wall: (performance.now() - t0) / 1000,
+    dests: S.b.filter(isDest).length, houses: g.houses().length, starve, low, spare: g.free('road'), wall: (performance.now() - t0) / 1000,
   };
 }
 
@@ -193,31 +198,47 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
 
-/** Calibration targets of the hurried player on S (see the summary line); on M and L only (b) and (c) apply. */
+/**
+ * Calibration targets of the hurried player (see the summary line), the same on every size except
+ * that M and L may have one more year with more than 6 Ruhetage and the wall time is only checked
+ * on S:
+ * (a) median Ruhetage 1-4, at least 2 years without one, at most 2 (M, L: 3) with more than 6;
+ * (b) no Ruhetag before day 3; (c) 5 quarters and 12 destinations; (d) in 80 % of the years the
+ * Werkhof is never out of road pieces for more than a day (160 s) before day 8; (e) < 20 s per run;
+ * (f) road is short while the village grows: in the median year the Werkhof comes within 12 road
+ * pieces of empty before day 8 (this player only builds driveways, so anyone building more runs
+ * out), and the year ends with at most 60 to spare. The summary also counts the years that ran out
+ * before day 8.
+ */
 it('Dorfjahr survey', () => {
   const rows: Row[] = [];
   const pad = (v: unknown, n: number) => String(v).padStart(n);
-  console.log(`YEAR SURVEY size ${SIZE}\n  seed   map hearts Ruhetage first quarters dests houses road0<d8 wall_s`);
+  console.log(`YEAR SURVEY size ${SIZE}\n  seed   map hearts Ruhetage first quarters dests houses road0<d8 low<d8 spare wall_s`);
   for (const mapType of MAPS) for (const seed of SEEDS) {
     const r = play(seed, mapType);
     rows.push(r);
     console.log(`${pad(r.seed, 6)} ${pad(r.map, 5)} ${pad(r.hearts, 6)} ${pad(r.rests, 8)} ${pad(r.firstRest || '-', 5)} ${pad(r.quarters, 8)}`
-      + ` ${pad(r.dests, 5)} ${pad(r.houses, 6)} ${pad(r.starve, 8)} ${pad(r.wall.toFixed(1), 6)}`);
+      + ` ${pad(r.dests, 5)} ${pad(r.houses, 6)} ${pad(r.starve, 8)} ${pad(r.low, 6)} ${pad(r.spare, 5)} ${pad(r.wall.toFixed(1), 6)}`);
   }
   const rests = rows.map((r) => r.rests), med = median(rests), zero = rests.filter((n) => !n).length, many = rests.filter((n) => n > 6).length;
-  const a = med >= 1 && med <= 4 && zero >= 2 && many <= 2;
+  const maxMany = SIZE === 'S' ? 2 : 3;
+  const a = med >= 1 && med <= 4 && zero >= 2 && many <= maxMany;
   const b = rows.every((r) => !r.firstRest || r.firstRest >= 3);
   const c = rows.every((r) => r.quarters >= 5 && r.dests >= 12);
   const fed = rows.filter((r) => r.starve <= 160).length, d = fed >= Math.ceil(rows.length * 0.8);
   const slowest = Math.max(...rows.map((r) => r.wall)), e = slowest < 20;
+  const low = median(rows.map((r) => r.low)), spare = median(rows.map((r) => r.spare)), f = low <= 12 && spare <= 60;
+  const ranOut = rows.filter((r) => r.low === 0).length;
   const ok = (x: boolean) => (x ? 'ok' : 'FAIL');
-  console.log(`SUMMARY (a) median Ruhetage ${med}, ${zero} runs without, ${many} with more than 6: ${ok(a)}`
+  console.log(`SUMMARY (a) median Ruhetage ${med}, ${zero} runs without, ${many} with more than 6 (at most ${maxMany}): ${ok(a)}`
     + ` | (b) no Ruhetag before day 3: ${ok(b)}`
     + ` | (c) 5 quarters and 12 destinations (fewest ${Math.min(...rows.map((r) => r.quarters))}/${Math.min(...rows.map((r) => r.dests))}): ${ok(c)}`
     + ` | (d) ${fed}/${rows.length} runs never without road pieces > 160 s before day 8: ${ok(d)}`
-    + ` | (e) slowest run ${slowest.toFixed(1)} s: ${ok(e)}${SIZE === 'S' ? '' : ' | (a), (d) and (e) are set for S'}`);
+    + ` | (e) slowest run ${slowest.toFixed(1)} s: ${ok(e)}${SIZE === 'S' ? '' : ' (set for S)'}`
+    + ` | (f) median fewest road pieces before day 8 ${low} (${ranOut} runs ran out), median spare at the end ${spare}`
+    + ` (${Math.min(...rows.map((r) => r.spare))}-${Math.max(...rows.map((r) => r.spare))}): ${ok(f)}`);
   if (!STRICT) return;
-  const targets = SIZE === 'S' ? { a, b, c, d, e } : { b, c };
+  const targets = SIZE === 'S' ? { a, b, c, d, e, f } : { a, b, c, d, f };
   const missed = Object.entries(targets).filter(([, met]) => !met).map(([k]) => `(${k})`);
   expect(missed, `calibration targets missed on ${SIZE}, see the SUMMARY line`).toEqual([]);
 }, 1_800_000);

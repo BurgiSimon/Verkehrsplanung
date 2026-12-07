@@ -179,13 +179,13 @@ export const QUARTER_SHAPES = ['dot', 'wave', 'tri', 'square', 'flower', 'diamon
 /** Rules of the Dorfjahr (see the design plan for what each number does). */
 export const YEAR = {
   days: 12, grace: 60, cross: 3,
-  start: { road: { S: 30, M: 36, L: 42 }, park: 1 },
-  voteRoad: { S: 10, M: 12, L: 14 },
-  pin: { base: 3 / 28, offPeak: 0.35, peakDiv: 2.5, ramp: 0.09, rampMax: 1.6, overCap: 4, perSecond: 2, tries: 6, firstAcc: 0.5 },
+  start: { road: { S: 26, M: 30, L: 38 }, park: 1 },
+  voteRoad: { S: 5, M: 7, L: 7 },
+  pin: { base: 4 / 25, size: { S: 1, M: 1.05, L: 1.02 }, offPeak: 0.35, peakDiv: 2.4, ramp: 0.09, rampMax: 1.6, overCap: 4, perSecond: 2, tries: 6, firstAcc: 0.5 },
   slots: { base: 4, ausbau: 2, max: 8 },
-  pat: { rise: 1 / 20, over: 1 / 90, fall: 1 / 20, slow: 1 / 60, after: 0.5 },
+  pat: { rise: 3 / 40, over: 1 / 90, fall: 1 / 20, slow: 1 / 60, after: 0.5, clear: 2, settle: 8 },
   calmHours: 2, retry: { ok: 1, busy: 1, none: 5 },
-  house: { every: 8, idle: 3, base: 2, perDay: 1, max: 5, first: 3, radius: 6, radiusMax: 9, far: 0.25, farFrom: 5, newQuarter: 3, from: 6, to: 21 },
+  house: { every: 8, idle: 3, base: 2, perDay: 0.5, max: 5, first: 3, radius: 6, radiusMax: 9, far: 0.25, farFrom: 5, newQuarter: 4, from: 6, to: 21 },
   dest: { radius: 4, radiusMax: 6, gap: 3 },
   quarter: { levels: [1, 2, 4, 6, 8, 13], sep: { S: 5, M: 6, L: 7 }, sepMin: 3, ring: 5, pad: 4, edge: 2 },
   bounds: { S: [14, 9], M: [16, 10], L: [18, 11], grow: [4, 8, 13], growBy: 2, stakePad: 2 },

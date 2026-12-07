@@ -98,6 +98,11 @@ export class Game {
   pinTag = -1;
   /** Year mode: impatience never rises (end-to-end tests). */
   noPatience = false;
+  /**
+   * Year mode: impatience cannot rise before this sim time. Travellers are not saved, so a village
+   * that is loaded first sends its families out again for the slips they were on the way to.
+   */
+  settle = 0;
   /** Land part per tile (4-neighbour, not water or rock), -1 on water and rock. Derived. */
   land: Int32Array = new Int32Array(0);
   /** Werkhof pieces in use, and the edit and lines they were counted for. */
@@ -135,6 +140,7 @@ export class Game {
     this.blk.clear();
     this.walkCache.clear();
     for (const b of this.s.b) { b.vis = 0; b.queue = []; b.out = 0; b.carsOut = 0; b.leis = 0; b.car = null; b.staff = 0; b.claims = 0; }
+    this.settle = this.s.time + YEAR.pat.settle;
     this.applyEvents();
     this.updateDoors();
     this.lastDay = this.dayN();
