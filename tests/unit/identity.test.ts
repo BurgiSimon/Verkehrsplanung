@@ -3,7 +3,10 @@ import changelog from '../../CHANGELOG.md?raw';
 import readme from '../../README.md?raw';
 import indexHtml from '../../index.html?raw';
 import manifest from '../../public/manifest.webmanifest?raw';
-import { SERVICES, TOWN_NAMES } from '../../src/core/constants';
+import { QUARTER_COLORS, SERVICES, TOWN_NAMES } from '../../src/core/constants';
+import {
+  ASPHALT_MAIN_YEAR, ASPHALT_YEAR, BAR_BG, CREAM, FOG, FOG_WINTER, HOOK, MARCH, MARCH_LINE, PLANK, POLE, SIGN_BLUE, SWISS_RED, WINDSCREEN,
+} from '../../src/render/palette';
 import { icon } from '../../src/render/sprites';
 import { KEYS_DE, KEYS_EN, setLang, t } from '../../src/ui/i18n';
 
@@ -31,11 +34,18 @@ function texts(): Record<string, string> {
   return { de, en, 'index.html': indexHtml, 'README.md': readme, 'CHANGELOG.md': changelog, 'manifest.webmanifest': manifest };
 }
 
-/** CIELAB (D65) of a #rrggbb colour. */
-function lab(hex: string): [number, number, number] {
+type RGB = [number, number, number];
+
+/** Linear RGB (0–1) of a #rrggbb colour. */
+function linear(hex: string): RGB {
   const n = parseInt(hex.slice(1), 16);
   const lin = (c: number) => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  const r = lin((n >> 16) & 255), g = lin((n >> 8) & 255), b = lin(n & 255);
+  return [lin((n >> 16) & 255), lin((n >> 8) & 255), lin(n & 255)];
+}
+
+/** CIELAB (D65) of a #rrggbb colour, or of a colour given in linear RGB. */
+function lab(c: string | RGB): RGB {
+  const [r, g, b] = typeof c === 'string' ? linear(c) : c;
   const f = (v: number) => (v > 216 / 24389 ? Math.cbrt(v) : ((24389 / 27) * v + 16) / 116);
   const fx = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047);
   const fy = f(0.2126 * r + 0.7152 * g + 0.0722 * b);
@@ -44,10 +54,37 @@ function lab(hex: string): [number, number, number] {
 }
 
 /** Colour difference ΔE*76. */
-const deltaE = (a: string, b: string): number => {
+const deltaE = (a: string | RGB, b: string | RGB): number => {
   const p = lab(a), q = lab(b);
   return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
 };
+
+/** WCAG contrast ratio of two colours. */
+function contrast(a: string, b: string): number {
+  const lum = (hex: string) => { const [r, g, bl] = linear(hex); return 0.2126 * r + 0.7152 * g + 0.0722 * bl; };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** Machado et al. (2009) simulation matrices at severity 1, for linear RGB. */
+const CVD: Record<string, number[][]> = {
+  deut: [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+  prot: [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+  trit: [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]],
+};
+
+/** A colour as seen with a colour vision deficiency (linear RGB, clamped to the gamut). */
+function simulate(hex: string, m: number[][]): RGB {
+  const c = linear(hex);
+  return m.map((row) => Math.max(0, Math.min(1, row[0] * c[0] + row[1] * c[1] + row[2] * c[2]))) as RGB;
+}
+
+/** Smallest ΔE between any two of the colours. */
+function minPair(cols: (string | RGB)[]): number {
+  let min = Infinity;
+  for (let i = 0; i < cols.length; i++) for (let j = i + 1; j < cols.length; j++) min = Math.min(min, deltaE(cols[i], cols[j]));
+  return min;
+}
 
 describe('Kreiselglück keeps its own identity', () => {
   afterAll(() => setLang('de'));
@@ -82,5 +119,45 @@ describe('Kreiselglück keeps its own identity', () => {
     // the 2.0 envelope was yellow
     expect(deltaE('#f0bf2a', POST_YELLOW)).toBeLessThan(30);
     for (const c of used) expect(deltaE(c, POST_YELLOW), c).toBeGreaterThanOrEqual(30);
+  });
+
+  describe('the quarter palette', () => {
+    it('is pinned', () => {
+      expect([...QUARTER_COLORS]).toEqual(['#f39a3b', '#9fe3ff', '#e78ad8', '#c3d96a', '#a98bff', '#33c7b5']);
+    });
+
+    it('stands out on the year asphalt', () => {
+      const local = Math.min(...QUARTER_COLORS.map((c) => contrast(c, ASPHALT_YEAR)));
+      const main = Math.min(...QUARTER_COLORS.map((c) => contrast(c, ASPHALT_MAIN_YEAR)));
+      expect(local).toBeGreaterThanOrEqual(3.5);
+      expect(main).toBeGreaterThanOrEqual(4.5);
+      expect(local).toBeCloseTo(3.55, 2);
+      expect(main).toBeCloseTo(4.53, 2);
+    });
+
+    it('keeps the quarters apart, also with colour vision deficiencies', () => {
+      const cols = [...QUARTER_COLORS];
+      expect(minPair(cols)).toBeGreaterThanOrEqual(25);
+      expect(minPair(cols)).toBeCloseTo(31.0, 1);
+      const seen = Object.fromEntries(Object.entries(CVD).map(([k, m]) => [k, minPair(cols.map((c) => simulate(c, m)))]));
+      for (const [k, v] of Object.entries(seen)) expect(v, k).toBeGreaterThanOrEqual(12);
+      expect(seen.deut).toBeCloseTo(13.8, 1);
+      expect(seen.prot).toBeCloseTo(16.6, 1);
+      expect(seen.trit).toBeCloseTo(17.5, 1);
+    });
+
+    it('stays clear of Swiss red, sign blue and Post yellow', () => {
+      for (const c of QUARTER_COLORS) {
+        expect(deltaE(c, SWISS_RED), c).toBeGreaterThanOrEqual(35);
+        expect(deltaE(c, SIGN_BLUE), c).toBeGreaterThanOrEqual(35);
+        expect(deltaE(c, POST_YELLOW), c).toBeGreaterThanOrEqual(30);
+      }
+    });
+
+    it('the other year colours are not Post yellow either', () => {
+      for (const c of [ASPHALT_YEAR, ASPHALT_MAIN_YEAR, CREAM, PLANK, HOOK, BAR_BG, POLE, FOG, FOG_WINTER, MARCH, MARCH_LINE, WINDSCREEN]) {
+        expect(deltaE(c, POST_YELLOW), c).toBeGreaterThanOrEqual(30);
+      }
+    });
   });
 });

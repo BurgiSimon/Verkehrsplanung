@@ -7,7 +7,7 @@ import type { Game } from '../core/game';
 import { PN, posAt, type LanePath, type Pt } from '../core/geometry';
 import { hash } from '../core/rng';
 import type { Pax, Train } from '../core/types';
-import { shade, type SeasonPalette } from './palette';
+import { CREAM, shade, type SeasonPalette } from './palette';
 import { rr } from './sprites';
 
 type Ctx = CanvasRenderingContext2D;
@@ -312,6 +312,12 @@ export function drawPerson(g: Ctx, p: Pax, t: number, detail: boolean, rm: boole
   g.fillStyle = p.color; g.beginPath(); g.ellipse(p.x, p.y - 0.4 - bob, 1.25, 1.55, 0, 0, TAU); g.fill();
   g.fillStyle = '#f1c9a5'; g.beginPath(); g.arc(p.x, p.y - 2.3 - bob, 0.95, 0, TAU); g.fill();
   if (p.ext) { g.fillStyle = '#5b4636'; g.fillRect(p.x + 1, p.y - 0.4 - bob, 1.2, 1.5); }
+}
+
+/** A villager on foot in the Dorfjahr: a dot in the quarter colour with a cream rim. */
+export function drawYearPerson(g: Ctx, p: Pax, qc: string): void {
+  g.fillStyle = qc; g.strokeStyle = CREAM; g.lineWidth = 0.6;
+  g.beginPath(); g.arc(p.x, p.y - 0.4, 1.6, 0, TAU); g.fill(); g.stroke();
 }
 
 /** Roadworks: boards across the closed street and a few cones. */
