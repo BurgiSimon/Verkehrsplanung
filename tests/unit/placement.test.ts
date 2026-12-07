@@ -48,7 +48,7 @@ function growFast(g: Game, levels: number, connect: boolean, check: () => void):
 /** Top-left corner (x, y) of free grass spanning x-1..x+5 and y-1..y+3. */
 function freeBlock(g: Game): [number, number] {
   const S = g.s;
-  const free = (x: number, y: number) => g.inb(x, y) && !S.road[g.I(x, y)] && g.bld[g.I(x, y)] < 0 && (S.ter[g.I(x, y)] === TER.GRASS || S.ter[g.I(x, y)] === TER.TREE);
+  const free = (x: number, y: number) => g.inb(x, y) && !S.road[g.I(x, y)] && !S.rail[g.I(x, y)] && g.bld[g.I(x, y)] < 0 && (S.ter[g.I(x, y)] === TER.GRASS || S.ter[g.I(x, y)] === TER.TREE);
   for (let y = 2; y < S.rows - 5; y++) for (let x = 2; x < S.cols - 7; x++) {
     let ok = true;
     for (let yy = y - 1; yy <= y + 3 && ok; yy++) for (let xx = x - 1; xx <= x + 5 && ok; xx++) ok = free(xx, yy);

@@ -1,47 +1,47 @@
 import { checkAchievements } from './achievements';
 import {
-  COST, DAY, DELIVERY_AMOUNT, DX, DY, FAMILY_NAMES, HOUSE_COLORS, KIND, LEVEL_BONUS, LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN,
-  MOOD_GROWTH, OPP, ROAD, SEASON_DAYS, SERVICES, SERVICE_TYPES, START_MONEY, STOCK_MAX, STOCK_START, T, TER, TOWN_NAMES,
-  UNLOCK, VEHICLES, VMAX, LEVELS, houseCap, tripsForLevel,
-  type BuildingType, type MapSize, type MapType, type ServiceType, type Tool, type VehicleKind,
+  BuildingType, COST, DAY, DELIVERY_AMOUNT, DX, DY, FAMILY_NAMES, HOUR, HOUSE_COLORS, KIND, LEVELS, LEVEL_BONUS,
+  LIGHT_DEFAULT, LIGHT_MAX, LIGHT_MIN, MOOD_GROWTH, OPP, ROAD, SEASON_DAYS, SERVICES, SERVICE_TYPES, START_MONEY, STOP, T, TER,
+  TOWN_NAMES, UNLOCK, UPGRADE_COST, VEHICLES, VMAX, WORK, houseCap, tripsForLevel,
+  type MapSize, type MapType, type Mode, type Purpose, type ServiceType, type Tool, type VehicleKind,
 } from './constants';
+import {
+  capOf, emptyModes, emptyStats, isDest, isOpen, isShop, jobsOf, makeBuilding, sellsGoods, stockMax,
+} from './buildings';
 import { PN } from './geometry';
 import { generateMap } from './mapgen';
-import { pick, rng } from './rng';
-import { plan, planFrom, planTrip, type Plan, type TripPlan } from './routing';
+import { checkMission } from './missions';
+import { admitQueue, arriveByTrain, dropPax, enterDest, leaveDest, startTrip, stationNear, stepPax } from './people';
+import { stepEvents, dayQuests, checkQuests } from './quests';
+import { hash, pick, rng } from './rng';
+import { plan, planFrom, type Plan } from './routing';
+import { railNetChanged, regioRuns, stepRail } from './rail';
 import { netChanged, step, unOcc, type Hold } from './traffic';
-import type { Building, DayStat, GameEvent, GameState, Stats, TodayStat, Vehicle } from './types';
+import { removeStopFromLines, syncLines } from './transit';
+import type { Building, DayStat, GameEvent, GameState, Line, Pax, Stats, TodayStat, Train, Vehicle } from './types';
 
-export const SAVE_VERSION = 2;
+export { capOf, emptyStats, isDest, isOpen, isShop, jobsOf, makeBuilding, sellsGoods, stockMax };
+
+export const SAVE_VERSION = 3;
 /** Highest level; saves are clamped to it as well. */
 export const MAX_LEVEL = 999;
 
-export const isShop = (t: BuildingType): t is ServiceType => t !== 'house' && t !== 'gate';
-
-export function emptyStats(): Stats {
-  return {
-    days: [], today: { day: 0, trips: 0, time: 0, deliveries: 0 },
-    deliveries: 0, trees: 0, bridges: 0, lightTweaks: 0, roundabouts: 0, mainRoads: 0, nightTrips: 0, ghosts: 0,
-  };
-}
-
-export function makeBuilding(id: number, x: number, y: number, t: BuildingType, c: string, n: string): Building {
-  return {
-    id, x, y, t, c, n, door: -1, stock: isShop(t) ? STOCK_START : 0, visits: 0, deliveries: 0, log: [],
-    want: null, wt: 2, waitUn: 0, tryT: 0, car: null, vis: 0, trucks: 0, dispatchT: 6, vanT: 0,
-  };
-}
-
 /** Badge counters that undo rolls back together with the map. */
-type BuildCounters = Pick<Stats, 'trees' | 'bridges' | 'mainRoads' | 'roundabouts' | 'lightTweaks'>;
+type BuildCounters = Pick<Stats, 'trees' | 'bridges' | 'mainRoads' | 'roundabouts' | 'lightTweaks' | 'parks' | 'tunnels' | 'stations'>;
 
 interface UndoSnap {
   ter: Uint8Array; road: Uint8Array; conn: Uint8Array; kind: Uint8Array;
-  lightA: Uint8Array; lightB: Uint8Array; money: number; earned: number;
+  lightA: Uint8Array; lightB: Uint8Array; rail: Uint8Array; rconn: Uint8Array; stop: Uint8Array;
+  lines: Line[]; money: number; earned: number; other: number;
   counters: BuildCounters; freeRoads: number[];
 }
 
+/** An external commuter due today: when, where to, and whether by train. */
+interface ExtTrip { h: number; b: Building; train: boolean }
+
 export type Listener = (e: GameEvent) => void;
+
+const ROAD_AXIS = (m: number): number => (m & 10 ? (m & 5 ? -1 : 1) : m & 5 ? 0 : 2);
 
 export class Game {
   s: GameState;
@@ -53,18 +53,45 @@ export class Game {
   heat = new Float32Array(0);
   heatAcc = new Float32Array(0);
   cars: Vehicle[] = [];
+  /** People on foot or on buses and trains. */
+  pax: Pax[] = [];
+  trains: Train[] = [];
+  /** People waiting at each stop tile. */
+  waiting = new Map<number, Pax[]>();
+  /** Level crossings with the barriers down. */
+  xing = new Set<number>();
+  /** Barrier position per crossing tile, 0 open – 1 closed (for drawing). */
+  barrier = new Map<number, number>();
+  /** Road tiles closed for roadworks. */
+  closed = new Set<number>();
   occ = new Map<number, Vehicle[]>();
   gr = new Map<number, Vehicle[]>();
   /** Vehicles holding a claim on each tile (see Vehicle.claim). */
   cl = new Map<number, Vehicle[]>();
   /** Movements reserved by long-waiting vehicles at each junction during the last step (fairness). */
   blk = new Map<number, Hold[]>();
+  /** Walking distances from each stop (cached until the network changes). */
+  walkCache = new Map<string, Int16Array>();
+  /** Incremented whenever roads, tracks or stops change. */
+  netV = 0;
   netDirty = false;
   /** Incremented on every player edit; used to detect no-op gestures. */
   editN = 0;
   readonly rand: () => number;
   tripStat = { n: 0, r: 0 };
-  private carId = 0;
+  /** Snow slows everyone down. */
+  snow = false;
+  /** A festival boosts this service. */
+  festival: ServiceType | null = null;
+  vid = 0;
+  /** Spent outside map edits (buses, extensions): undo must not give it back. */
+  otherSpent = 0;
+  /** Countdown to the next regional train and its direction. */
+  regioT = 4;
+  regioN = 0;
+  /** Visitors arriving by road. */
+  visT = 20;
+  extPlan: ExtTrip[] = [];
   private hAcc = 0;
   private secAcc = 0;
   private listeners: Listener[] = [];
@@ -86,14 +113,25 @@ export class Game {
     this.heatAcc = new Float32Array(N);
     this.s.b.forEach((b, k) => { b.id = k; this.bld[this.I(b.x, b.y)] = k; });
     this.cars = [];
+    this.pax = [];
+    this.trains = [];
+    this.waiting.clear();
+    this.xing.clear();
+    this.barrier.clear();
     this.occ.clear();
     this.gr.clear();
     this.cl.clear();
     this.blk.clear();
+    this.walkCache.clear();
+    for (const b of this.s.b) { b.vis = 0; b.queue = []; b.out = 0; b.carsOut = 0; b.leis = 0; b.car = null; b.staff = 0; }
+    this.applyEvents();
     this.updateDoors();
     this.lastDay = this.dayN();
     this.lastSeason = this.season();
     this.restoreToday();
+    this.assignJobs();
+    this.newDay(true);
+    syncLines(this);
   }
 
   /** Keeps the saved running totals of today, or starts a fresh day. */
@@ -102,7 +140,7 @@ export class Game {
     if (td.day === day) return;
     // saved in the second after midnight: the day change still has to record that day
     if (td.day === day - 1 && td.day >= 1 && (!last || last.day < td.day)) { this.lastDay = td.day; return; }
-    S.stats.today = { day, trips: 0, time: 0, deliveries: 0 };
+    S.stats.today = { day, trips: 0, time: 0, deliveries: 0, modes: emptyModes(), visitors: 0 };
   }
 
   // ---------------------------------------------------------------- events
@@ -111,7 +149,7 @@ export class Game {
     return () => { this.listeners = this.listeners.filter((f) => f !== fn); };
   }
   emit(e: GameEvent): void { for (const fn of this.listeners) fn(e); }
-  private toast(key: string, params?: Record<string, string | number>): void { this.emit({ type: 'toast', key, params }); }
+  toast(key: string, params?: Record<string, string | number>): void { this.emit({ type: 'toast', key, params }); }
 
   // ---------------------------------------------------------------- grid helpers
   I(x: number, y: number): number { return y * this.s.cols + x; }
@@ -127,8 +165,14 @@ export class Game {
   cm(i: number): number { return this.s.conn[i] | this.drive[i]; }
   deg(i: number): number { let m = this.cm(i), n = 0; while (m) { n += m & 1; m >>= 1; } return n; }
   rdeg(i: number): number { let m = this.s.conn[i], n = 0; while (m) { n += m & 1; m >>= 1; } return n; }
-  needAdm(i: number): boolean { return this.s.kind[i] !== KIND.PLAIN || this.deg(i) >= 3; }
-  mustStop(i: number): boolean { return this.s.kind[i] === KIND.PLAIN && this.rdeg(i) >= 3; }
+  /** Rail connections of a tile (a portal's way off the map counts). */
+  tdeg(i: number): number { let m = this.s.rconn[i], n = 0; while (m) { n += m & 1; m >>= 1; } return n; }
+  /** A roundabout or traffic light controls the tile. */
+  ctl(i: number): boolean { const k = this.s.kind[i]; return k === KIND.ROUNDABOUT || k === KIND.LIGHT; }
+  needAdm(i: number): boolean { return this.ctl(i) || this.deg(i) >= 3; }
+  mustStop(i: number): boolean { return !this.ctl(i) && this.rdeg(i) >= 3; }
+  /** A level crossing (road over rails at grade). */
+  isXing(i: number): boolean { return this.s.road[i] > 0 && this.s.rail[i] > 0 && this.s.kind[i] !== KIND.UNDER; }
 
   hour(): number { return (6 + (this.s.time / DAY) * 24) % 24; }
   dayN(): number { return Math.floor(((this.s.time / DAY) * 24 + 6) / 24) + 1; }
@@ -147,11 +191,12 @@ export class Game {
     if (h >= 5 && h < 7.5) return Math.sin(((h - 5) / 2.5) * Math.PI) * 0.6;
     return 0;
   }
-  unlocked(t: Tool | 'bridge'): boolean { return this.s.sandbox || this.s.level >= UNLOCK[t]; }
+  unlocked(t: Tool | 'bridge' | 'tunnel'): boolean { return this.s.sandbox || this.s.level >= UNLOCK[t]; }
 
   // ---------------------------------------------------------------- buildings
   freeT(i: number): boolean {
-    return (this.s.ter[i] === TER.GRASS || this.s.ter[i] === TER.TREE) && !this.s.road[i] && this.bld[i] < 0;
+    const S = this.s;
+    return (S.ter[i] === TER.GRASS || S.ter[i] === TER.TREE) && !S.road[i] && !S.rail[i] && this.bld[i] < 0;
   }
   gateDir(b: Building): number {
     if (b.x === 0) return 1;
@@ -162,6 +207,7 @@ export class Game {
   gate(): Building | undefined { return this.s.b.find((b) => b.t === 'gate'); }
   shops(): Building[] { return this.s.b.filter((b) => isShop(b.t)); }
   houses(): Building[] { return this.s.b.filter((b) => b.t === 'house'); }
+  works(): Building[] { return this.s.b.filter((b) => b.t === 'work'); }
 
   /** Land reachable from the start without crossing water. */
   regionA(): Uint8Array {
@@ -178,16 +224,69 @@ export class Game {
   }
 
   addBuilding(x: number, y: number, t: BuildingType): Building {
-    const h = t === 'house';
-    const b = makeBuilding(this.s.b.length, x, y, t,
-      h ? pick(HOUSE_COLORS, this.rand) : t === 'gate' ? '#2f6fb5' : SERVICES[t].color,
-      h ? pick(FAMILY_NAMES, this.rand) : '');
+    const h = t === 'house', S = this.s;
+    const nWork = S.b.filter((b) => b.t === 'work').length;
+    const b = makeBuilding(S.b.length, x, y, t,
+      h ? pick(HOUSE_COLORS, this.rand) : t === 'gate' ? '#2f6fb5' : t === 'work' ? ['#7a8796', '#a3734c', '#5f7f9c', '#8c6d9e'][nWork % 4] : SERVICES[t].color,
+      h ? pick(FAMILY_NAMES, this.rand) : t === 'work' ? `work.${nWork % 6}` : '');
+    if (h) this.household(b);
     const i = this.I(x, y);
-    if (this.s.ter[i] === TER.TREE) this.s.ter[i] = TER.GRASS;
-    this.s.b.push(b);
+    if (S.ter[i] === TER.TREE) S.ter[i] = TER.GRASS;
+    S.b.push(b);
     this.bld[i] = b.id;
     this.emit({ type: 'invalidate', tiles: [i] });
+    if (h || t === 'work') this.assignJobs();
     return b;
+  }
+
+  /** Residents, cars and workers of a new family (from the map seed, so the random sequence of the village is unchanged). */
+  private household(b: Building): void {
+    const hh = (k: number) => hash(b.id * 7919 + (this.s.seed % 100003), k + 31);
+    b.pop = 1 + Math.floor(hh(1) * 4);
+    const r = hh(2);
+    b.cars = b.pop === 1 ? (r < 0.8 ? 1 : 0) : b.pop >= 4 ? (r < 0.45 ? 2 : r < 0.95 ? 1 : 0) : r < 0.2 ? 2 : r < 0.92 ? 1 : 0;
+    const workers = b.pop === 1 ? (hh(3) < 0.7 ? 1 : 0) : b.pop >= 4 ? 2 : 1;
+    b.jobs = new Array(workers).fill(-1);
+    b.hap = 70;
+  }
+
+  /**
+   * Fills open jobs: local workplaces first (nearest one with room), the rest work outside the village
+   * once there is a first workplace (and with it commuting at all).
+   */
+  assignJobs(): void {
+    const S = this.s, works = S.b.filter((b) => b.t === 'work');
+    const taken = new Map<number, number>();
+    for (const h of S.b) {
+      if (h.t !== 'house') continue;
+      for (let k = 0; k < h.jobs.length; k++) {
+        const j = h.jobs[k];
+        if (j >= 0 && (S.b[j]?.t !== 'work' || (taken.get(j) ?? 0) >= jobsOf(S.b[j]))) h.jobs[k] = -1;
+        else if (j >= 0) taken.set(j, (taken.get(j) ?? 0) + 1);
+      }
+    }
+    if (!works.length) return;
+    for (const h of S.b) {
+      if (h.t !== 'house') continue;
+      for (let k = 0; k < h.jobs.length; k++) {
+        if (h.jobs[k] >= 0) continue;
+        let best: Building | null = null, bd = Infinity;
+        for (const w of works) {
+          if ((taken.get(w.id) ?? 0) >= jobsOf(w)) continue;
+          const d = Math.abs(w.x - h.x) + Math.abs(w.y - h.y);
+          if (d < bd) { bd = d; best = w; }
+        }
+        // a job outside stays outside until a local one is free
+        if (best && (h.jobs[k] === -1 || bd < 6)) { h.jobs[k] = best.id; taken.set(best.id, (taken.get(best.id) ?? 0) + 1); } else h.jobs[k] = -2;
+      }
+    }
+  }
+
+  /** Workers of the village employed at workplace w. */
+  localStaff(w: Building): number {
+    let n = 0;
+    for (const h of this.s.b) if (h.t === 'house') for (const j of h.jobs) if (j === w.id) n++;
+    return n;
   }
 
   /**
@@ -196,15 +295,30 @@ export class Game {
    */
   reachMask(block = -1, seeds = this.reachSeeds()): Uint8Array {
     const S = this.s, m = new Uint8Array(S.cols * S.rows), bridges = this.unlocked('bridge'), q: number[] = [];
-    const pass = (i: number) => i !== block && this.bld[i] < 0
+    const pass = (i: number) => i !== block && this.bld[i] < 0 && !S.rail[i]
       && (S.road[i] > 0 || S.ter[i] === TER.GRASS || S.ter[i] === TER.TREE || (bridges && S.ter[i] === TER.WATER));
     const add = (i: number) => { if (i >= 0 && !m[i] && pass(i)) { m[i] = 1; q.push(i); } };
     for (const i of seeds) add(i);
     while (q.length) {
       const u = q.pop()!;
-      for (let d = 0; d < 4; d++) add(this.nb(u, d));
+      for (let d = 0; d < 4; d++) {
+        const v = this.nb(u, d);
+        // tracks can only be crossed straight over, where a level crossing could go
+        if (v >= 0 && S.rail[v]) {
+          if (v === block || !this.crossable(v, d)) continue;
+          if (!m[v]) m[v] = 2;
+          add(this.nb(v, d));
+        } else add(v);
+      }
     }
     return m;
+  }
+
+  /** Could a road cross the tracks on tile v heading in direction d? */
+  private crossable(v: number, d: number): boolean {
+    const S = this.s, a = ROAD_AXIS(S.rconn[v]);
+    return S.ter[v] === TER.GRASS && !S.stop[v] && !S.portals.includes(v) && a >= 0 && a !== (d & 1) && this.bld[v] < 0
+      && (!S.road[v] || ROAD_AXIS(S.conn[v]) === 2 || ROAD_AXIS(S.conn[v]) === (d & 1));
   }
 
   /**
@@ -224,9 +338,9 @@ export class Game {
     return [0, 1, 2, 3].map((d) => this.nb(this.I(home.x, home.y), d));
   }
 
-  /** Does tile i have a neighbour in mask m? */
+  /** Does tile i have a neighbour in mask m (one a driveway could go to, not a track)? */
   private touches(i: number, m: Uint8Array): boolean {
-    for (let d = 0; d < 4; d++) { const j = this.nb(i, d); if (j >= 0 && m[j]) return true; }
+    for (let d = 0; d < 4; d++) { const j = this.nb(i, d); if (j >= 0 && m[j] === 1) return true; }
     return false;
   }
 
@@ -235,25 +349,26 @@ export class Game {
     const i = this.I(b.x, b.y);
     if (b.t !== 'gate') return this.touches(i, m);
     const e = this.nb(i, this.gateDir(b));
-    return e >= 0 && m[e] > 0;
+    return e >= 0 && m[e] === 1;
   }
 
   placeBuilding(t: BuildingType, away = false): Building | null {
     const S = this.s, A = this.regionA(), gate = this.gate(), seeds = this.reachSeeds(), reach = this.reachMask(-1, seeds);
     const gateIn = gate ? this.nb(this.I(gate.x, gate.y), this.gateDir(gate)) : -1;
-    const dests = S.b.filter((b) => isShop(b.t)), same = S.b.filter((b) => b.t === t);
+    const dests = S.b.filter((b) => isDest(b.t)), same = S.b.filter((b) => b.t === t);
     const [sx, sy] = S.start;
     const bridges = this.unlocked('bridge');
     const cands: [number, number][] = [];
     for (let y = 1; y < S.rows - 1; y++) for (let x = 1; x < S.cols - 1; x++) {
       const i = this.I(x, y);
       if (!this.freeT(i) || i === gateIn) continue;
-      let acc = 0, adjB = 0, adjR = 0, adjW = 0;
+      let acc = 0, adjB = 0, adjR = 0, adjW = 0, adjM = 0, adjRail = 0;
       for (let d = 0; d < 4; d++) {
         const j = this.nb(i, d);
-        if (S.road[j]) { acc++; adjR++; } else if (this.freeT(j)) acc++;
+        if (S.road[j]) { acc++; adjR++; if (S.road[j] === ROAD.MAIN) adjM++; } else if (this.freeT(j)) acc++;
         if (this.bld[j] >= 0) adjB++;
         if (S.ter[j] === TER.WATER) adjW++;
+        if (S.rail[j]) adjRail++;
       }
       if (acc < 2 || adjB > 1) continue;
       let near = 99;
@@ -262,7 +377,7 @@ export class Game {
       let sc: number;
       if (t === 'house') {
         if (near > 2 && S.b.some((b) => b.t !== 'gate')) continue;
-        sc = (away ? (adjR ? -30 : 0) + (near === 2 ? 3 : 0) : adjR * 3) - dc * 0.12 + (inA || bridges ? 0 : -60) - adjW;
+        sc = (away ? (adjR ? -30 : 0) + (near === 2 ? 3 : 0) : adjR * 3) - dc * 0.12 + (inA || bridges ? 0 : -60) - adjW - adjRail * 2;
       } else {
         if (near < 2) continue;
         let dd = 99, ds = 99;
@@ -274,6 +389,10 @@ export class Game {
           : t === 'farm' ? (inA ? -20 : 0) - Math.abs(dc - far) * 0.4
           : t === 'post' ? -Math.abs(dc - 8) * 0.6 + Math.min(dd, 8) * 0.5
           : t === 'badi' ? (adjW ? 12 : -20) + (inA ? 0 : 4) - dc * 0.05
+          : t === 'work' ? -Math.abs(dc - far * 0.8) * 0.5 + adjM * 3 + adjRail * 2 + (inA || bridges ? 0 : -30)
+          : t === 'school' ? -Math.abs(dc - 5) * 0.7 + (inA ? 0 : -20)
+          : t === 'doctor' ? -Math.abs(dc - 6) * 0.5 + Math.min(dd, 6) * 0.4 + (inA || bridges ? 0 : -30)
+          : t === 'market' ? -Math.abs(dc - 7) * 0.5 + adjM * 4 + (inA || bridges ? 0 : -30)
           : -Math.abs(dc - 10) * 0.5 + (inA ? 0 : 3);
         if (same.length) sc += Math.min(ds, 14) * 0.8;
         if (dd < 3) sc -= 6;
@@ -298,9 +417,12 @@ export class Game {
     const old = this.drive.slice();
     this.drive.fill(0);
     for (const b of this.s.b) {
+      // no driveways onto level crossings
       const ok = (k: number) => {
         const x = b.x + DX[k], y = b.y + DY[k];
-        return this.inb(x, y) && this.s.road[this.I(x, y)] > 0;
+        if (!this.inb(x, y)) return false;
+        const j = this.I(x, y);
+        return this.s.road[j] > 0 && (!this.s.rail[j] || b.t === 'gate');
       };
       if (b.t === 'gate') {
         const d = this.gateDir(b);
@@ -334,7 +456,7 @@ export class Game {
     if (!this.s.conn[i]) return 3; // a lone road tile leads nowhere
     if (this.mustStop(i)) return 2;
     for (let d = 0; d < 4; d++) if ((this.s.conn[i] >> d) & 1 && this.mustStop(this.nb(i, d))) return 1;
-    return 0;
+    return this.s.stop[i] ? 0.5 : 0;
   }
 
   /** Adds a town entrance on the border if the map has none (used for migrated saves). */
@@ -349,7 +471,7 @@ export class Game {
       if (!this.freeT(i) || !A[i]) continue;
       const tmp = makeBuilding(0, x, y, 'gate', '', '');
       const inner = this.nb(i, this.gateDir(tmp));
-      if (inner < 0 || this.bld[inner] >= 0 || S.ter[inner] === TER.WATER || S.ter[inner] === TER.ROCK) continue;
+      if (inner < 0 || this.bld[inner] >= 0 || S.ter[inner] === TER.WATER || S.ter[inner] === TER.ROCK || S.rail[inner]) continue;
       const d = Math.hypot(x - sx, y - sy);
       if (d < bd) { bd = d; best = [x, y]; }
     }
@@ -367,6 +489,33 @@ export class Game {
     return n;
   }
 
+  /** Parks within two tiles of a building. */
+  parksNear(b: Building): number {
+    let n = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const x = b.x + dx, y = b.y + dy;
+      if (this.inb(x, y) && this.s.ter[this.I(x, y)] === TER.PARK) n++;
+    }
+    return n;
+  }
+
+  /** Neighbouring tiles with noise: main roads and railway tracks. */
+  noiseNear(b: Building): number {
+    let n = 0;
+    for (let d = 0; d < 4; d++) {
+      const j = this.nb(this.I(b.x, b.y), d);
+      if (j < 0) continue;
+      if (this.s.road[j] === ROAD.MAIN) n++;
+      if (this.s.rail[j]) n += this.s.rmain[j] ? 1.5 : 1;
+    }
+    return n;
+  }
+
+  /** Happiness a home gets from its surroundings: green around it helps, noise hurts. */
+  envBonus(b: Building): number {
+    return Math.min(2, this.treesNear(b)) * 4 + Math.min(1, this.parksNear(b)) * 12 - this.noiseNear(b) * 5;
+  }
+
   // ---------------------------------------------------------------- editing
   private changed(i: number | number[] | null): void {
     this.editN++;
@@ -374,7 +523,7 @@ export class Game {
     this.emit({ type: 'invalidate', tiles: i === null || Array.isArray(i) ? i : [i] });
   }
   canPay(c: number): boolean { return this.s.sandbox || this.s.money >= c; }
-  private pay(c: number): boolean {
+  pay(c: number): boolean {
     if (this.s.sandbox) return true;
     if (this.s.money < c) {
       this.toast('toast.money');
@@ -382,34 +531,56 @@ export class Game {
       return false;
     }
     this.s.money -= c;
+    if (this.s.mission) this.s.mission.spent += c;
     return true;
   }
-  private refund(c: number): void { if (!this.s.sandbox) this.s.money += c; }
+  /** Pays for something that undo does not take back (vehicles, extensions). */
+  payOther(c: number): boolean {
+    if (!this.pay(c)) return false;
+    if (!this.s.sandbox) this.otherSpent += c;
+    return true;
+  }
+  refund(c: number): void { if (!this.s.sandbox) this.s.money += c; }
 
   /** A refunded roundabout no longer counts for badges. */
   private dropKreisel(i: number): void {
     if (this.s.kind[i] === KIND.ROUNDABOUT) this.s.stats.roundabouts = Math.max(0, this.s.stats.roundabouts - 1);
   }
 
+  private kindPrice(k: number): number {
+    return k === KIND.ROUNDABOUT ? COST.kreisel : k === KIND.LIGHT ? COST.ampel : k === KIND.UNDER ? COST.under : 0;
+  }
+
   /** Refunds the road on tile i (and its junction), as if it had never been built. */
   private refundRoad(i: number): void {
     const S = this.s, st = S.stats, k = S.freeRoads.indexOf(i);
-    if (S.kind[i]) this.refund(S.kind[i] === KIND.ROUNDABOUT ? COST.kreisel : COST.ampel);
+    if (S.kind[i]) this.refund(this.kindPrice(S.kind[i]));
     this.dropKreisel(i);
+    if (S.stop[i] === STOP.BUS) this.refund(COST.stop);
     // the free starter street only gives back what was paid to upgrade it
     this.refund(k >= 0 ? this.roadValue(i) - COST.road : this.roadValue(i));
     if (k >= 0) S.freeRoads.splice(k, 1);
     if (S.ter[i] === TER.WATER) st.bridges = Math.max(0, st.bridges - 1);
+    if (S.ter[i] === TER.ROCK) st.tunnels = Math.max(0, st.tunnels - 1);
     if (S.road[i] === ROAD.MAIN) st.mainRoads = Math.max(0, st.mainRoads - 1);
+  }
+
+  /** Can a road cross the rails on tile i (straight track, no station)? */
+  private railCrossable(i: number): boolean {
+    const S = this.s;
+    return S.rail[i] > 0 && !S.stop[i] && !S.portals.includes(i) && S.ter[i] === TER.GRASS && ROAD_AXIS(S.rconn[i]) >= 0;
   }
 
   /** Price of building (or upgrading to) road `type` on tile i; 0 if nothing to do, -1 if impossible. */
   roadPrice(i: number, type: number): number {
     const S = this.s;
     if (S.road[i]) return type === ROAD.MAIN && S.road[i] === ROAD.LOCAL ? COST.main - COST.road : 0;
-    if (this.bld[i] >= 0 || S.ter[i] === TER.ROCK) return -1;
-    if (S.ter[i] === TER.WATER) return this.unlocked('bridge') ? COST.bridge + (type === ROAD.MAIN ? COST.main - COST.road : 0) : -1;
-    return (type === ROAD.MAIN ? COST.main : COST.road) + (S.ter[i] === TER.TREE ? COST.clearTree : 0);
+    if (this.bld[i] >= 0 || S.ter[i] === TER.PARK) return -1;
+    const up = type === ROAD.MAIN ? COST.main - COST.road : 0;
+    if (S.rail[i]) return this.railCrossable(i) ? COST.road + up : -1;
+    if (S.ter[i] === TER.WATER) return this.unlocked('bridge') ? COST.bridge + up : -1;
+    if (S.ter[i] === TER.ROCK) return this.unlocked('tunnel') ? COST.tunnel + up : -1;
+    return COST.road + up + (S.ter[i] === TER.TREE ? COST.clearTree : 0);
   }
 
   placeRoad(i: number, type: number = ROAD.LOCAL): boolean {
@@ -424,11 +595,16 @@ export class Game {
       }
       return true;
     }
-    if (this.bld[i] >= 0 || S.ter[i] === TER.ROCK) return false;
-    if (S.ter[i] === TER.WATER && !this.unlocked('bridge')) {
+    if (this.bld[i] >= 0 || S.ter[i] === TER.PARK) return false;
+    if (S.ter[i] === TER.ROCK && !this.unlocked('tunnel')) {
+      this.toast('toast.tunnelLocked', { n: UNLOCK.tunnel });
+      return false;
+    }
+    if (S.ter[i] === TER.WATER && !S.rail[i] && !this.unlocked('bridge')) {
       this.toast('toast.bridgeLocked', { n: UNLOCK.bridge });
       return false;
     }
+    if (S.rail[i] && !this.railCrossable(i)) { this.toast('toast.crossing'); return false; }
     const price = this.roadPrice(i, type);
     if (price < 0 || !this.pay(price)) return false;
     if (S.ter[i] === TER.TREE) {
@@ -437,19 +613,36 @@ export class Game {
     }
     S.road[i] = type;
     if (S.ter[i] === TER.WATER) S.stats.bridges++;
+    if (S.ter[i] === TER.ROCK) S.stats.tunnels++;
     if (type === ROAD.MAIN) S.stats.mainRoads++;
     this.emit({ type: 'sfx', name: 'place' });
     this.changed(i);
     return true;
   }
 
+  /** May tile i get road connections m? (Level crossings run straight across the tracks, stops sit on straight streets.) */
+  private roadShapeOK(i: number, m: number): boolean {
+    const S = this.s;
+    if (S.rail[i]) {
+      const ra = ROAD_AXIS(S.rconn[i]), a = ROAD_AXIS(m);
+      if (a < 0 || (ra < 2 && a === ra)) return false;
+    }
+    if (S.stop[i] === STOP.BUS && ROAD_AXIS(m) < 0) return false;
+    return true;
+  }
+
   /** Connect two adjacent road tiles. */
   link(a: number, b: number): boolean {
-    if (!this.s.road[a] || !this.s.road[b]) return false;
+    const S = this.s;
+    if (!S.road[a] || !S.road[b]) return false;
     const d = this.dirTo(a, b);
-    if ((this.s.conn[a] >> d) & 1) return false;
-    this.s.conn[a] |= 1 << d;
-    this.s.conn[b] |= 1 << OPP(d);
+    if ((S.conn[a] >> d) & 1) return false;
+    if (!this.roadShapeOK(a, S.conn[a] | (1 << d)) || !this.roadShapeOK(b, S.conn[b] | (1 << OPP(d)))) {
+      this.toast(S.rail[a] || S.rail[b] ? 'toast.crossing' : 'toast.stopStraight');
+      return false;
+    }
+    S.conn[a] |= 1 << d;
+    S.conn[b] |= 1 << OPP(d);
     this.changed(a);
     this.emit({ type: 'invalidate', tiles: [b] });
     return true;
@@ -457,7 +650,8 @@ export class Game {
 
   private roadValue(i: number): number {
     const S = this.s;
-    return (S.ter[i] === TER.WATER ? COST.bridge : COST.road) + (S.road[i] === ROAD.MAIN ? COST.main - COST.road : 0);
+    const base = S.rail[i] ? COST.road : S.ter[i] === TER.WATER ? COST.bridge : S.ter[i] === TER.ROCK ? COST.tunnel : COST.road;
+    return base + (S.road[i] === ROAD.MAIN ? COST.main - COST.road : 0);
   }
 
   removeRoad(i: number): void {
@@ -473,10 +667,168 @@ export class Game {
     }
     S.conn[i] = 0;
     this.refundRoad(i);
+    if (S.stop[i] === STOP.BUS) { S.stop[i] = 0; removeStopFromLines(this, i); }
     S.kind[i] = 0;
     S.road[i] = 0;
     this.changed(i);
     this.emit({ type: 'invalidate', tiles: touched });
+  }
+
+  // ---- railway
+  /** Price of a track on tile i; 0 if there is one, -1 if impossible. */
+  railPrice(i: number): number {
+    const S = this.s;
+    if (S.rail[i]) return 0;
+    if (this.bld[i] >= 0 || S.ter[i] === TER.PARK) return -1;
+    if (S.road[i]) {
+      // a level crossing: only across a straight street without junction, stop or driveway
+      return S.ter[i] === TER.GRASS && ROAD_AXIS(S.conn[i]) >= 0 && !S.kind[i] && !S.stop[i] && !this.drive[i] ? COST.rail : -1;
+    }
+    if (S.ter[i] === TER.WATER) return this.unlocked('bridge') ? COST.railBridge : -1;
+    if (S.ter[i] === TER.ROCK) return this.unlocked('tunnel') ? COST.railTunnel : -1;
+    return COST.rail + (S.ter[i] === TER.TREE ? COST.clearTree : 0);
+  }
+
+  placeRail(i: number): boolean {
+    const S = this.s;
+    if (S.rail[i]) return true;
+    if (S.ter[i] === TER.ROCK && !this.unlocked('tunnel')) { this.toast('toast.tunnelLocked', { n: UNLOCK.tunnel }); return false; }
+    if (S.ter[i] === TER.WATER && !this.unlocked('bridge')) { this.toast('toast.bridgeLocked', { n: UNLOCK.bridge }); return false; }
+    const price = this.railPrice(i);
+    if (price < 0) { if (S.road[i]) this.toast('toast.crossing'); return false; }
+    if (!this.pay(price)) return false;
+    if (S.ter[i] === TER.TREE) {
+      S.ter[i] = TER.GRASS;
+      this.emit({ type: 'puff', x: (i % S.cols) * T + T / 2, y: Math.floor(i / S.cols) * T + T / 2, color: '#7cb85a' });
+    }
+    S.rail[i] = 1;
+    this.emit({ type: 'sfx', name: 'place' });
+    this.changed(i);
+    return true;
+  }
+
+  private railShapeOK(i: number, m: number): boolean {
+    const S = this.s;
+    if (S.road[i]) {
+      const a = ROAD_AXIS(m), ra = ROAD_AXIS(S.conn[i]);
+      if (a < 0 || (ra < 2 && a === ra)) return false;
+    }
+    if (S.stop[i] === STOP.STATION && ROAD_AXIS(m) < 0) return false;
+    return true;
+  }
+
+  /** Connect two adjacent track tiles. */
+  linkRail(a: number, b: number): boolean {
+    const S = this.s;
+    if (!S.rail[a] || !S.rail[b]) return false;
+    const d = this.dirTo(a, b);
+    if ((S.rconn[a] >> d) & 1) return false;
+    if (!this.railShapeOK(a, S.rconn[a] | (1 << d)) || !this.railShapeOK(b, S.rconn[b] | (1 << OPP(d)))) {
+      this.toast(S.road[a] || S.road[b] ? 'toast.crossing' : 'toast.stationStraight');
+      return false;
+    }
+    S.rconn[a] |= 1 << d;
+    S.rconn[b] |= 1 << OPP(d);
+    this.changed(a);
+    this.emit({ type: 'invalidate', tiles: [b] });
+    return true;
+  }
+
+  private railValue(i: number): number {
+    const S = this.s;
+    return S.road[i] ? COST.rail : S.ter[i] === TER.WATER ? COST.railBridge : S.ter[i] === TER.ROCK ? COST.railTunnel : COST.rail;
+  }
+
+  removeRail(i: number): boolean {
+    const S = this.s;
+    if (!S.rail[i]) return false;
+    if (S.rmain[i]) { this.toast('toast.mainline'); return false; }
+    const touched = [i];
+    for (let d = 0; d < 4; d++) {
+      if ((S.rconn[i] >> d) & 1) {
+        const j = this.nb(i, d);
+        if (j >= 0) { S.rconn[j] &= ~(1 << OPP(d)); touched.push(j); }
+      }
+    }
+    if (S.stop[i] === STOP.STATION) { this.refund(COST.station); S.stop[i] = 0; S.stats.stations = Math.max(0, S.stats.stations - 1); removeStopFromLines(this, i); }
+    if (S.kind[i] === KIND.UNDER) { this.refund(COST.under); S.kind[i] = 0; }
+    this.refund(this.railValue(i));
+    S.rconn[i] = 0;
+    S.rail[i] = 0;
+    this.changed(i);
+    this.emit({ type: 'invalidate', tiles: touched });
+    return true;
+  }
+
+  // ---- stops, stations, parks, underpasses
+  /** Why a bus stop cannot go on tile i (an i18n key), or '' if it can. */
+  stopProblem(i: number): string {
+    const S = this.s;
+    if (!S.road[i]) return 'toast.stopRoad';
+    if (S.rail[i] || this.ctl(i) || ROAD_AXIS(S.conn[i]) < 0 || this.rdeg(i) !== 2) return 'toast.stopStraight';
+    return '';
+  }
+  stationProblem(i: number): string {
+    const S = this.s;
+    if (!S.rail[i]) return 'toast.stationRail';
+    if (S.road[i] || S.portals.includes(i) || ROAD_AXIS(S.rconn[i]) < 0 || this.tdeg(i) !== 2) return 'toast.stationStraight';
+    if (S.ter[i] !== TER.GRASS) return 'toast.stationGround';
+    return '';
+  }
+
+  /** Places (or, on an existing one, keeps) a bus stop or a station. */
+  placeStop(i: number, kind: 1 | 2): 'ok' | 'exists' | 'fail' {
+    const S = this.s;
+    if (S.stop[i] === kind) return 'exists';
+    const why = kind === STOP.BUS ? this.stopProblem(i) : this.stationProblem(i);
+    if (why) { this.toast(why); this.emit({ type: 'sfx', name: 'error' }); return 'fail'; }
+    if (!this.pay(kind === STOP.BUS ? COST.stop : COST.station)) return 'fail';
+    S.stop[i] = kind;
+    if (kind === STOP.STATION) S.stats.stations++;
+    this.emit({ type: 'sfx', name: 'place' });
+    this.changed(i);
+    return 'ok';
+  }
+
+  removeStop(i: number): boolean {
+    const S = this.s, k = S.stop[i];
+    if (!k) return false;
+    this.refund(k === STOP.BUS ? COST.stop : COST.station);
+    if (k === STOP.STATION) S.stats.stations = Math.max(0, S.stats.stations - 1);
+    S.stop[i] = 0;
+    removeStopFromLines(this, i);
+    this.emit({ type: 'sfx', name: 'erase' });
+    this.changed(i);
+    return true;
+  }
+
+  plantPark(i: number): boolean {
+    const S = this.s;
+    if ((S.ter[i] !== TER.GRASS && S.ter[i] !== TER.TREE) || S.road[i] || S.rail[i] || this.bld[i] >= 0) return false;
+    if (!this.pay(COST.park)) return false;
+    S.ter[i] = TER.PARK;
+    S.stats.parks++;
+    this.emit({ type: 'sfx', name: 'tree' });
+    this.changed(i);
+    return true;
+  }
+
+  /** Builds a road bridge over the railway on a level crossing (or removes it again). */
+  toggleUnder(i: number): boolean {
+    const S = this.s;
+    if (!S.road[i] || !S.rail[i]) return false;
+    if (S.kind[i] === KIND.UNDER) {
+      S.kind[i] = 0;
+      this.refund(COST.under);
+      this.emit({ type: 'sfx', name: 'erase' });
+      this.changed(i);
+      return true;
+    }
+    if (!this.pay(COST.under)) return false;
+    S.kind[i] = KIND.UNDER;
+    this.emit({ type: 'sfx', name: 'place' });
+    this.changed(i);
+    return true;
   }
 
   erase(i: number): boolean {
@@ -485,11 +837,13 @@ export class Game {
       const b = S.b[this.bld[i]];
       if (b.t === 'house') this.toast('toast.houseStays', { name: b.n });
       else if (b.t === 'gate') this.toast('toast.gateStays');
+      else if (b.t === 'work') this.toast('toast.workStays');
       else this.toast('toast.shopStays', { shop: b.t });
       return false;
     }
+    if (S.stop[i]) return this.removeStop(i);
     if (S.kind[i]) {
-      this.refund(S.kind[i] === KIND.ROUNDABOUT ? COST.kreisel : COST.ampel);
+      this.refund(this.kindPrice(S.kind[i]));
       this.dropKreisel(i);
       S.kind[i] = 0;
       this.emit({ type: 'sfx', name: 'erase' });
@@ -499,6 +853,18 @@ export class Game {
     if (S.road[i]) {
       this.removeRoad(i);
       this.emit({ type: 'sfx', name: 'erase' });
+      return true;
+    }
+    if (S.rail[i]) {
+      const ok = this.removeRail(i);
+      if (ok) this.emit({ type: 'sfx', name: 'erase' });
+      return ok;
+    }
+    if (S.ter[i] === TER.PARK) {
+      S.ter[i] = TER.GRASS;
+      S.stats.parks = Math.max(0, S.stats.parks - 1);
+      this.emit({ type: 'sfx', name: 'erase' });
+      this.changed(i);
       return true;
     }
     if (S.ter[i] === TER.TREE) {
@@ -516,7 +882,7 @@ export class Game {
 
   plant(i: number): boolean {
     const S = this.s;
-    if (S.ter[i] !== TER.GRASS || S.road[i] || this.bld[i] >= 0) return false;
+    if (S.ter[i] !== TER.GRASS || S.road[i] || S.rail[i] || this.bld[i] >= 0) return false;
     if (!this.pay(COST.tree)) return false;
     S.ter[i] = TER.TREE;
     S.stats.trees++;
@@ -536,7 +902,7 @@ export class Game {
       this.changed(i);
       return true;
     }
-    if (this.deg(i) < 3) { this.toast('toast.needs3'); return false; }
+    if (this.deg(i) < 3 || S.rail[i]) { this.toast('toast.needs3'); return false; }
     const back = S.kind[i] === KIND.LIGHT ? COST.ampel : 0;
     if (!S.sandbox && S.money + back < COST.kreisel) { this.toast('toast.money'); this.emit({ type: 'sfx', name: 'error' }); return false; }
     this.refund(back);
@@ -552,7 +918,7 @@ export class Game {
   placeLight(i: number): 'ok' | 'exists' | 'fail' {
     const S = this.s;
     if (S.kind[i] === KIND.LIGHT) return 'exists';
-    if (!S.road[i] || this.deg(i) < 3) { this.toast('toast.needs3'); return 'fail'; }
+    if (!S.road[i] || this.deg(i) < 3 || S.rail[i]) { this.toast('toast.needs3'); return 'fail'; }
     const back = S.kind[i] === KIND.ROUNDABOUT ? COST.kreisel : 0;
     if (!S.sandbox && S.money + back < COST.ampel) { this.toast('toast.money'); this.emit({ type: 'sfx', name: 'error' }); return 'fail'; }
     this.refund(back);
@@ -575,13 +941,27 @@ export class Game {
     this.editN++;
   }
 
+  /** Extends a shop or workplace by one level. */
+  upgrade(b: Building): boolean {
+    if (!isDest(b.t) || b.lvl >= 2) return false;
+    if (!this.payOther(UPGRADE_COST[b.lvl + 1])) return false;
+    b.lvl++;
+    if (b.t === 'work') this.assignJobs();
+    this.emit({ type: 'sfx', name: 'level' });
+    this.emit({ type: 'invalidate', tiles: [this.I(b.x, b.y)] });
+    for (let k = 0; k < 5; k++) this.emit({ type: 'puff', x: b.x * T + T / 2, y: b.y * T + T / 2, color: '#fff3c4' });
+    this.editN++;
+    return true;
+  }
+
   pushUndo(): void {
     const S = this.s;
-    const { trees, bridges, mainRoads, roundabouts, lightTweaks } = S.stats;
+    const { trees, bridges, mainRoads, roundabouts, lightTweaks, parks, tunnels, stations } = S.stats;
     this.undoStack.push({
       ter: S.ter.slice(), road: S.road.slice(), conn: S.conn.slice(), kind: S.kind.slice(),
-      lightA: S.lightA.slice(), lightB: S.lightB.slice(), money: S.money, earned: S.earned,
-      counters: { trees, bridges, mainRoads, roundabouts, lightTweaks }, freeRoads: S.freeRoads.slice(),
+      lightA: S.lightA.slice(), lightB: S.lightB.slice(), rail: S.rail.slice(), rconn: S.rconn.slice(), stop: S.stop.slice(),
+      lines: S.lines.map((l) => ({ ...l, stops: l.stops.slice() })), money: S.money, earned: S.earned, other: this.otherSpent,
+      counters: { trees, bridges, mainRoads, roundabouts, lightTweaks, parks, tunnels, stations }, freeRoads: S.freeRoads.slice(),
     });
     if (this.undoStack.length > 50) this.undoStack.shift();
   }
@@ -591,9 +971,15 @@ export class Game {
   undo(): boolean {
     const u = this.undoStack.pop();
     if (!u) { this.toast('toast.nothingUndo'); return false; }
-    const S = this.s, curTer = S.ter, curRoad = S.road, curConn = S.conn, curKind = S.kind;
+    const S = this.s, curTer = S.ter, curRoad = S.road, curConn = S.conn, curKind = S.kind, curRail = S.rail, curRconn = S.rconn, curStop = S.stop;
     S.ter = u.ter; S.road = u.road; S.conn = u.conn; S.kind = u.kind; S.lightA = u.lightA; S.lightB = u.lightB;
-    S.money = u.money + (S.earned - u.earned);
+    S.rail = u.rail; S.rconn = u.rconn; S.stop = u.stop;
+    // the railway's own tracks never change
+    for (let i = 0; i < S.rail.length; i++) if (curRail[i] && S.rmain[i]) { S.rail[i] = 1; S.rconn[i] |= curRconn[i]; }
+    // lines keep their vehicles; only the stops come back
+    const nOf = new Map(S.lines.map((l) => [l.id, l.n]));
+    S.lines = u.lines.map((l) => ({ ...l, n: nOf.get(l.id) ?? l.n }));
+    S.money = u.money + (S.earned - u.earned) - (this.otherSpent - u.other);
     // badge counters go back too, so building and undoing earns nothing
     Object.assign(S.stats, u.counters);
     S.freeRoads = u.freeRoads;
@@ -606,19 +992,33 @@ export class Game {
         S.road[i] = 0;
         S.conn[i] = 0;
       }
+      if (S.rail[i] && !S.rmain[i]) {
+        this.refund(this.railValue(i));
+        for (let d = 0; d < 4; d++) { const j = this.nb(i, d); if (j >= 0 && (S.rconn[i] >> d) & 1) S.rconn[j] &= ~(1 << OPP(d)); }
+        S.rail[i] = 0;
+        S.rconn[i] = 0;
+      }
+      S.stop[i] = 0;
       S.ter[i] = curTer[i];
     }
-    for (let i = 0; i < S.road.length; i++) if (!S.road[i]) S.kind[i] = 0;
-    for (let i = 0; i < S.road.length; i++) for (let d = 0; d < 4; d++) {
-      if ((S.conn[i] >> d) & 1) {
-        const j = this.nb(i, d);
-        if (j < 0 || !S.road[j] || !S.road[i]) S.conn[i] &= ~(1 << d);
-      }
+    for (let i = 0; i < S.road.length; i++) {
+      if (!S.road[i]) S.kind[i] = S.kind[i] === KIND.UNDER && S.rail[i] ? 0 : S.road[i] ? S.kind[i] : 0;
+      if (S.stop[i] === STOP.BUS && !S.road[i]) S.stop[i] = 0;
+      if (S.stop[i] === STOP.STATION && !S.rail[i]) S.stop[i] = 0;
     }
+    for (let i = 0; i < S.road.length; i++) for (let d = 0; d < 4; d++) {
+      const j = this.nb(i, d);
+      if ((S.conn[i] >> d) & 1 && (j < 0 || !S.road[j] || !S.road[i])) S.conn[i] &= ~(1 << d);
+      // a portal's way off the map stays
+      if ((S.rconn[i] >> d) & 1 && (j < 0 ? !S.portals.includes(i) : !S.rail[j] || !S.rail[i])) S.rconn[i] &= ~(1 << d);
+    }
+    for (const l of S.lines) l.stops = l.stops.filter((t) => S.stop[t] === (l.mode === 'bus' ? STOP.BUS : STOP.STATION));
+    S.lines = S.lines.filter((l) => l.stops.length >= 2);
     // name the tiles that changed, so the map redraws them at once
     const diff: number[] = [];
     for (let i = 0; i < S.road.length; i++) {
-      if (S.ter[i] !== curTer[i] || S.road[i] !== curRoad[i] || S.conn[i] !== curConn[i] || S.kind[i] !== curKind[i]) diff.push(i);
+      if (S.ter[i] !== curTer[i] || S.road[i] !== curRoad[i] || S.conn[i] !== curConn[i] || S.kind[i] !== curKind[i]
+        || S.rail[i] !== curRail[i] || S.rconn[i] !== curRconn[i] || S.stop[i] !== curStop[i]) diff.push(i);
     }
     this.emit({ type: 'sfx', name: 'erase' });
     this.changed(diff);
@@ -626,28 +1026,40 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- vehicles & economy
-  spawnVehicle(kind: VehicleKind, home: Building, dest: Building, serv: ServiceType | null, p: Plan): Vehicle {
+  spawnVehicle(kind: VehicleKind, home: Building, dest: Building, serv: Purpose | null, p: Plan, ext: 0 | 1 | 2 = 0, wk = -1): Vehicle {
     const def = VEHICLES[kind];
     const c: Vehicle = {
-      id: ++this.carId, kind, vlen: def.len, vspd: def.speed, home, dest, serv, st: 'pend', ph: 'out',
+      id: ++this.vid, kind, vlen: def.len, vspd: def.speed, home, dest, serv, ext, st: 'pend', ph: 'out',
       route: p.route, sein: p.sein, fout: p.fout, tile: -1, ri: 0, ein: p.sein, eout: 0, path: PN[0], len: 0,
       s: 0, v: 0, lim: 0, reqT: -1, pendT: 0, grant: -1, gein: -1, geout: -1, claim: -1, cein: -1, ceout: -1, ghost: 0, stuck: 0, detourT: -99, red: false,
-      hold: false, tt: 0, ideal: (p.route.length * T) / VMAX + 1, t: 0, paid: false,
-      color: kind === 'truck' ? '#f4f1e8' : home.c, x: home.x * T + T / 2, y: home.y * T + T / 2, ang: 0, dead: false,
+      hold: false, tt: 0, ideal: (p.route.length * T) / VMAX + 1, t: 0, paid: false, qd: false, in: false, wk,
+      color: kind === 'truck' ? '#f4f1e8' : ext ? pick(HOUSE_COLORS, this.rand) : home.c, style: Math.floor(hash(this.vid, 5) * 4), brake: false,
+      x: home.x * T + T / 2, y: home.y * T + T / 2, ang: 0, dead: false,
+      line: -1, ci: 0, dwell: 0, stopS: -1, pax: [],
     };
-    if (kind === 'car') { home.car = c; home.want = null; }
+    if (kind === 'car' && !ext) {
+      home.carsOut++;
+      home.out++;
+      if (!home.car) home.car = c;
+      if (wk < 0) home.leis++;
+    }
     this.cars.push(c);
     return c;
   }
 
   planBetween(from: Building, to: Building): Plan | null { return plan(this, from, to); }
 
+  /** Re-plans a car that has not left yet; families may switch to another shop of the same kind. */
   replanOut(c: Vehicle): Plan | null {
-    if (c.kind === 'truck') return plan(this, c.home, c.dest);
-    if (!c.serv) return null;
-    const p: TripPlan | null = planTrip(this, c.home, c.serv);
-    if (p) c.dest = p.dest;
-    return p;
+    if (c.kind === 'truck' || c.ext || c.serv === 'work' || !c.serv) return plan(this, c.home, c.dest);
+    let best: Plan | null = null, bc = Infinity;
+    const route = planFrom(this, c.home);
+    for (const b of this.s.b) {
+      if (b.t !== c.serv) continue;
+      const p = route(b);
+      if (p && p.route.length < bc) { bc = p.route.length; best = p; c.dest = b; }
+    }
+    return best;
   }
 
   arrive(c: Vehicle): void {
@@ -657,23 +1069,28 @@ export class Game {
       c.st = 'park';
       const d = c.dest;
       if (c.kind === 'truck') {
-        d.stock = Math.min(STOCK_MAX, d.stock + DELIVERY_AMOUNT);
+        d.stock = Math.min(stockMax(d), d.stock + DELIVERY_AMOUNT);
         d.deliveries++;
         c.t = 3;
-      } else {
-        d.vis++;
-        d.visits++;
-        c.paid = d.stock > 0 || this.s.sandbox;
-        if (d.stock > 0 && !this.s.sandbox) d.stock--;
-        c.t = 1.8 + this.rand() * 2.4;
+        return;
       }
+      // a job outside the village: the car leaves town until the evening
+      if (d.t === 'gate') { c.t = this.workStay(c.home, c.wk); return; }
+      enterDest(this, c);
     } else this.finish(c);
   }
 
+  /** Seconds a commuter stays at work: until the time of heading home. */
+  workStay(home: Building, wk: number): number {
+    const c = home.commute[wk], h = this.hour();
+    const ret = c ? c.ret : WORK.end[0] + this.rand() * (WORK.end[1] - WORK.end[0]);
+    return Math.max(6, (ret - h) * HOUR);
+  }
+
   startBack(c: Vehicle): void {
+    if (c.kind !== 'truck') leaveDest(this, c);
     const p = plan(this, c.dest, c.home);
     if (!p) { this.poof(c, c.dest); return; }
-    if (c.kind === 'car') c.dest.vis = Math.max(0, c.dest.vis - 1);
     Object.assign(c, {
       st: 'pend', ph: 'back', route: p.route, sein: p.sein, fout: p.fout, reqT: -1, pendT: 0, grant: -1, claim: -1,
       ideal: c.ideal + (p.route.length * T) / VMAX,
@@ -695,24 +1112,64 @@ export class Game {
       this.emit({ type: 'sfx', name: 'delivery' });
       return;
     }
-    b.car = null;
-    // jammed roads make people stay home a little more often
-    b.wt = (5 + this.rand() * 12) * (S.mood < 60 ? 1 + (60 - S.mood) / 30 : 1);
+    if (c.ext) { this.finishExternal(c.ext, c.tt, c.ideal, c.paid, c.dest); return; }
+    this.carHome(c);
+    this.completeTrip(b, c.dest.t, c.tt, c.ideal, 'car', c.paid, c.wk, 0);
+  }
+
+  /** The car is back in the garage. */
+  private carHome(c: Vehicle): void {
+    const b = c.home;
+    b.carsOut = Math.max(0, b.carsOut - 1);
+    b.out = Math.max(0, b.out - 1);
+    if (b.car === c) b.car = this.cars.find((o) => o !== c && !o.dead && o.home === b && o.kind === 'car' && !o.ext) ?? null;
+  }
+
+  /** A visitor or commuter from outside has left the village again. */
+  finishExternal(ext: 1 | 2, tt: number, ideal: number, paid: boolean, at: Building): void {
+    const S = this.s;
+    const r = tt / Math.max(4, ideal * 1.15), sat = r < 1.4 ? 1 : r > 4 ? 0 : 1 - (r - 1.4) / 2.6;
+    // guests count, but less than the families
+    S.mood += (sat * 100 - S.mood) * 0.02;
+    if (ext === 2) {
+      S.stats.visitors++;
+      S.stats.today.visitors++;
+      const pay = S.sandbox || !paid ? 0 : 6;
+      S.money += pay;
+      S.earned += pay;
+      if (pay) this.emit({ type: 'coin', x: at.x * T + T / 2, y: at.y * T + 2, pay });
+    }
+  }
+
+  /** A family member is back home: hearts, francs, mood and the trip log. */
+  completeTrip(b: Building, to: BuildingType, tt: number, ideal: number, mode: Mode, paid: boolean, wk: number, fare: number): void {
+    const S = this.s;
+    if (wk >= 0) {
+      if (b.commute[wk]) b.commute[wk].st = 2;
+      S.stats.commutes++;
+    } else {
+      b.leis = Math.max(0, b.leis - 1);
+      // jammed roads make people stay home a little more often
+      b.wt = (5 + this.rand() * 12) * (S.mood < 60 ? 1 + (60 - S.mood) / 30 : 1);
+    }
     S.trips++;
     b.visits++;
-    b.log.unshift({ to: c.dest.t, secs: Math.round(c.tt), day: this.dayN() });
+    b.log.unshift({ to, secs: Math.round(tt), day: this.dayN(), m: mode });
     if (b.log.length > 6) b.log.length = 6;
-    const r = c.tt / Math.max(4, c.ideal * 1.15);
+    const r = tt / Math.max(4, ideal * 1.15);
     this.tripStat.n++;
     this.tripStat.r += r;
     let sat = r < 1.4 ? 1 : r > 4 ? 0 : 1 - (r - 1.4) / 2.6;
-    if (this.treesNear(b) >= 2) sat = Math.min(1, sat + 0.15);
+    if (this.treesNear(b) >= 2 || this.parksNear(b) > 0) sat = Math.min(1, sat + 0.15);
     S.mood += (sat * 100 - S.mood) * 0.07;
-    const pay = S.sandbox || !c.paid ? 0 : Math.round(3 + (4 * S.mood) / 100);
+    b.hap = Math.max(0, Math.min(100, b.hap + (sat * 100 + this.envBonus(b) - b.hap) * 0.25));
+    const pay = S.sandbox || !paid ? 0 : Math.round(3 + (4 * S.mood) / 100) + fare;
     S.money += pay;
     S.earned += pay;
     S.stats.today.trips++;
-    S.stats.today.time += c.tt;
+    S.stats.today.time += tt;
+    S.stats.today.modes[mode]++;
+    if (mode === 'walk') S.stats.walks++;
     const h = this.hour();
     if (h >= 21 || h < 6) S.stats.nightTrips++;
     this.emit({ type: 'heart', x: b.x * T + T / 2, y: b.y * T + 2, pay });
@@ -721,16 +1178,26 @@ export class Game {
     for (let n = 0; n < 3 && S.level < MAX_LEVEL && S.trips >= tripsForLevel(S.level + 1); n++) this.levelUp();
   }
 
+  /** A trip that did not happen: someone gave up (no gap at the door, a long queue). */
+  tripFailed(b: Building, wk: number): void {
+    if (wk >= 0) { if (b.commute[wk]) b.commute[wk].st = 2; } else {
+      b.leis = Math.max(0, b.leis - 1);
+      b.want = null;
+      b.wt = 12 + this.rand() * 10;
+    }
+    b.hap = Math.max(0, b.hap - 4);
+    if (this.s.mood > 30) this.s.mood -= 0.5;
+  }
+
   /** A vehicle that never found a gap at the door: the trip is postponed (or the van heads back). */
   giveUp(c: Vehicle): void {
-    if (c.ph === 'back') { c.pendT = 0; c.reqT = -1; return; } // keep waiting at the shop; it is off the road
+    if (c.ph === 'back' || c.kind === 'bus') { c.pendT = 0; c.reqT = -1; return; } // keep waiting: it is off the road
     c.dead = true;
     const b = c.home;
     if (c.kind === 'truck') { b.trucks = Math.max(0, b.trucks - 1); return; }
-    b.car = null;
-    b.want = null;
-    b.wt = 12 + this.rand() * 10;
-    if (this.s.mood > 30) this.s.mood -= 0.5;
+    if (c.ext) return;
+    this.carHome(c);
+    this.tripFailed(b, c.wk);
   }
 
   poof(c: Vehicle, at: Building): void {
@@ -738,24 +1205,30 @@ export class Game {
     const x = c.st === 'drive' ? c.x : at.x * T + T / 2, y = c.st === 'drive' ? c.y : at.y * T + T / 2;
     this.emit({ type: 'puff', x, y, color: '#ffffff' });
     const b = c.home;
-    if (c.st === 'park' && c.kind === 'car') c.dest.vis = Math.max(0, c.dest.vis - 1);
-    if (c.kind === 'truck') b.trucks = Math.max(0, b.trucks - 1);
-    else {
-      if (c.st === 'pend' && c.ph === 'out') { b.want = c.serv; b.tryT = 1.5; }
-      b.car = null;
+    if (c.kind !== 'truck') leaveDest(this, c);
+    if (c.kind === 'bus') { for (const p of c.pax) dropPax(this, p, c.tile >= 0 ? c.tile : c.route[0]); c.pax = []; }
+    else if (c.kind === 'truck') b.trucks = Math.max(0, b.trucks - 1);
+    else if (!c.ext) {
+      if (c.st === 'pend' && c.ph === 'out' && c.wk < 0) { b.want = c.serv; b.tryT = 1.5; }
+      if (c.wk >= 0 && c.ph === 'out' && c.st === 'pend' && b.commute[c.wk]) b.commute[c.wk].st = 0;
+      this.carHome(c);
+      if (c.wk < 0) b.leis = Math.max(0, b.leis - 1);
       b.wt = 4 + this.rand() * 6;
     }
     c.dead = true;
   }
 
-  private pickWant(): ServiceType | null {
+  /** What a family would like to do now: a service that is open, weighted by the time of day. */
+  pickWant(): ServiceType | null {
     const h = this.hour(), se = this.season();
-    const av = [...new Set(this.s.b.filter((b) => isShop(b.t)).map((b) => b.t as ServiceType))];
+    const av = [...new Set(this.s.b.filter((b) => isShop(b.t)).map((b) => b.t as ServiceType))].filter((t) => isOpen(t, h));
     let tot = 0;
     const w = av.map((t) => {
       let v = 0.3;
       for (const [a, b, x] of SERVICES[t].hours) if (h >= a && h < b) v = x;
       if (t === 'badi') v *= se === 1 ? 1.6 : se === 3 ? 0.15 : 0.7;
+      if (t === 'school' && se === 1 && this.dayN() % 7 === 0) v *= 0.2;
+      if (t === this.festival) v *= 3;
       tot += v;
       return v;
     });
@@ -764,22 +1237,31 @@ export class Game {
     return av[0] ?? null;
   }
 
-  private levelUp(): void {
+  levelUp(): void {
     const S = this.s;
     S.level++;
-    let t: ServiceType | undefined = LEVELS[S.level]?.add;
-    if (!t) {
-      // later levels: another branch of the service the town relies on most
-      const counts = SERVICE_TYPES.map((k) => [k, S.b.filter((b) => b.t === k).length] as const).filter(([, n]) => n > 0);
-      counts.sort((a, b) => a[1] - b[1]);
-      t = counts.length ? counts[Math.floor(this.rand() * Math.min(3, counts.length))][0] : 'bakery';
+    const def = LEVELS[S.level];
+    let t: ServiceType | undefined = def?.add;
+    let work = !!def?.work;
+    if (!def) {
+      // later levels: a workplace every third level, else another branch of the service the town relies on most
+      work = S.level % 3 === 0;
+      if (!work) {
+        const counts = SERVICE_TYPES.map((k) => [k, S.b.filter((b) => b.t === k).length] as const).filter(([, n]) => n > 0);
+        counts.sort((a, b) => a[1] - b[1]);
+        t = counts.length ? counts[Math.floor(this.rand() * Math.min(3, counts.length))][0] : 'bakery';
+      }
     }
-    const b = this.placeBuilding(t);
+    const b = t ? this.placeBuilding(t) : null;
+    const w = work ? this.placeBuilding('work') : null;
     if (!S.sandbox) { S.money += LEVEL_BONUS; S.earned += LEVEL_BONUS; }
-    if (b) for (let k = 0; k < 8; k++) this.emit({ type: 'heart', x: b.x * T + T / 2 + (this.rand() - 0.5) * 30, y: b.y * T + T / 2 + (this.rand() - 0.5) * 20, pay: 0 });
+    for (const nb of [b, w]) {
+      if (nb) for (let k = 0; k < 8; k++) this.emit({ type: 'heart', x: nb.x * T + T / 2 + (this.rand() - 0.5) * 30, y: nb.y * T + T / 2 + (this.rand() - 0.5) * 20, pay: 0 });
+    }
     this.netDirty = true;
-    const across = b ? !this.regionA()[this.I(b.x, b.y)] : false;
-    this.emit({ type: 'level', level: S.level, added: b ? t : null, across });
+    const A = this.regionA(), first = b ?? w;
+    const across = first ? !A[this.I(first.x, first.y)] : false;
+    this.emit({ type: 'level', level: S.level, added: b ? (t ?? null) : w ? 'work' : null, across, work: !!w });
     this.emit({ type: 'sfx', name: 'level' });
   }
 
@@ -794,28 +1276,10 @@ export class Game {
     const h = this.hour(), night = h < 6 || h >= 22;
     for (const b of S.b) {
       if (b.t === 'gate') { this.dispatchTrucks(b, d, night); continue; }
-      if (b.t !== 'house' || b.car) continue;
-      if (!b.want) {
-        b.wt -= d;
-        if (b.wt <= 0) {
-          if (night) { b.wt = 8 + this.rand() * 10; continue; }
-          b.want = this.pickWant();
-          b.waitUn = 0;
-          b.tryT = 0;
-          if (!b.want) b.wt = 5;
-        }
-        continue;
-      }
-      b.tryT -= d;
-      if (b.tryT <= 0) {
-        b.tryT = 1;
-        const p = planTrip(this, b, b.want);
-        if (p) { this.spawnVehicle('car', b, p.dest, b.want, p); continue; }
-      }
-      b.waitUn += d;
-      if (b.waitUn > 25 && S.mood > 30) S.mood -= d * 0.06;
-      if (b.waitUn > 90) { b.want = null; b.wt = 20; if (S.mood > 30) S.mood -= 1; }
+      if (b.t !== 'house') { if (b.queue.length) admitQueue(this, b); continue; }
+      this.houseTick(b, d, h, night);
     }
+    this.outsideTick(d, h, night);
     S.hT -= d;
     if (S.hT <= 0) {
       S.hT = Math.max(8, 22 - S.level * 2.2);
@@ -831,14 +1295,74 @@ export class Game {
     }
   }
 
+  /** Commutes and wishes of one family. */
+  private houseTick(b: Building, d: number, h: number, night: boolean): void {
+    const S = this.s;
+    for (let k = 0; k < b.commute.length; k++) {
+      const c = b.commute[k];
+      if (c.st !== 0 || h < c.dep) continue;
+      // too late now: they work from home today
+      if (h >= WORK.latest || night) { c.st = 2; continue; }
+      if (b.jobs[k] === -1 || b.out >= b.pop) continue;
+      const r = startTrip(this, b, 'work', k);
+      if (r === 'ok') c.st = 1;
+      else if (r === 'none') c.dep = h + 0.3; // try again a little later
+    }
+    if (b.leis >= (b.pop >= 5 ? 2 : 1) || b.out >= b.pop) return;
+    if (!b.want) {
+      b.wt -= d;
+      if (b.wt <= 0) {
+        if (night) { b.wt = 8 + this.rand() * 10; return; }
+        b.want = this.pickWant();
+        b.waitUn = 0;
+        b.tryT = 0;
+        if (!b.want) b.wt = 5;
+      }
+      return;
+    }
+    b.tryT -= d;
+    if (b.tryT <= 0) {
+      b.tryT = 1;
+      const r = startTrip(this, b, b.want);
+      if (r === 'ok') { b.want = null; return; }
+      if (r === 'busy') { b.want = null; b.wt = 6 + this.rand() * 8; return; }
+    }
+    b.waitUn += d;
+    if (b.waitUn > 25 && S.mood > 30) S.mood -= d * 0.06;
+    if (b.waitUn > 90) { b.want = null; b.wt = 20; b.hap = Math.max(0, b.hap - 5); if (S.mood > 30) S.mood -= 1; }
+  }
+
+  /** Commuters and visitors from outside, by road. */
+  private outsideTick(d: number, h: number, night: boolean): void {
+    const S = this.s, gate = this.gate();
+    while (this.extPlan.length && this.extPlan[0].h <= h) {
+      const e = this.extPlan.shift()!;
+      if (e.train && arriveByTrain(this, e.b, 1, 'work')) continue;
+      if (!gate || gate.door < 0 || e.b.door < 0) continue;
+      const p = plan(this, gate, e.b);
+      if (p) this.spawnVehicle('car', gate, e.b, 'work', p, 1);
+    }
+    if (night || !gate || gate.door < 0 || S.level < 2) return;
+    this.visT -= d;
+    if (this.visT > 0) return;
+    const se = this.season();
+    this.visT = (34 - Math.min(14, S.mood / 7)) * (se === 1 ? 0.6 : se === 3 ? 1.6 : 1) * (this.festival ? 0.4 : 1);
+    const spots = S.b.filter((b) => isShop(b.t) && SERVICES[b.t].tourist && b.door >= 0 && isOpen(b.t, h));
+    if (!spots.length) return;
+    const fest = spots.filter((b) => b.t === this.festival);
+    const dest = fest.length && this.rand() < 0.6 ? pick(fest, this.rand) : pick(spots, this.rand);
+    const p = plan(this, gate, dest);
+    if (p) this.spawnVehicle('car', gate, dest, dest.t as ServiceType, p, 2);
+  }
+
   private dispatchTrucks(g: Building, d: number, night: boolean): void {
     if (g.door < 0 || night) return;
     g.dispatchT -= d;
     if (g.dispatchT > 0) return;
-    const shops = this.s.b.filter((b) => isShop(b.t) && b.door >= 0);
+    const shops = this.s.b.filter((b) => sellsGoods(b.t) && b.door >= 0);
     // fleet busy: try again soon instead of skipping a whole round
-    if (shops.length && g.trucks >= 1 + Math.ceil(shops.length / 3)) { g.dispatchT = 0.5; return; }
-    g.dispatchT = Math.max(5, 24 - shops.length * 1.5);
+    if (shops.length && g.trucks >= 2 + Math.ceil(shops.length / 2)) { g.dispatchT = 0.5; return; }
+    g.dispatchT = Math.max(4, 22 - shops.length * 1.5);
     // vans already on their way count as stock, so two vans don't chase the same shop
     const inb = new Map<number, number>();
     for (const c of this.cars) {
@@ -846,7 +1370,7 @@ export class Game {
     }
     const proj = (b: Building) => b.stock + (inb.get(b.id) ?? 0) * DELIVERY_AMOUNT;
     // emptiest first; on a tie the shop that waited longest for a van (new branches too)
-    const cand = shops.filter((b) => proj(b) <= STOCK_MAX - DELIVERY_AMOUNT / 2).sort((a, b) => proj(a) - proj(b) || a.vanT - b.vanT);
+    const cand = shops.filter((b) => proj(b) <= stockMax(b) - DELIVERY_AMOUNT / 2).sort((a, b) => proj(a) - proj(b) || a.vanT - b.vanT);
     if (!cand.length) return;
     const route = planFrom(this, g);
     for (const shop of cand) {
@@ -860,6 +1384,36 @@ export class Game {
     }
   }
 
+  /**
+   * A new day: commute times for every worker, and the commuters from outside who fill
+   * the remaining jobs. `resume`: loading mid-day, so whoever is past their time stays home.
+   */
+  newDay(resume = false): void {
+    const S = this.s, h = this.hour(), r = this.rand;
+    const works = S.b.filter((b) => b.t === 'work');
+    for (const b of S.b) {
+      if (b.t === 'work') { b.noPark = 0; b.staff = 0; }
+      if (b.t !== 'house') continue;
+      b.commute = b.jobs.map(() => {
+        const dep = WORK.start[0] + r() * (WORK.start[1] - WORK.start[0]);
+        const ret = WORK.end[0] + r() * (WORK.end[1] - WORK.end[0]);
+        return { dep, ret, st: (resume && h > dep && h < 23.9 && h >= 6) || !works.length ? 2 : 0 } as const;
+      }).map((c) => ({ ...c }));
+    }
+    this.extPlan = [];
+    const regio = regioRuns(this);
+    for (const w of works) {
+      const n = Math.max(0, jobsOf(w) - this.localStaff(w));
+      const byTrain = regio && stationNear(this, w) >= 0;
+      for (let k = 0; k < n; k++) {
+        const dep = WORK.start[0] + r() * (WORK.start[1] - WORK.start[0]);
+        if (resume && dep < h) continue;
+        this.extPlan.push({ h: dep, b: w, train: byTrain && r() < 0.5 });
+      }
+    }
+    this.extPlan.sort((a, b) => a.h - b.h);
+  }
+
   private everySecond(): void {
     const S = this.s, N = S.cols * S.rows;
     for (let i = 0; i < N; i++) {
@@ -869,11 +1423,15 @@ export class Game {
     const day = this.dayN();
     if (day !== this.lastDay) {
       const td = S.stats.today;
-      const st: DayStat = { day: this.lastDay, trips: td.trips, time: td.time, deliveries: td.deliveries, mood: Math.round(S.mood) };
+      const st: DayStat = { day: this.lastDay, trips: td.trips, time: td.time, deliveries: td.deliveries, mood: Math.round(S.mood), modes: { ...td.modes }, visitors: td.visitors };
       S.stats.days.push(st);
       if (S.stats.days.length > 30) S.stats.days.shift();
-      S.stats.today = { day, trips: 0, time: 0, deliveries: 0 };
+      S.stats.today = { day, trips: 0, time: 0, deliveries: 0, modes: emptyModes(), visitors: 0 };
       this.lastDay = day;
+      this.dailyCosts();
+      this.newDay();
+      this.growHouses();
+      dayQuests(this, st);
       this.emit({ type: 'day', day });
     }
     const se = this.season();
@@ -882,21 +1440,82 @@ export class Game {
       this.emit({ type: 'season', season: se });
       this.emit({ type: 'invalidate', tiles: null });
     }
+    stepEvents(this);
+    checkQuests(this);
+    checkMission(this);
     for (const id of checkAchievements(this)) {
       this.emit({ type: 'achievement', id });
       this.emit({ type: 'sfx', name: 'achievement' });
     }
   }
 
+  /** Buses and trains cost something every day. */
+  private dailyCosts(): void {
+    const S = this.s;
+    if (S.sandbox) return;
+    let cost = 0;
+    for (const l of S.lines) cost += l.n * (l.mode === 'bus' ? 12 : 30);
+    if (!cost) return;
+    S.money -= cost;
+    this.emit({ type: 'toast', key: 'toast.upkeep', params: { n: cost }, ms: 2600 });
+  }
+
+  /** Happy families extend their homes: more residents, sometimes another worker or car. */
+  private growHouses(): void {
+    const S = this.s;
+    if (S.level < 3) return;
+    for (const b of S.b) {
+      if (b.t !== 'house' || b.lvl >= 2) continue;
+      b.grow = b.hap >= 75 ? b.grow + 1 : 0;
+      if (b.grow < 2 || this.rand() > 0.5) continue;
+      b.grow = 0;
+      b.lvl++;
+      b.pop += 1;
+      if (b.jobs.length < 3) b.jobs.push(-1);
+      if (this.rand() < 0.4) b.cars++;
+      this.assignJobs();
+      this.emit({ type: 'invalidate', tiles: [this.I(b.x, b.y)] });
+      this.emit({ type: 'toast', key: 'toast.grow', params: { name: b.n } });
+      for (let k = 0; k < 5; k++) this.emit({ type: 'puff', x: b.x * T + T / 2, y: b.y * T + T / 2, color: b.c });
+    }
+  }
+
+  /** Roadworks and snow from the active events. */
+  applyEvents(): void {
+    const S = this.s, before = [...this.closed];
+    this.closed.clear();
+    this.snow = false;
+    this.festival = null;
+    for (const e of S.events) {
+      if (e.k === 'roadwork' && S.road[e.at]) this.closed.add(e.at);
+      if (e.k === 'snow') this.snow = true;
+      if (e.k === 'festival') { const b = S.b[e.at]; if (b && isShop(b.t)) this.festival = b.t; }
+    }
+    const changed = before.filter((i) => !this.closed.has(i)).concat([...this.closed].filter((i) => !before.includes(i)));
+    if (changed.length) { this.netDirty = true; this.emit({ type: 'invalidate', tiles: changed }); }
+  }
+
   /** Today's running totals (for the statistics view). */
   todayStats(): DayStat {
     const td: TodayStat = this.s.stats.today;
-    return { day: this.dayN(), trips: td.trips, time: td.time, deliveries: td.deliveries, mood: Math.round(this.s.mood) };
+    return { day: this.dayN(), trips: td.trips, time: td.time, deliveries: td.deliveries, mood: Math.round(this.s.mood), modes: { ...td.modes }, visitors: td.visitors };
   }
 
   // ---------------------------------------------------------------- loop
-  tick(dt: number): void { step(this, dt); }
-  flush(): void { if (this.netDirty) netChanged(this); }
+  tick(dt: number): void {
+    step(this, dt);
+    stepRail(this, dt);
+    stepPax(this, dt);
+    this.economy(dt);
+  }
+  flush(): void {
+    if (!this.netDirty) return;
+    this.netV++;
+    this.walkCache.clear();
+    netChanged(this);
+    railNetChanged(this);
+    syncLines(this);
+  }
 
   /** Road network part per road tile (-1 without road): tiles with the same number are linked. */
   roadParts(): Int32Array {
@@ -927,17 +1546,24 @@ export class Game {
     for (const h of hs) if (h.door >= 0) town.add(part[this.doorT(h)]);
     const linked = (b: Building) => b.door >= 0 && (!town.size || town.has(part[this.doorT(b)]));
     const gatePart = gate && gate.door >= 0 ? part[this.doorT(gate)] : -1;
+    const works = this.works();
     return {
       houses: hs.length,
       noDoor: hs.filter((b) => b.door < 0).length,
       // houses without a road are already counted in noDoor
-      lost: hs.filter((b) => b.door >= 0 && b.want && !b.car && b.waitUn > 4).length,
+      lost: hs.filter((b) => b.door >= 0 && b.want && b.waitUn > 4).length,
       /** Shops whose driveway does not reach the town network (or that have none). */
       shopsNoDoor: shops.filter((b) => !linked(b)),
       /** Shops families can reach but delivery vans from the (connected) entrance cannot. */
-      shopsNoTruck: gatePart < 0 ? [] : shops.filter((b) => linked(b) && part[this.doorT(b)] !== gatePart),
+      shopsNoTruck: gatePart < 0 ? [] : shops.filter((b) => sellsGoods(b.t) && linked(b) && part[this.doorT(b)] !== gatePart),
       gate,
-      emptyShops: shops.filter((b) => b.door >= 0 && b.stock === 0).length,
+      emptyShops: shops.filter((b) => b.door >= 0 && sellsGoods(b.t) && b.stock === 0).length,
+      worksNoDoor: works.filter((b) => !linked(b)),
+      /** Workplaces where commuters found no parking today. */
+      noPark: works.filter((b) => b.noPark > 0),
+      /** Shops with a queue right now. */
+      queues: shops.filter((b) => b.queue.length >= 3),
+      population: hs.reduce((a, b) => a + b.pop, 0),
     };
   }
 }
@@ -949,6 +1575,8 @@ export interface NewGameOptions {
   sandbox: boolean;
   town?: string;
   portrait: boolean;
+  /** false: a map without the regional railway (tests of road traffic alone). */
+  rail?: boolean;
 }
 
 export function createGame(o: NewGameOptions): Game {
@@ -957,13 +1585,16 @@ export function createGame(o: NewGameOptions): Game {
   const r = rng(seed);
   const m = generateMap(seed, o.mapType, o.size, o.portrait);
   const N = m.cols * m.rows;
+  if (o.rail === false) { m.rail.fill(0); m.rconn.fill(0); m.portals = []; }
   const state: GameState = {
     v: SAVE_VERSION, cols: m.cols, rows: m.rows, seed, town: o.town?.trim().slice(0, 28) || pick(TOWN_NAMES, r),
     mapType: o.mapType, size: o.size, start: m.start, ter: m.ter,
     road: new Uint8Array(N), conn: new Uint8Array(N), kind: new Uint8Array(N),
-    lightA: new Uint8Array(N), lightB: new Uint8Array(N), b: [],
-    money: o.sandbox ? 0 : START_MONEY, earned: 0, trips: 0, level: 1, mood: 72, time: (DAY * 1.5) / 24,
+    lightA: new Uint8Array(N), lightB: new Uint8Array(N),
+    rail: m.rail, rconn: m.rconn, rmain: m.rail.slice(), stop: new Uint8Array(N), portals: m.portals, lines: [],
+    b: [], money: o.sandbox ? 0 : START_MONEY, earned: 0, trips: 0, level: 1, mood: 72, time: (DAY * 1.5) / 24,
     sandbox: o.sandbox, hT: 14, stats: emptyStats(), achievements: {}, tutorial: o.sandbox ? -1 : 0, freeRoads: [],
+    mission: null, quests: [], questN: 0, events: [],
   };
   const g = new Game(state, rng(seed * 31 + 5));
   if (m.gate) g.addBuilding(m.gate[0], m.gate[1], 'gate');
@@ -974,7 +1605,7 @@ export function createGame(o: NewGameOptions): Game {
     for (let x = bk.x - 3; x <= bk.x + 3; x++) {
       if (!g.inb(x, ry)) continue;
       const i = g.I(x, ry);
-      if (state.ter[i] === TER.WATER || state.ter[i] === TER.ROCK || g.bld[i] >= 0) { prev = -1; continue; }
+      if (state.ter[i] === TER.WATER || state.ter[i] === TER.ROCK || g.bld[i] >= 0 || state.rail[i]) { prev = -1; continue; }
       state.road[i] = ROAD.LOCAL;
       state.ter[i] = TER.GRASS;
       state.freeRoads.push(i);

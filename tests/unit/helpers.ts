@@ -2,8 +2,9 @@ import { KIND, ROAD, TER } from '../../src/core/constants';
 import { createGame, type Game } from '../../src/core/game';
 import type { MapSize, MapType } from '../../src/core/constants';
 
-export function sandbox(seed: number, mapType: MapType = 'river', size: MapSize = 'S'): Game {
-  return createGame({ seed, mapType, size, sandbox: true, portrait: false });
+/** A sandbox village; `rail: false` leaves out the regional railway (for tests of road traffic alone). */
+export function sandbox(seed: number, mapType: MapType = 'river', size: MapSize = 'S', rail = true): Game {
+  return createGame({ seed, mapType, size, sandbox: true, portrait: false, rail });
 }
 
 /** Lays a straight road from (x0,y0) to (x1,y1) through buildable tiles. */
@@ -79,12 +80,24 @@ export function autoConnect(g: Game, skipGate = false): void {
     const bi = g.I(b.x, b.y);
     const starts = b.t === 'gate' ? [g.nb(bi, g.gateDir(b))] : nbs(bi);
     const prev = new Map<number, number>(), q: number[] = [];
-    for (const s of starts) if (s >= 0 && ok(s)) { prev.set(s, -1); q.push(s); }
+    // tracks are crossed straight over (a level crossing), never followed
+    const railOK = (v: number, d: number) => S.ter[v] === TER.GRASS && !S.stop[v] && !S.portals.includes(v)
+      && !(S.rconn[v] & (d & 1 ? 10 : 5)) && (!S.road[v] || !(S.conn[v] & (d & 1 ? 5 : 10)));
+    for (const s of starts) if (s >= 0 && ok(s) && !S.rail[s]) { prev.set(s, -1); q.push(s); }
     let end = -1;
     for (let h = 0; h < q.length && end < 0; h++) {
       const u = q[h];
-      if (S.road[u] && S.conn[u]) { end = u; break; }
-      for (const v of nbs(u)) if (ok(v) && !prev.has(v)) { prev.set(v, u); q.push(v); }
+      if (S.road[u] && S.conn[u] && !S.rail[u]) { end = u; break; }
+      for (let d = 0; d < 4; d++) {
+        const v = g.nb(u, d);
+        if (v < 0 || !ok(v) || prev.has(v)) continue;
+        if (!S.rail[v]) { prev.set(v, u); q.push(v); continue; }
+        const w = g.nb(v, d);
+        if (!railOK(v, d) || w < 0 || !ok(w) || S.rail[w] || prev.has(w)) continue;
+        prev.set(v, u);
+        prev.set(w, v);
+        q.push(w);
+      }
     }
     if (end < 0) continue;
     const path: number[] = [];

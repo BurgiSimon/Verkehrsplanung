@@ -8,6 +8,39 @@ export interface GeneratedMap {
   start: [number, number];
   /** Town entrance on the map border: x, y and the inward direction. */
   gate: [number, number, number] | null;
+  /** The regional railway: track tiles, their connections (portals also point off the map) and the two portals. */
+  rail: Uint8Array;
+  rconn: Uint8Array;
+  portals: number[];
+}
+
+/**
+ * The regional railway: a straight line from border to border a few rows away from the village
+ * centre, on the row that needs the fewest bridges and tunnels. It never touches the town entrance.
+ */
+function railway(ter: Uint8Array, W: number, H: number, sy: number, gate: [number, number, number] | null, r: () => number) {
+  const rail = new Uint8Array(W * H), rconn = new Uint8Array(W * H);
+  let best = -1, bc = Infinity;
+  for (let y = 2; y <= H - 3; y++) {
+    const dy = Math.abs(y - sy);
+    if (dy < 3 || dy > 6) continue;
+    if (gate && (gate[1] === y || gate[1] + [-1, 0, 1, 0][gate[2]] === y)) continue;
+    let c = dy * 0.6 + r() * 2;
+    if (gate && Math.abs(gate[1] - y) === 1) c += 6;
+    for (let x = 0; x < W; x++) {
+      const t = ter[y * W + x];
+      c += t === TER.WATER ? 3 : t === TER.ROCK ? 2.5 : t === TER.TREE ? 0.3 : 0;
+    }
+    if (c < bc) { bc = c; best = y; }
+  }
+  if (best < 0) return { rail, rconn, portals: [] as number[] };
+  for (let x = 0; x < W; x++) {
+    const i = best * W + x;
+    rail[i] = 1;
+    rconn[i] = 2 | 8;
+    if (ter[i] === TER.TREE) ter[i] = TER.GRASS;
+  }
+  return { rail, rconn, portals: [best * W, best * W + W - 1] };
 }
 
 function makeNoise(r: () => number, W: number, H: number, cell: number) {
@@ -153,14 +186,23 @@ export function generateMap(seed: number, type: MapType, size: MapSize, portrait
     ter[iy * W + ix] = TER.GRASS;
   }
 
-  if (!portrait) return { cols: W, rows: H, ter, start: [sx, sy], gate };
-  const t2 = new Uint8Array(W * H);
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) t2[x * H + y] = ter[y * W + x];
+  const rw = railway(ter, W, H, sy, gate, rng(seed * 3 + 11));
+  if (!portrait) return { cols: W, rows: H, ter, start: [sx, sy], gate, ...rw };
+  const t2 = new Uint8Array(W * H), r2 = new Uint8Array(W * H), c2 = new Uint8Array(W * H);
+  const tm = (m: number) => { let o = 0; for (let d = 0; d < 4; d++) if ((m >> d) & 1) o |= 1 << TRANSPOSE_DIR[d]; return o; };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    t2[x * H + y] = ter[y * W + x];
+    r2[x * H + y] = rw.rail[y * W + x];
+    c2[x * H + y] = tm(rw.rconn[y * W + x]);
+  }
   return {
     cols: H,
     rows: W,
     ter: t2,
     start: [sy, sx],
     gate: gate ? [gate[1], gate[0], TRANSPOSE_DIR[gate[2]]] : null,
+    rail: r2,
+    rconn: c2,
+    portals: rw.portals.map((i) => (i % W) * H + Math.floor(i / W)),
   };
 }

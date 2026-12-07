@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ACHIEVEMENTS, checkAchievements } from '../../src/core/achievements';
 import { COST, DAY, KIND, ROAD, TER, type MapType } from '../../src/core/constants';
-import { Game, createGame, isShop } from '../../src/core/game';
+import { Game, createGame, isShop, sellsGoods } from '../../src/core/game';
 import { deserialize, serialize } from '../../src/core/save';
 import { autoConnect, grid, grow, sandbox } from './helpers';
 
@@ -62,7 +62,7 @@ describe('delivery vans', () => {
       let sum = 0, n = 0;
       grow(g, 2400, (sec) => {
         if (sec < 1440 || sec % 10) return;
-        sum += g.shops().filter((b) => b.door >= 0 && b.stock === 0).length;
+        sum += g.shops().filter((b) => b.door >= 0 && sellsGoods(b.t) && b.stock === 0).length;
         n++;
       });
       // before vans counted the ones already on the way, 3 to 7 shops sat empty here
@@ -75,7 +75,7 @@ describe('delivery vans', () => {
 describe('badges cannot be farmed', () => {
   it('planting trees and undoing them earns nothing', () => {
     const g = cozy(12);
-    const i = find(g, (k) => g.s.ter[k] === TER.GRASS && !g.s.road[k] && g.bld[k] < 0);
+    const i = find(g, (k) => g.s.ter[k] === TER.GRASS && !g.s.road[k] && !g.s.rail[k] && g.bld[k] < 0);
     const money = g.s.money;
     for (let k = 0; k < 25; k++) {
       g.pushUndo();
@@ -199,7 +199,7 @@ describe('statistics of the day', () => {
     const g = cozy(4711);
     g.s.time = dayStart(3) + 0.2; // day 3 has just begun, the day change was not recorded yet
     g.s.stats.days = [{ day: 1, trips: 4, time: 40, deliveries: 0, mood: 70 }];
-    g.s.stats.today = { day: 2, trips: 9, time: 90, deliveries: 1 };
+    g.s.stats.today = { day: 2, trips: 9, time: 90, deliveries: 1, modes: { car: 9, walk: 0, bus: 0, train: 0 }, visitors: 0 };
     const g2 = reload(g);
     secs(g2, 2);
     expect(g2.s.stats.days.map((d) => [d.day, d.trips])).toEqual([[1, 4], [2, 9]]);
@@ -209,7 +209,7 @@ describe('statistics of the day', () => {
 
   it('stale or made-up totals are dropped', () => {
     const g = cozy(4711);
-    g.s.stats.today = { day: 40, trips: 9, time: 90, deliveries: 1 };
+    g.s.stats.today = { day: 40, trips: 9, time: 90, deliveries: 1, modes: { car: 9, walk: 0, bus: 0, train: 0 }, visitors: 0 };
     const g2 = reload(g);
     expect(g2.todayStats().trips).toBe(0);
   });

@@ -47,7 +47,7 @@ describe('save files', () => {
       money: 321, earned: 50, trips: 14, level: 2, mood: 66, time: 500, sandbox: false, hT: 5,
     };
     const s = deserialize(v1);
-    expect(s.v).toBe(2);
+    expect(s.v).toBe(3);
     expect(s.money).toBe(321);
     expect(s.kind[7 * cols + 5]).toBe(KIND.LIGHT);
     expect(s.lightA[7 * cols + 5]).toBe(9);
@@ -61,7 +61,7 @@ describe('save files', () => {
 /** Top-left corner (x, y) of free land spanning x-1..x+5 and y-1..y+3. */
 function freeBlock(g: Game): [number, number] {
   const S = g.s;
-  const free = (x: number, y: number) => g.inb(x, y) && !S.road[g.I(x, y)] && g.bld[g.I(x, y)] < 0 && (S.ter[g.I(x, y)] === TER.GRASS || S.ter[g.I(x, y)] === TER.TREE);
+  const free = (x: number, y: number) => g.inb(x, y) && !S.road[g.I(x, y)] && !S.rail[g.I(x, y)] && g.bld[g.I(x, y)] < 0 && (S.ter[g.I(x, y)] === TER.GRASS || S.ter[g.I(x, y)] === TER.TREE);
   for (let y = 2; y < S.rows - 5; y++) for (let x = 2; x < S.cols - 7; x++) {
     let ok = true;
     for (let yy = y - 1; yy <= y + 3 && ok; yy++) for (let xx = x - 1; xx <= x + 5 && ok; xx++) ok = free(xx, yy);
@@ -99,7 +99,7 @@ describe('review regressions', () => {
   });
 
   it('a house keeps its driveway when a stray road appears beside it', () => {
-    const g = sandbox(77);
+    const g = sandbox(77, 'river', 'S', false);
     const [x, y] = freeBlock(g);
     lay(g, x, y, x + 4, y); // street with a junction at x+2
     lay(g, x + 2, y - 1, x + 2, y);
@@ -114,7 +114,7 @@ describe('review regressions', () => {
   });
 
   it('a new house picks the calmer of two streets for its driveway', () => {
-    const g = sandbox(77);
+    const g = sandbox(77, 'river', 'S', false);
     const [x, y] = freeBlock(g);
     lay(g, x, y, x + 4, y); // busy street with a crossing at x+2
     lay(g, x + 2, y - 1, x + 2, y);
@@ -136,7 +136,10 @@ describe('crafted saves', () => {
   /** A plain grass map of the given size. */
   const blank = (cols: number, rows: number): Record<string, unknown> => {
     const zero = btoa('\0'.repeat(cols * rows));
-    return { ...base(), cols, rows, start: [1, 1], ter: zero, road: zero, conn: zero, kind: zero, lightA: zero, lightB: zero, b: [] };
+    return {
+      ...base(), cols, rows, start: [1, 1], ter: zero, road: zero, conn: zero, kind: zero, lightA: zero, lightB: zero,
+      rail: zero, rconn: zero, rmain: zero, stop: zero, portals: [], lines: [], b: [],
+    };
   };
 
   it('a huge heart count cannot freeze the game', () => {
@@ -175,7 +178,7 @@ describe('crafted saves', () => {
     const s = deserialize(raw);
     expect(s.b.filter((q) => q.t === 'house').length).toBe(MAX_HOUSES.L);
     expect(s.b.filter((q) => q.t === 'gate').length).toBe(1);
-    expect(s.b.filter((q) => q.t === 'bakery').length).toBe(7);
+    expect(s.b.filter((q) => q.t === 'bakery').length).toBe(6);
   });
 
   it('cleans up colours, badges, the starter street and today\'s totals', () => {
@@ -189,7 +192,7 @@ describe('crafted saves', () => {
     expect(s.b.map((q) => q.c)).toEqual(['#d9503f', '#a0634a']);
     expect(Object.keys(s.achievements).length).toBeLessThanOrEqual(64);
     expect(s.freeRoads).toEqual(free);
-    expect(s.stats.today).toEqual({ day: 0, trips: 0, time: 1e9, deliveries: 3 });
+    expect(s.stats.today).toEqual({ day: 0, trips: 0, time: 1e9, deliveries: 3, modes: { car: 0, walk: 0, bus: 0, train: 0 }, visitors: 0 });
   });
 
   it('loads older saves without today\'s totals or a starter street list', () => {

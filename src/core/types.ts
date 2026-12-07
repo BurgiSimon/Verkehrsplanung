@@ -1,5 +1,5 @@
-import type { BuildingType, MapSize, MapType, ServiceType, VehicleKind } from './constants';
-import type { LanePath } from './geometry';
+import type { BuildingType, MapSize, MapType, Mode, Purpose, VehicleKind } from './constants';
+import type { LanePath, Pt } from './geometry';
 
 export interface TripLog {
   /** Destination building type. */
@@ -7,7 +7,23 @@ export interface TripLog {
   /** Door-to-door seconds for the round trip (excluding the stay). */
   secs: number;
   day: number;
+  /** How the trip was made (optional in older saves). */
+  m?: Mode;
 }
+
+export type { Mode };
+
+/** One worker's commute today. */
+export interface Commute {
+  /** Hour of leaving home and of heading back. */
+  dep: number;
+  ret: number;
+  /** 0 at home, 1 on the way or at work, 2 done for today (or missed). */
+  st: 0 | 1 | 2;
+}
+
+/** Someone (a car or a person) waiting at a building for their turn. */
+export type Visitor = Vehicle | Pax;
 
 export interface Building {
   id: number;
@@ -16,29 +32,56 @@ export interface Building {
   t: BuildingType;
   /** Roof colour (houses) or brand colour (shops). */
   c: string;
-  /** Family name for houses, empty otherwise. */
+  /** Family name for houses, workplace name for workplaces, empty otherwise. */
   n: string;
   /** Direction from the building to its road tile, or -1. */
   door: number;
   /** Shops: goods in stock. */
   stock: number;
-  /** Houses: completed trips. Shops: visits. Gate: deliveries dispatched. */
+  /** Houses: completed trips. Shops: visits. Gate: deliveries dispatched. Workplaces: workdays. */
   visits: number;
   /** Shops: deliveries received. */
   deliveries: number;
   log: TripLog[];
+  /** Building level: houses grow (0–2), shops and workplaces are extended (0–2). */
+  lvl: number;
+  /** Houses: residents. */
+  pop: number;
+  /** Houses: cars the family owns. */
+  cars: number;
+  /** Houses: happiness 0–100. */
+  hap: number;
+  /** Houses: one entry per worker: id of the workplace, -2 for a job outside the village, -1 for none. */
+  jobs: number[];
+  /** Houses: seconds of good mood towards the next extension. */
+  grow: number;
   // ---- runtime only (not persisted) ----
-  want: ServiceType | null;
+  want: Purpose | null;
   wt: number;
   waitUn: number;
   tryT: number;
+  /** The family car on the road or parked somewhere (the first one, for the info panel). */
   car: Vehicle | null;
+  /** Houses: cars away, members away, leisure trips under way. */
+  carsOut: number;
+  out: number;
+  leis: number;
+  commute: Commute[];
+  /** Shops and workplaces: customers inside (or cars parked at a workplace). */
   vis: number;
+  /** Waiting for a free place. */
+  queue: Visitor[];
   trucks: number;
   dispatchT: number;
   /** Shops: sim time when the last van was sent here (fair dispatch). */
   vanT: number;
+  /** Workplaces: commuters who found no parking today. */
+  noPark: number;
+  /** Workers at the workplace right now. */
+  staff: number;
 }
+
+export type ModeCount = Record<Mode, number>;
 
 export interface DayStat {
   day: number;
@@ -47,6 +90,9 @@ export interface DayStat {
   time: number;
   deliveries: number;
   mood: number;
+  /** Trips by mode (optional in older saves). */
+  modes?: ModeCount;
+  visitors?: number;
 }
 
 /** Running totals of the current day (saved, so a reload does not lose them). */
@@ -55,6 +101,8 @@ export interface TodayStat {
   trips: number;
   time: number;
   deliveries: number;
+  modes: ModeCount;
+  visitors: number;
 }
 
 export interface Stats {
@@ -68,6 +116,68 @@ export interface Stats {
   mainRoads: number;
   nightTrips: number;
   ghosts: number;
+  // 2.0
+  parks: number;
+  busRides: number;
+  trainRides: number;
+  walks: number;
+  visitors: number;
+  commutes: number;
+  tunnels: number;
+  stations: number;
+  quests: number;
+}
+
+/** A bus or train line: stops in order; without `loop` vehicles turn back at the ends. */
+export interface Line {
+  id: number;
+  mode: 'bus' | 'rail';
+  stops: number[];
+  loop: boolean;
+  /** Vehicles running on the line. */
+  n: number;
+  color: string;
+}
+
+export interface MissionState {
+  id: string;
+  /** Day the mission started. */
+  day0: number;
+  done: boolean;
+  failed: boolean;
+  stars: number;
+  /** Money spent so far (for the stars). */
+  spent: number;
+  /** Counters at the start (goals count from there). */
+  base: Record<string, number>;
+  /** Sim time at the start. */
+  t0: number;
+}
+
+export type QuestKind = 'transit' | 'walk' | 'avg' | 'park' | 'connect' | 'trips' | 'visitors' | 'noGhost';
+
+export interface Quest {
+  id: number;
+  k: QuestKind;
+  target: number;
+  prog: number;
+  reward: number;
+  /** Last day to complete it. */
+  until: number;
+  /** Building it is about (connect, park), or -1. */
+  b: number;
+  /** Counters at the start, to measure progress. */
+  base: number;
+}
+
+export type EventKind = 'roadwork' | 'snow' | 'festival';
+
+export interface GameEventState {
+  k: EventKind;
+  /** Sim time when it ends. */
+  until: number;
+  /** Roadworks: the closed tile. Festival: the building. */
+  at: number;
 }
 
 export interface GameState {
@@ -86,6 +196,16 @@ export interface GameState {
   /** Traffic light green seconds for the north–south and east–west axes. */
   lightA: Uint8Array;
   lightB: Uint8Array;
+  /** Railway: track tiles and their connections (a portal tile also points off the map). */
+  rail: Uint8Array;
+  rconn: Uint8Array;
+  /** Tiles of the regional railway (owned by the railway, cannot be removed). */
+  rmain: Uint8Array;
+  /** Bus stops and stations (see STOP). */
+  stop: Uint8Array;
+  /** Where the regional railway leaves the map (border tiles). */
+  portals: number[];
+  lines: Line[];
   b: Building[];
   money: number;
   earned: number;
@@ -102,6 +222,10 @@ export interface GameState {
   tutorial: number;
   /** Starter street tiles the town got for free: removing them gives no refund. */
   freeRoads: number[];
+  mission: MissionState | null;
+  quests: Quest[];
+  questN: number;
+  events: GameEventState[];
 }
 
 export type VehicleState = 'pend' | 'drive' | 'park';
@@ -113,13 +237,15 @@ export interface Vehicle {
   vspd: number;
   home: Building;
   dest: Building;
-  serv: ServiceType | null;
+  serv: Purpose | null;
+  /** 0 a family of the village, 1 a commuter from outside, 2 a visitor. */
+  ext: 0 | 1 | 2;
   st: VehicleState;
   ph: 'out' | 'back';
   route: number[];
   /** Entry edge on route[0] (from the building side). */
   sein: number;
-  /** Exit edge on the last route tile (into the target building). */
+  /** Exit edge on the last route tile (into the target building; buses: straight on). */
   fout: number;
   tile: number;
   ri: number;
@@ -152,14 +278,120 @@ export interface Vehicle {
   /** Park timer. */
   t: number;
   paid: boolean;
+  /** Waiting at the destination for a free place. */
+  qd: boolean;
+  /** Inside the destination (counts towards its places). */
+  in: boolean;
+  /** Commuters: index of the worker in the household, else -1. */
+  wk: number;
   color: string;
+  /** Body style (cars). */
+  style: number;
+  /** Braking (for the brake lights). */
+  brake: boolean;
   x: number;
   y: number;
   ang: number;
   dead: boolean;
+  // ---- buses ----
+  /** Line id, or -1. */
+  line: number;
+  /** Index in the line's cycle of the stop it drives to. */
+  ci: number;
+  /** Dwell timer at a stop. */
+  dwell: number;
+  /** Where to stop on the last route tile (arc length), or -1. */
+  stopS: number;
+  pax: Pax[];
 }
 
-export type SfxName = 'place' | 'erase' | 'tree' | 'trip' | 'kreisel' | 'level' | 'honk' | 'achievement' | 'delivery' | 'error' | 'click';
+export type PaxState = 'walk' | 'wait' | 'ride' | 'stay' | 'queue' | 'away' | 'inbound';
+
+/** A leg of a trip on foot or by bus/train. Walking legs go from tile to tile (-1: the building at that end). */
+export interface Leg { m: 'walk' | 'ride'; line: number; from: number; to: number }
+
+/** A person on foot or on public transport. */
+export interface Pax {
+  id: number;
+  home: Building;
+  dest: Building;
+  serv: Purpose;
+  ext: 0 | 1 | 2;
+  ph: 'out' | 'back';
+  st: PaxState;
+  mode: Mode;
+  legs: Leg[];
+  li: number;
+  pts: Pt[];
+  cum: number[];
+  s: number;
+  x: number;
+  y: number;
+  /** Waiting at or riding to these tiles; line id. */
+  stop: number;
+  to: number;
+  line: number;
+  veh: Vehicle | Train | null;
+  t: number;
+  tt: number;
+  ideal: number;
+  paid: boolean;
+  /** Inside the destination (counts towards its places); waiting there for a place. */
+  in: boolean;
+  qd: boolean;
+  /** Commuters: index of the worker in the household, else -1. */
+  wk: number;
+  /** Fares paid on the way. */
+  fare: number;
+  dead: boolean;
+  color: string;
+}
+
+/** A tile a train covers (or has reserved ahead): its movement, and the odometer reading when its head enters. */
+export interface Foot { tile: number; mv: number; at: number; len: number }
+
+export interface Train {
+  id: number;
+  /** Line id, or -1 for the regional railway. */
+  line: number;
+  /** ir: through train, regio: stops at stations on the regional railway, local: a line of the village. */
+  kind: 'ir' | 'regio' | 'local';
+  wagons: number;
+  len: number;
+  route: number[];
+  ri: number;
+  tile: number;
+  ein: number;
+  eout: number;
+  path: LanePath;
+  sein: number;
+  fout: number;
+  s: number;
+  v: number;
+  odo: number;
+  foot: Foot[];
+  /** Recent head positions: x, y, odometer (for drawing the wagons). */
+  trail: number[];
+  st: 'run' | 'dwell';
+  t: number;
+  /** Local lines: index in the cycle of the next stop. */
+  ci: number;
+  /** Station tiles to stop at on this run (regio), in order. */
+  halts: number[];
+  /** Where to stop on the last route tile, or -1 to run through. */
+  stopS: number;
+  pax: Pax[];
+  cap: number;
+  color: string;
+  wait: number;
+  ghost: number;
+  dead: boolean;
+  x: number;
+  y: number;
+  ang: number;
+}
+
+export type SfxName = 'place' | 'erase' | 'tree' | 'trip' | 'kreisel' | 'level' | 'honk' | 'achievement' | 'delivery' | 'error' | 'click' | 'horn' | 'bell' | 'bus' | 'quest';
 
 export type GameEvent =
   | { type: 'toast'; key: string; params?: Record<string, string | number>; ms?: number }
@@ -168,7 +400,10 @@ export type GameEvent =
   | { type: 'coin'; x: number; y: number; pay: number }
   | { type: 'puff'; x: number; y: number; color: string }
   | { type: 'invalidate'; tiles: number[] | null }
-  | { type: 'level'; level: number; added: ServiceType | null; across?: boolean }
+  | { type: 'level'; level: number; added: BuildingType | null; across?: boolean; work?: boolean }
   | { type: 'achievement'; id: string }
   | { type: 'season'; season: number }
-  | { type: 'day'; day: number };
+  | { type: 'day'; day: number }
+  | { type: 'quest'; q: Quest; done: boolean }
+  | { type: 'mission'; done: boolean; stars: number }
+  | { type: 'event'; k: string; at: number; start: boolean };
