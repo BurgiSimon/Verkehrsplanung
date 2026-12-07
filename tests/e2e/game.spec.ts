@@ -70,28 +70,48 @@ test('a road dragged along a track is taken back, a road across it stays', async
   test.skip(isMobile, 'mouse drag');
   const errors = await start(page);
   await page.getByRole('button', { name: 'Los geht’s' }).click();
-  // four straight, crossable track tiles in a row, with free grass on both sides of the first
+  // the tutorial card changes size as it goes: out of the way, so it never covers the tiles
+  await page.locator('#tutorial [data-t=skip]').click();
+  await expect(page.locator('#tutorial')).toBeHidden();
+  // a straight track of its own on free land (the regional line runs elsewhere on every map), with
+  // free land above and below: four inner tiles to drag along, and a crossing over the second one
   const run: { along: number[]; across: number[] } | null = await page.evaluate(() => {
-    const app = (window as any).__kg, g = app.g, S = g.s, C = S.cols, N = S.road.length;
+    const app = (window as any).__kg, g = app.g, S = g.s, C = S.cols, R = S.rows;
     const cv = document.getElementById('cv')!.getBoundingClientRect();
     const onMap = (i: number) => {
       const [x, y] = app.cam.toScreen((i % C) * 32 + 16, Math.floor(i / C) * 32 + 16);
       return document.elementFromPoint(cv.left + x, cv.top + y)?.id === 'cv';
     };
-    const crossable = (i: number, m: number) => i >= 0 && i < N && S.rail[i] && S.rconn[i] === m && !S.stop[i] && !S.road[i] && S.ter[i] === 0 && !S.portals.includes(i) && onMap(i);
-    const free = (i: number) => i >= 0 && i < N && !S.rail[i] && !S.road[i] && g.bld[i] < 0 && S.ter[i] === 0 && onMap(i);
-    for (const [m, step, side] of [[10, 1, C], [5, C, 1]] as const) {
-      for (let i = 0; i < N; i++) {
-        const along = [0, 1, 2, 3].map((k) => i + k * step);
-        if (step === 1 && Math.floor(along[3] / C) !== Math.floor(i / C)) continue;
-        if (!along.every((j) => crossable(j, m))) continue;
-        const across = [i - side, i, i + side];
-        if (free(across[0]) && free(across[2])) return { along, across };
+    const free = (x: number, y: number) => {
+      if (x < 1 || y < 1 || x >= C - 1 || y >= R - 1) return false;
+      const i = y * C + x;
+      // grass or a tree (building clears it)
+      return (S.ter[i] === 0 || S.ter[i] === 2) && !S.road[i] && !S.rail[i] && g.bld[i] < 0 && onMap(i);
+    };
+    S.money = 5000;
+    for (let y = 2; y < R - 2; y++) {
+      for (let x = 1; x + 5 < C - 1; x++) {
+        const row = [0, 1, 2, 3, 4, 5].map((k) => [x + k, y]);
+        if (!row.every(([a, b]) => free(a, b) && free(a, b - 1) && free(a, b + 1))) continue;
+        const tiles = row.map(([a, b]) => b * C + a);
+        for (const i of tiles) if (!g.placeRail(i)) return null;
+        for (let k = 1; k < tiles.length; k++) if (!g.linkRail(tiles[k - 1], tiles[k])) return null;
+        g.flush();
+        const along = tiles.slice(1, 5);
+        return { along, across: [along[1] - C, along[1], along[1] + C] };
       }
     }
     return null;
   });
   expect(run).not.toBeNull();
+  /** Every tile of a drag must be on the open map, or the mouse lands on a panel instead. */
+  const clear = (tiles: number[]) => page.evaluate((t) => {
+    const app = (window as any).__kg, C = app.g.s.cols, cv = document.getElementById('cv')!.getBoundingClientRect();
+    return t.every((i: number) => {
+      const [x, y] = app.cam.toScreen((i % C) * 32 + 16, Math.floor(i / C) * 32 + 16);
+      return document.elementFromPoint(cv.left + x, cv.top + y)?.id === 'cv';
+    });
+  }, tiles);
   const drag = async (tiles: number[]) => {
     const [x0, y0] = await tileXY(page, tiles[0]);
     await page.mouse.move(x0, y0);
@@ -103,12 +123,14 @@ test('a road dragged along a track is taken back, a road across it stays', async
     await page.mouse.up();
   };
   const money = await page.evaluate(() => (window as any).__kg.g.s.money);
+  expect(await clear(run!.along)).toBe(true);
   await drag(run!.along);
   const after = await page.evaluate((along) => {
     const S = (window as any).__kg.g.s;
     return { roads: along.filter((i: number) => S.road[i]).length, money: S.money };
   }, run!.along);
   expect(after).toEqual({ roads: 0, money });
+  expect(await clear(run!.across)).toBe(true);
   await drag(run!.across);
   const crossing = await page.evaluate((i) => { const S = (window as any).__kg.g.s; return { road: S.road[i], conn: S.conn[i], rail: S.rail[i] }; }, run!.across[1]);
   expect(crossing.road).toBeGreaterThan(0);
