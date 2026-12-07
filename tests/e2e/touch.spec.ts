@@ -28,7 +28,7 @@ async function tilePoint(page: Page, i: number): Promise<{ x: number; y: number;
 async function buildJunction(page: Page, toward: 'bottom' | 'right' | 'center', kreisel = true): Promise<number> {
   return page.evaluate(([toward, kreisel]) => {
     const g = (window as any).__kg.g, S = g.s, C = S.cols;
-    const ok = (i: number) => i >= 0 && i < S.road.length && g.bld[i] < 0 && S.ter[i] === 0 && !S.road[i];
+    const ok = (i: number) => i >= 0 && i < S.road.length && g.bld[i] < 0 && S.ter[i] === 0 && !S.road[i] && !S.rail[i];
     let best = -1, score = -Infinity;
     for (let i = 0; i < S.road.length; i++) {
       const x = i % C, y = Math.floor(i / C);
@@ -368,7 +368,7 @@ test('a tap on the map with the inspector open only closes it', async ({ page, i
   const grass = await page.evaluate(() => {
     const app = (window as any).__kg, g = app.g, S = g.s, C = S.cols, cv = document.getElementById('cv')!.getBoundingClientRect();
     for (let i = 0; i < S.road.length; i++) {
-      if (S.ter[i] !== 0 || S.road[i] || g.bld[i] >= 0) continue;
+      if (S.ter[i] !== 0 || S.road[i] || S.rail[i] || g.bld[i] >= 0) continue;
       const [x, y] = app.cam.toScreen((i % C) * 32 + 16, Math.floor(i / C) * 32 + 16);
       if (document.elementFromPoint(cv.left + x, cv.top + y)?.id === 'cv') return i;
     }
@@ -422,7 +422,7 @@ test('cars can be tapped on touch screens', async ({ page, isMobile }) => {
   await page.evaluate(() => {
     const app = (window as any).__kg, g = app.g, S = g.s, C = S.cols;
     const nbs = (i: number) => [i - C, i + 1, i + C, i - 1].filter((j) => j >= 0 && j < S.road.length && Math.abs((j % C) - (i % C)) <= 1);
-    const ok = (i: number) => g.bld[i] < 0 && S.ter[i] !== 1 && S.ter[i] !== 3;
+    const ok = (i: number) => g.bld[i] < 0 && S.ter[i] !== 1 && S.ter[i] !== 3 && !S.rail[i];
     for (const house of g.houses().filter((b: any) => b.door < 0)) {
       const prev = new Map<number, number>(), q: number[] = [];
       for (const s of nbs(house.y * C + house.x).filter(ok)) { prev.set(s, -1); q.push(s); }

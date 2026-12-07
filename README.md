@@ -1,6 +1,6 @@
 # Kreiselglück
 
-Ein gemütliches Verkehrsspiel im Browser. Du baust einem Schweizer Dorf Strassen, Kreisel, Brücken und Ampeln, damit alle entspannt zur Bäckerei, ins Café und an den See kommen. Es gibt kein Game Over: Staus drücken nur die Stimmung.
+Ein gemütliches Verkehrsspiel im Browser. Du baust einem Schweizer Dorf Strassen, Kreisel, Brücken und Ampeln, Buslinien, Gleise und Bahnhöfe, damit alle entspannt zur Arbeit, zur Bäckerei, ins Café und in die Badi kommen, mit dem Auto, zu Fuss, mit dem Bus oder mit der Bahn. Es gibt kein Game Over: Staus drücken nur die Stimmung. Wer Ziele mag, spielt Missionen mit Frist und Sternen.
 
 Inspiriert vom Verkehrsplaner-Spiel *Trafficity* (Onramp Games), mit eigener Spielidee, eigener Grafik und eigenem Regelwerk.
 
@@ -14,21 +14,25 @@ Inspiriert vom Verkehrsplaner-Spiel *Trafficity* (Onramp Games), mit eigener Spi
 | Feld entfernen | Rechtsklick (oder Werkzeug «Abriss») | Werkzeug «Abriss» |
 | Karte verschieben | Rechte/mittlere Taste ziehen, Leertaste + ziehen, Pfeiltasten/WASD | Zwei Finger |
 | Zoomen | Mausrad, `+` / `−`, `0` = ganze Karte | Zwei Finger auseinander |
-| Werkzeuge | `1` Strasse · `2` Hauptstrasse · `3` Kreisel · `4` Ampel · `5` Baum · `6` Abriss | Werkzeugleiste |
-| Infos zu Haus, Laden, Auto, Ampel | Anklicken | Antippen |
+| Werkzeuge | `1` Strasse · `2` Hauptstrasse · `3` Kreisel · `4` Ampel · `5` Baum · `6` Abriss · `7` Park · `8` Haltestelle · `9` Linie · `R` Gleis · `B` Bahnhof | Werkzeugleiste (auf schmalen Bildschirmen in Gruppen) |
+| Infos zu Haus, Laden, Auto, Bus, Zug, Ampel, Übergang | Anklicken | Antippen |
 | Pause / Verkehrsansicht / Menü | Leertaste / `V` / `Esc` | Knöpfe oben |
 | Rückgängig | `Strg+Z` (Mac: `⌘Z`) | «Rückgängig» |
 
 ### Regeln in Kürze
 
-- Häuser wünschen sich Fahrten zu Läden (Sprechblase). Eine Hin- und Rückfahrt bringt ein **Herz** und ein paar **Franken**.
-- Herzen bringen **Stufen**: Stufe 2 Kreisel und Café, Stufe 3 Brücken, Hauptstrassen und Hofladen, Stufe 4 Ampeln und Post, Stufe 5 Badi, Stufe 6 Bibliothek, danach weitere Filialen.
+- Jedes Haus ist eine **Familie** mit Personen, Autos und Arbeitsplätzen. Sie fährt zur Arbeit und wünscht sich Fahrten zu Läden (Sprechblase). Eine Hin- und Rückfahrt bringt ein **Herz** und ein paar **Franken**.
+- Herzen bringen **Stufen**: Stufe 2 Kreisel, Parks und Café, Stufe 3 Brücken, Hauptstrassen, Hofladen und ein Betrieb, Stufe 4 Ampeln, Bushaltestellen, Linien und Post, Stufe 5 Tunnel und Badi, Stufe 6 Gleise, Bahnhöfe und Bibliothek, Stufe 7 Schule, Stufe 8 ein Betrieb, Stufe 9 Arztpraxis, Stufe 10 Markt, danach weitere Filialen und Betriebe.
+- **Unterwegs:** Kurze Wege gehen die Leute zu Fuss, sonst wählen sie zwischen Auto, Bus und Bahn nach Weg, Wartezeit und Fahrzeit. Bis zur Haltestelle gehen sie höchstens fünf Felder.
+- **Läden** haben Öffnungszeiten und Platz für eine bestimmte Zahl Leute. Ist ein Laden voll, stehen sie an und geben nach einer Weile auf. Ausbauen bringt mehr Platz und Ware. **Betriebe** haben knappe Parkplätze: Pendler, die keinen finden, kehren um.
+- **Bus und Bahn:** Haltestellen stehen an geraden Strassen, Bahnhöfe an geraden Gleisen. Mit dem Werkzeug «Linie» tippt man Haltestellen oder Bahnhöfe der Reihe nach an. Fahrzeuge kosten Betrieb pro Tag, Billette bringen Geld zurück. Die Regionalbahn hält an jedem Bahnhof an ihrer Strecke. An Bahnübergängen schliessen Schranken; eine Überführung hebt die Strasse über die Gleise.
 - **Einfahrten:** Rechts rein, rechts raus; Durchgangsverkehr hat Vortritt.
 - **Kreuzungen:** An normalen Kreuzungen halten alle kurz an, und wer zuerst da ist, fährt zuerst. Im Kreisel haben Autos im Kreis Vortritt, der Verkehr fliesst ohne Halt. Ampeln haben einstellbare Grünphasen.
 - **Ware:** Läden verkaufen Ware. Lieferwagen kommen über den **Ortseingang** (blaues Ortsschild am Kartenrand). Ein leerer Laden verdient nichts.
 - **Stimmung:** Lange Fahrten und Wartezeiten drücken die Stimmung. Unter 40 % zieht niemand mehr zu. Bäume beim Haus helfen.
 - Drei Landschaften (Flusstal, Seeufer, Bergtal), drei Grössen, Startnummer für identische Landschaften, freies Bauen ohne Geldgrenze.
-- 16 Abzeichen, Statistik pro Tag, Fahrtenbuch pro Haus, Verkehrsansicht mit Stau-Heatmap.
+- **Missionen:** neun feste Karten mit Zielen, Frist und bis zu drei Sternen. Im freien Spiel gibt es **Tagesaufgaben** mit Belohnung und **Ereignisse** (Schnee, Baustelle, Fest).
+- Abzeichen, Statistik pro Tag mit Verkehrsmitteln, Fahrtenbuch pro Haus, Verkehrsansicht mit Stau-Heatmap.
 
 ## Entwicklung
 
@@ -49,7 +53,7 @@ npm run dev
 | `npm run preview` | Build lokal auf Port 4173 ausliefern |
 | `npm run build:single` | Zusätzlich `dist-single/kreiselglueck.html`: eine einzige Datei mit eingebettetem Skript, Stil und Schriften, für eingebettete Frames oder zum Öffnen per Doppelklick |
 | `npm run typecheck` | TypeScript (strict) für App, Tests und Konfiguration |
-| `npm test` | Unit-Tests (Vitest): Geometrie, Kartengenerator, Routing, Verkehr, Speicherstände |
+| `npm test` | Unit-Tests (Vitest): Geometrie, Kartengenerator, Routing, Verkehr, Bus und Bahn, Speicherstände |
 | `npm run e2e` | Baut zuerst (`build:single`) und testet dann End-to-End (Playwright) auf Desktop- und Handy-Viewport gegen `npm run preview`: Spiel, Offline-Betrieb, Einzeldatei im abgeschotteten Frame |
 | `npm run survey` | Stau-Erhebung über viele Karten (Vitest, `tests/bench`), gibt die Messwerte aus |
 | `npm run icons` | App-Icons aus `public/icons/favicon.svg` rendern |
@@ -68,14 +72,19 @@ src/
     geometry.ts    Spurpfade pro Feld (Ein-/Ausfahrkante), Kreisel-Pfade, Konflikttabelle
     mapgen.ts      Landschaften mit Fluss/See/Bergen, Startgebiet, Ortseingang
     routing.ts     Dijkstra mit Stau-Gedächtnis und Kreuzungskosten
-    traffic.ts     Fahrzeugbewegung, Kolonnenfahren, Kreuzungsfreigaben, Ampeln, Kreisel
-    game.ts        Spielzustand, Bauen, Rückgängig, Wirtschaft, Stufen, Ereignisse
-    achievements.ts, save.ts (Version 2, Validierung, Migration von Version 1, Export)
+    traffic.ts     Fahrzeugbewegung, Kolonnenfahren, Kreuzungsfreigaben, Ampeln, Kreisel, Bahnübergänge
+    people.ts      Familien, Arbeitswege, Wahl des Verkehrsmittels, Fusswege, Schlangen vor Läden
+    transit.ts     Haltestellen, Buslinien, Busse und Fahrgäste
+    rail.ts        Gleisnetz, Züge, Regionalbahn, Schranken
+    quests.ts, missions.ts  Tagesaufgaben, Ereignisse, Missionen mit Sternen
+    game.ts        Spielzustand, Bauen, Rückgängig, Wirtschaft, Stufen
+    buildings.ts, achievements.ts, save.ts (Format 3, Validierung, Migration von Format 1 und 2, Export)
   render/      Canvas-Darstellung
     camera.ts      Zoom und Verschieben; passt die Karte neben die Tafeln darüber ein (Ziele, Einführung)
     chunks.ts      Statische Welt in Kacheln (8×8 bis 1×1 Felder, je nach Zoom), mit Pixelbudget zwischengespeichert
     renderer.ts    Fahrzeuge, Tag/Nacht, Jahreszeiten, Partikel, Overlays, Auswahl
-    sprites.ts     Häuser, Läden, Ortseingang, Bäume, Berge, Strassen, Fahrzeuge
+    sprites.ts     Häuser, Läden, Betriebe, Parks, Ortseingang, Bäume, Berge, Strassen, Haltestellen, Fahrzeuge
+    railway.ts     Gleise, Bahnhöfe, Schranken, Züge
   ui/          Oberfläche: app.ts (Statusleiste, Dialoge, Infopanel, Einführung), input.ts, i18n.ts (DE/EN), icons.ts
   audio/       Web-Audio-Musik und Geräusche (synthetisiert, keine Audiodateien)
 public/        Manifest, Icons
@@ -97,6 +106,7 @@ Die Simulation läuft mit festem Zeitschritt (30 Hz) und ist unabhängig von der
 - Neues Dorf und Import fragen nach, wenn im aktuellen Dorf schon gebaut wurde, Geld ausgegeben oder eine Stufe erreicht ist, und legen es als «Vorheriges Dorf» ab (`kreiselglueck:save:prev`). Im Dialog Spielstand lässt es sich zurückholen. Ein Dorf, das man nur angeschaut hat, verdrängt kein anderes aus diesem Platz; würde ein Dorf verdrängt, nennt die Rückfrage es.
 - Abzeichen gehören zum Spieler, nicht zum Dorf (`kreiselglueck:badges`). Bestehende Spielstände geben ihre Abzeichen beim Start dazu.
 - Spielstände des Prototyps (`kreiselglueck-v1`) werden beim Laden übernommen.
+- Seit 2.0 speichert das Spiel im Format 3 (mit Gleisen, Haltestellen, Linien, Familien, Aufgaben und Missionen) unter demselben Schlüssel. Dörfer aus 1.x (Format 2) werden übernommen; ihre Familien werden beim Laden neu gebildet.
 - Menü → Spielstand: Export als Text (zum Sichern oder Gerätewechsel) und Import mit Prüfung.
 - In eingebetteten Frames mit Host-API (`window.claude.hot`) bewahrt der Host Dorf und Einstellungen auf.
 

@@ -6,7 +6,7 @@ import { BUS, COST, LINE_COLORS, OPP, REGIO_EVERY, STOP, T, TRAIN, VEHICLES, VMA
 import { PN } from './geometry';
 import type { Game } from './game';
 import { alightAll, boardBus, dropPax } from './people';
-import { mainStations, regioRuns, syncTrains } from './rail';
+import { mainStations, railPlanToStop, regioRuns, syncTrains } from './rail';
 import { planToStop } from './routing';
 import { eoutAt } from './traffic';
 import type { Line, Vehicle } from './types';
@@ -97,16 +97,28 @@ export function rideTime(L: LineInfo, a: number, b: number): number {
 // ---------------------------------------------------------------- editing
 
 /** Why a line with these stops cannot be made (an i18n key), or ''. */
-export function lineProblem(g: Game, mode: 'bus' | 'rail', stops: number[]): string {
+export function lineProblem(g: Game, mode: 'bus' | 'rail', stops: number[], loop = false): string {
   const kind = mode === 'bus' ? STOP.BUS : STOP.STATION;
   if (stops.length < 2 || new Set(stops).size < 2) return 'toast.lineShort';
   if (stops.some((i) => g.s.stop[i] !== kind)) return 'toast.lineStops';
+  const cyc = lineCycle({ stops, loop: loop && stops.length >= 3 });
+  for (let k = 0; k < cyc.length; k++) if (!linked(g, mode, cyc[k], cyc[(k + 1) % cyc.length])) return 'toast.lineGap';
   return '';
+}
+
+/** Can a vehicle of the line get from stop a to stop b? */
+export function linked(g: Game, mode: 'bus' | 'rail', a: number, b: number): boolean {
+  const m = mode === 'bus' ? g.s.conn[a] : g.s.rconn[a];
+  for (let e = 0; e < 4; e++) {
+    if (!((m >> e) & 1)) continue;
+    if (mode === 'bus' ? planToStop(g, a, e, b) : railPlanToStop(g, a, e, b)) return true;
+  }
+  return false;
 }
 
 export function createLine(g: Game, mode: 'bus' | 'rail', stops: number[], loop: boolean): Line | null {
   const S = g.s;
-  const why = lineProblem(g, mode, stops);
+  const why = lineProblem(g, mode, stops, loop);
   if (why) { g.toast(why); return null; }
   if (!g.payOther(mode === 'bus' ? COST.bus : COST.train)) return null;
   const id = S.lines.reduce((m, l) => Math.max(m, l.id), 0) + 1;

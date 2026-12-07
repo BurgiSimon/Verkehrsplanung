@@ -33,7 +33,7 @@ test.describe('German', () => {
     await page.evaluate(() => { (window as any).__kg.g.s.trips = 1; });
     let txt = await goalsText(page);
     expect(txt).toContain('Insgesamt 1 Herz ·');
-    expect(txt).toMatch(/· \d+ Familien/);
+    expect(txt).toMatch(/· \d+ Personen im Dorf/);
     await page.evaluate(() => {
       const g = (window as any).__kg.g, real = g.status.bind(g);
       g.status = () => ({ ...real(), shopsNoDoor: [{ t: 'bakery' }, { t: 'bakery' }, { t: 'cafe' }] });
@@ -77,7 +77,7 @@ test.describe('German', () => {
     expect(txt).not.toContain('Stufe: Kreisel');
     const tip = await page.evaluate(() => {
       const a = (window as any).__kg, S = a.g.s;
-      const i = S.ter.findIndex((v: number, k: number) => v === 0 && !S.road[k] && a.g.bld[k] < 0);
+      const i = S.ter.findIndex((v: number, k: number) => v === 0 && !S.road[k] && !S.rail[k] && a.g.bld[k] < 0);
       a.tool = 'road';
       return a.tipFor(i, null, null);
     });

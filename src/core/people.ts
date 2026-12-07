@@ -137,7 +137,8 @@ export function planTransit(g: Game, from: Building, dests: Building[]): Transit
           if (dc < 0 || dc > WALK.toStop) continue;
           const ride = rideTime(L, a, c);
           if (!Number.isFinite(ride)) continue;
-          const est = ((da + dc) * T) / WALK.speed + L.headway / 2 + ride + 2;
+          // people check the timetable, so the wait is shorter than half the headway
+          const est = ((da + dc) * T) / WALK.speed + L.headway / 3 + ride + 2;
           if (!best || est < best.est) {
             best = {
               est, dest: b, mode: L.mode,
@@ -192,7 +193,7 @@ export function startTrip(g: Game, b: Building, purpose: Purpose, wk = -1): 'ok'
   const S = g.s;
   if (b.door < 0) return 'none';
   const carFree = b.carsOut < b.cars;
-  const eco = hash(b.id * 13 + (S.seed % 977), 9) < 0.2;
+  const eco = hash(b.id * 13 + (S.seed % 977), 9) < 0.25;
   if (purpose === 'work' && b.jobs[wk] === -2) return commuteOut(g, b, wk, carFree);
   const all = purpose === 'work'
     ? [S.b[b.jobs[wk]]].filter((x): x is Building => !!x && x.door >= 0)
@@ -205,7 +206,8 @@ export function startTrip(g: Game, b: Building, purpose: Purpose, wk = -1): 'ok'
   let wb: Building | null = null, wd = 99;
   for (const d of dests) { const k = bDist(g, D, d); if (k >= 0 && k < wd) { wd = k; wb = d; } }
   const car = carFree ? planTripTo(g, b, dests) : null;
-  const tCar = car ? (car.cost * T) / VMAX + 2 : Infinity;
+  // the car also has to be fetched and parked
+  const tCar = car ? (car.cost * T) / VMAX + 6 : Infinity;
   const tr = planTransit(g, b, dests);
   const tWalk = wb ? (wd * T) / WALK.speed + 1 : Infinity;
   const r = g.rand();
@@ -215,7 +217,9 @@ export function startTrip(g: Game, b: Building, purpose: Purpose, wk = -1): 'ok'
     goPax(g, b, wb, purpose, 'walk', [{ m: 'walk', line: -1, from: -1, to: -1 }], tWalk, wk);
     return 'ok';
   }
-  if (tr && (!car || (tr.est < tCar * (eco ? 3 : 1.6) && g.rand() < (eco ? 0.9 : 0.55)))) {
+  // bus and train are slower door to door; how much slower people accept depends on the family
+  const slack = eco ? 5 : purpose === 'work' ? 3.5 : 3;
+  if (tr && (!car || (tr.est < tCar * slack && g.rand() < (eco ? 0.95 : 0.6)))) {
     goPax(g, b, tr.dest, purpose, tr.mode, tr.legs, tr.est, wk);
     return 'ok';
   }

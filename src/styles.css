@@ -87,6 +87,11 @@ button.chip::before{content:'';position:absolute;inset:-2px 0}
 #inspector ol{margin:6px 0 0;padding:0;list-style:none;display:grid;gap:4px}
 #inspector ol li{display:flex;justify-content:space-between;gap:8px;padding:6px 10px;border-radius:9px;background:var(--chip);font-variant-numeric:tabular-nums}
 #inspector h3{font:600 15px/1.2 Fredoka,Nunito,sans-serif;margin:14px 0 4px}
+#inspector ul.facts{list-style:none;margin:6px 0;padding:0;display:grid;gap:3px;font-size:14px}
+#inspector ul.facts li{display:flex;justify-content:space-between;gap:10px}
+#inspector ul.facts li span{color:var(--soft);flex:none}
+#inspector ul.facts li b{text-align:right;min-width:0;overflow-wrap:anywhere}
+#inspector ol li{padding:4px 10px}
 #inspector canvas.ico{width:44px;height:44px;flex:none}
 .stepper{display:flex;align-items:center;gap:8px}
 .stepper button{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--chip);font:700 20px/1 Fredoka,Nunito,sans-serif}
@@ -129,6 +134,54 @@ nav#tools{background:var(--panel);border-top:1px solid var(--line);overflow-x:au
 .tool.on.poor small{color:#fff}
 .tool:disabled{opacity:.45;cursor:default}
 .gap{width:10px;flex:none}
+/* tool groups: a thin divider on wide screens; narrow screens show one group at a time behind the group button */
+.sep{width:1px;flex:none;align-self:stretch;margin:6px 2px;background:var(--line)}
+.tool.grp{display:none}
+.tool.grp small{color:var(--soft)}
+/* lines panel */
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.lchip{display:inline-flex;align-items:center;min-height:26px;padding:2px 10px;border-radius:13px;background:var(--c);color:#fff;font:600 13px/1.1 Fredoka,Nunito,sans-serif}
+.draft{padding:10px 12px;border-radius:12px;background:var(--chip);border:2px dashed var(--line);display:grid;gap:8px;margin:6px 0 10px}
+.draft p{margin:0}
+.lrow{display:grid;grid-template-columns:14px minmax(0,1fr);gap:6px 10px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.lrow .dot{width:14px;height:14px;border-radius:50%;align-self:start;margin-top:3px}
+.lname{display:grid;gap:2px}
+.lname .small{color:var(--soft);font-size:13px}
+.lrow .stepper,.lrow .lbtns{grid-column:2}
+.lbtns{display:flex;flex-wrap:wrap;gap:6px}
+.lbtns .btn{min-height:44px;font-size:14px;padding:0 12px}
+.stepper button[aria-disabled=true]{opacity:.45;cursor:default}
+i.mi{display:inline-grid;vertical-align:-4px;margin-right:4px}
+i.mi svg{width:18px;height:18px}
+/* goals: mission progress, quests, events */
+#g-body .mission{margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--chip)}
+#g-body .mission p{margin:0;color:var(--ink)}
+#g-body .mission p.small{margin-top:6px;color:var(--soft);font-size:13px}
+#g-body ul.goals{margin:6px 0 0;gap:4px}
+#g-body li.goal{display:flex;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
+#g-body li.goal.done{color:var(--soft);text-decoration:line-through}
+#g-body li.goal.done::before{background:var(--leaf)}
+#g-body li.quest::before{background:var(--warn);border-radius:2px}
+#g-body li.event::before{background:var(--lake)}
+#g-body .rw{display:block;color:var(--soft);font-size:13px}
+.split{display:flex;height:16px;border-radius:8px;overflow:hidden;gap:2px;background:var(--line)}
+.split i{display:block;min-width:4px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;color:var(--soft)}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend i{width:10px;height:10px;border-radius:3px}
+.legend svg{width:18px;height:18px}
+.missions{display:grid;gap:8px}
+.mcard{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border-radius:14px;background:var(--chip);border:1px solid var(--line)}
+.mcard>div{display:grid;gap:3px;min-width:0}
+.mcard b{font:600 16px/1.2 Fredoka,Nunito,sans-serif}
+.mcard .small{color:var(--soft)}
+.mcard .btn{flex:none}
+.stars{display:flex;gap:4px;margin:0}
+.stars span{display:inline-grid;color:var(--line)}
+.stars span.on{color:#e9b81f}
+.stars svg{width:36px;height:36px}
+.stars.sm{display:inline-flex;margin-left:8px;vertical-align:-3px}
+.stars.sm svg{width:16px;height:16px}
 dialog,dialog textarea{touch-action:pan-y}
 dialog{border:1px solid var(--line);border-radius:20px;background:var(--panel);color:var(--ink);padding:0;width:min(560px,calc(100% - 24px));max-height:calc(100% - 24px);box-shadow:0 20px 60px rgba(10,30,15,.35);scroll-padding-top:calc(var(--dh,76px) + 12px)}
 dialog::backdrop{background:rgba(14,26,16,.42)}
@@ -233,12 +286,32 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
 @media(min-width:1241px){.town{max-width:clamp(10ch,100vw - 1140px,28ch)}}
 @media(max-width:860px){.stats{order:3;flex-basis:100%;justify-content:flex-start}.ctrl{order:2}}
 /* small tablets and half-width windows: the chips stay on one row and the tools share the width */
-@media(min-width:601px) and (max-width:700px) and (min-height:501px){
+@media(min-width:601px) and (max-width:760px) and (min-height:501px){
   .wide{display:none}
   .row{width:100%;justify-content:center}
   .tool{flex:1 1 0;min-width:0;max-width:96px;padding:4px 2px}
   .tool>span{display:none}
   .tool>span.s{display:block}
+}
+/* tablets and small laptops: all eleven tools in one row, with short names */
+@media(min-width:761px) and (max-width:1320px){
+  .row{width:100%;justify-content:center;gap:5px}
+  .tool{flex:1 1 0;min-width:0;max-width:96px;padding:4px 2px}
+  .tool>span{display:none}
+  .tool>span.s{display:block;font:600 14px/1.1 Fredoka,Nunito,sans-serif}
+  .tool small{font-size:12px}
+  .sep{margin:6px 0}
+  /* the short price (the long form stays for screen readers) */
+  .tool small .lg:not(.sh){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .tool small .sh:not(.lg){display:inline}
+}
+/* narrow screens: one group of tools at a time, the group button switches */
+@media(max-width:760px),(max-height:500px) and (orientation:landscape){
+  .sep{display:none}
+  .tool.grp{display:grid}
+  #tools[data-g=roads] .tool[data-group]:not([data-group=roads]),
+  #tools[data-g=green] .tool[data-group]:not([data-group=green]),
+  #tools[data-g=transit] .tool[data-group]:not([data-group=transit]){display:none}
 }
 /* tablets and half-width windows: toasts keep clear of the goals summary and an open inspector */
 @media(min-width:601px) and (min-height:501px){
@@ -268,7 +341,7 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   .money-big #i-coin{display:none}
   .ctrl{gap:2px}
   .ctrl .ib{width:44px;height:44px}
-  nav#tools{padding:6px max(6px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(6px,env(safe-area-inset-left))}
+  nav#tools{padding:6px max(4px,env(safe-area-inset-right)) calc(6px + env(safe-area-inset-bottom)) max(4px,env(safe-area-inset-left))}
   .row{width:100%;gap:0;justify-content:center}
   .gap{display:none}
   /* each tool is a full 44 px+ touch slot; the clear side borders draw the gap between them */
@@ -319,9 +392,10 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   .ctrl .ib{width:44px;height:44px}
   nav#tools{padding:4px max(8px,env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
   .row{gap:4px}
-  .tool{height:50px;min-width:0;padding:2px 8px;gap:1px}
+  .tool{height:50px;min-width:56px;padding:2px 8px;gap:1px}
   .tool svg{width:18px;height:18px}
-  .tool>span{font-size:12px}
+  .tool>span{display:none}
+  .tool>span.s{display:block;font-size:12px}
   .tool small{font-size:10px}
   /* the long form stays for screen readers */
   .tool small .lg:not(.sh){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

@@ -1,5 +1,6 @@
-import { COST, KIND, ROAD, T, TER, type Tool } from '../core/constants';
-import type { Vehicle } from '../core/types';
+import { COST, KIND, ROAD, STOP, T, TER, type Tool } from '../core/constants';
+import type { Train, Vehicle } from '../core/types';
+import { wagonPoses } from '../core/rail';
 import type { App } from './app';
 import { money, tt } from './i18n';
 
@@ -7,13 +8,24 @@ interface Ptr { x: number; y: number; sx: number; sy: number; type: string }
 
 interface EditDrag {
   tool: Tool; last: number; before: number; money: number; t0: number; moved: boolean; inspectTile: number; car: Vehicle | null; pushed: boolean;
+  /** A click on a train inspects it on release. */
+  train: Train | null;
   /** Touch tap while the inspector is open: build here only once the finger really drags. */
   deferred: number;
   /** The tile the gesture started on. */
   start: number;
   /** The town could not pay for clearing a tree on the way. */
   short: boolean;
+  /** Tracks this gesture laid a street onto: dropped again if no street runs across them. */
+  cross: number[];
 }
+
+/** Keyboard shortcut of each tool. */
+export const TOOL_KEYS: Record<Tool, string> = {
+  road: '1', main: '2', kreisel: '3', ampel: '4', tree: '5', erase: '6', park: '7', stop: '8', line: '9', rail: 'r', station: 'b',
+};
+/** Tools that build on one tile per click (dragging does not repeat them). */
+const SINGLE: Tool[] = ['kreisel', 'ampel', 'stop', 'station', 'line'];
 
 const PAN_KEYS: Record<string, [number, number]> = {
   ArrowLeft: [1, 0], ArrowRight: [-1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1],
@@ -91,13 +103,40 @@ export class Input {
   private pickCar(x: number, y: number, i: number, tool: Tool, touch: boolean): Vehicle | null {
     const g = this.app.g, S = g.s;
     if (i < 0 || !S.road[i]) return null;
-    const idle = tool === 'tree'
-      || ((tool === 'road' || tool === 'main') && g.roadPrice(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL) === 0)
-      || ((tool === 'kreisel' || tool === 'ampel') && g.deg(i) < 3);
-    if (!idle) return null;
+    if (!this.idle(i, tool)) return null;
     // fingers are less exact than a mouse, but junction tiles stay easy to inspect
     const r = touch && S.kind[i] === KIND.PLAIN ? Math.max(9, Math.min(24, 18 / this.app.cam.s)) : 9;
     return this.carAt(x, y, r);
+  }
+
+  /** Would the tool build nothing on tile i (so a click there may inspect a vehicle instead)? */
+  private idle(i: number, tool: Tool): boolean {
+    const g = this.app.g, S = g.s;
+    switch (tool) {
+      case 'tree': case 'park': case 'line': return true;
+      case 'road': case 'main': return g.roadPrice(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL) === 0;
+      case 'kreisel': case 'ampel': return g.deg(i) < 3;
+      case 'rail': return g.railPrice(i) === 0;
+      case 'stop': return S.stop[i] === STOP.BUS || !!g.stopProblem(i);
+      case 'station': return S.stop[i] === STOP.STATION || !!g.stationProblem(i);
+      default: return false;
+    }
+  }
+
+  /** A train under the pointer, where the tool would build nothing. */
+  private pickTrain(x: number, y: number, i: number, tool: Tool, touch: boolean): Train | null {
+    const g = this.app.g;
+    if (i < 0 || !g.trains.length || !this.idle(i, tool) || tool === 'erase') return null;
+    const [wx, wy] = this.app.cam.toWorld(x, y), r = touch ? Math.max(10, 18 / this.app.cam.s) : 10;
+    let best: Train | null = null, bd = r;
+    for (const tr of g.trains) {
+      if (tr.dead) continue;
+      for (const [px, py] of wagonPoses(tr)) {
+        const d = Math.hypot(px - wx, py - wy);
+        if (d < bd) { bd = d; best = tr; }
+      }
+    }
+    return best;
   }
 
   /** A finger on a panel over the map: remember it, or make it part of a two-finger gesture on the map. */
@@ -139,16 +178,19 @@ export class Input {
     if (e.button === 2) { this.mode = 'rclick'; return; }
     if (e.button !== 0) return;
     const i = this.tileAt(x, y), g = app.g, tool = app.tool, touch = e.pointerType !== 'mouse';
-    const car = this.pickCar(x, y, i, tool, touch);
+    const car = this.pickCar(x, y, i, tool, touch), train = car ? null : this.pickTrain(x, y, i, tool, touch);
     this.mode = 'edit';
-    const d: EditDrag = { tool, last: -1, before: g.editN, money: g.s.money, t0: performance.now(), moved: false, inspectTile: -1, car, pushed: false, deferred: -1, start: i, short: false };
+    const d: EditDrag = { tool, last: -1, before: g.editN, money: g.s.money, t0: performance.now(), moved: false, inspectTile: -1, car, train, pushed: false, deferred: -1, start: i, short: false, cross: [] };
     this.drag = d;
     if (i < 0) return;
     if (!g.unlocked(tool)) { app.setTool(tool); this.mode = 'none'; this.drag = null; return; }
-    const bi = g.bld[i];
-    if (car && tool !== 'erase') return; // a click on a car inspects it on release
+    const bi = g.bld[i], S = g.s;
+    if ((car || train) && tool !== 'erase') return; // a click on a vehicle inspects it on release
     if (bi >= 0 && tool !== 'erase') { d.inspectTile = i; return; }
-    if ((tool === 'kreisel' && g.s.kind[i] === KIND.ROUNDABOUT) || (tool === 'ampel' && g.s.kind[i] === KIND.LIGHT)) { d.inspectTile = i; return; }
+    if ((tool === 'kreisel' && S.kind[i] === KIND.ROUNDABOUT) || (tool === 'ampel' && S.kind[i] === KIND.LIGHT)) { d.inspectTile = i; return; }
+    if ((tool === 'stop' && S.stop[i] === STOP.BUS) || (tool === 'station' && S.stop[i] === STOP.STATION)) { d.inspectTile = i; return; }
+    // the line tool only taps stops; a drag moves the map
+    if (tool === 'line') return;
     // on touch the inspector is a big sheet: a tap on the map just closes it, only a drag builds
     if (touch && app.inspectorOpen()) { d.deferred = i; return; }
     this.build(d, i);
@@ -157,13 +199,20 @@ export class Input {
   /** The first building step of a gesture, on tile i. */
   private build(d: EditDrag, i: number): void {
     const app = this.app, g = app.g, tool = d.tool;
+    if (tool === 'line') return;
     if (tool === 'kreisel') { this.ensureUndo(d); g.toggleKreisel(i); }
     else if (tool === 'ampel') {
       this.ensureUndo(d);
       if (g.placeLight(i) === 'ok') app.inspect({ kind: 'tile', i });
+    } else if (tool === 'stop' || tool === 'station') {
+      this.ensureUndo(d);
+      if (g.placeStop(i, tool === 'stop' ? STOP.BUS : STOP.STATION) === 'ok') app.inspect({ kind: 'tile', i });
+    } else if (tool === 'rail') {
+      this.ensureUndo(d);
+      if (g.placeRail(i)) d.last = i;
     } else if (tool === 'road' || tool === 'main') {
       this.ensureUndo(d);
-      if (g.placeRoad(i, tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) d.last = i;
+      if (this.placeRoad(d, i)) d.last = i;
     } else {
       this.ensureUndo(d);
       this.apply(d, i);
@@ -203,6 +252,7 @@ export class Input {
       const tree = S.ter[i] === TER.TREE && !S.road[i] && g.bld[i] < 0;
       if (!g.erase(i) && tree) d.short = true;
     } else if (d.tool === 'tree') g.plant(i);
+    else if (d.tool === 'park') g.plantPark(i);
   }
 
   private move(e: PointerEvent): void {
@@ -215,11 +265,17 @@ export class Input {
       if (this.mode === 'pan') { app.cam.pan(dx, dy); this.cameraMoved = true; }
       else if (this.mode === 'rclick' && Math.hypot(x - p.sx, y - p.sy) > 6) { this.mode = 'pan'; this.cv.classList.add('pan'); }
       else if (this.mode === 'pinch') { this.updatePinch(); return; }
+      else if (this.mode === 'edit' && this.drag?.tool === 'line' && !this.drag.car && !this.drag.train) {
+        // the line tool builds nothing: dragging pans the map
+        if (Math.hypot(x - p.sx, y - p.sy) > 6) this.drag.moved = true;
+        if (this.drag.moved) { app.cam.pan(dx, dy); this.cameraMoved = true; app.r.hover = null; return; }
+      }
     }
     const i = this.tileAt(x, y);
     const mouse = e.pointerType === 'mouse';
     // the same rule as a click: a car shows only where the tool would build nothing
     const car = mouse && this.mode === 'none' ? this.pickCar(x, y, i, app.tool, false) : null;
+
     app.r.hoverCar = car;
     app.r.hover = (mouse || this.mode === 'edit') && i >= 0 && !app.dialogOpen ? { tile: i, tool: app.tool, ok: this.valid(i) } : null;
     if (this.mode === 'edit' && this.drag && p) {
@@ -236,20 +292,22 @@ export class Input {
       if (!d.moved) return;
       const s = d.deferred;
       d.deferred = -1;
-      if (d.tool !== 'kreisel' && d.tool !== 'ampel') this.build(d, s);
+      if (!SINGLE.includes(d.tool)) this.build(d, s);
     }
-    if (i < 0 || i === d.last || d.tool === 'kreisel' || d.tool === 'ampel') return;
-    if (d.inspectTile >= 0 || d.car) {
+    if (i < 0 || i === d.last || SINGLE.includes(d.tool)) return;
+    if (d.inspectTile >= 0 || d.car || d.train) {
       if (!d.moved) return;
       // started on a building or car but kept dragging: build from the start on, so the first
       // step links back to it (nothing is built on a building tile itself)
       d.inspectTile = -1;
       d.car = null;
+      d.train = null;
       if (d.start >= 0 && d.start !== i) this.build(d, d.start);
     }
     this.ensureUndo(d);
     if (d.last < 0) {
-      if (d.tool === 'road' || d.tool === 'main') { if (g.placeRoad(i, d.tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) d.last = i; }
+      if (d.tool === 'road' || d.tool === 'main') { if (this.placeRoad(d, i)) d.last = i; }
+      else if (d.tool === 'rail') { if (g.placeRail(i)) d.last = i; }
       else { this.apply(d, i); d.last = i; }
       return;
     }
@@ -260,12 +318,30 @@ export class Input {
       const v = g.nb(u, dir);
       if (v < 0) break;
       if (d.tool === 'road' || d.tool === 'main') {
-        if (!g.placeRoad(v, d.tool === 'main' ? ROAD.MAIN : ROAD.LOCAL)) break;
+        if (!this.placeRoad(d, v)) break;
         g.link(u, v);
+      } else if (d.tool === 'rail') {
+        if (!g.placeRail(v)) break;
+        g.linkRail(u, v);
       } else this.apply(d, v);
       u = v;
     }
     d.last = u;
+  }
+
+  private placeRoad(d: EditDrag, i: number): boolean {
+    const S = this.app.g.s, fresh = S.rail[i] > 0 && !S.road[i];
+    const ok = this.app.g.placeRoad(i, d.tool === 'main' ? ROAD.MAIN : ROAD.LOCAL);
+    if (ok && fresh) d.cross.push(i);
+    return ok;
+  }
+
+  /** A drag along a track leaves street pieces on it that cross nothing: take them back. */
+  private dropStubs(d: EditDrag): void {
+    const g = this.app.g;
+    let n = 0;
+    for (const i of d.cross) if (g.s.road[i] && !g.s.conn[i]) { g.removeRoad(i); n++; }
+    if (n) g.toast('toast.crossing');
   }
 
   private up(e: PointerEvent, cancel = false): void {
@@ -290,13 +366,16 @@ export class Input {
     if (this.mode === 'edit' && this.drag) {
       const d = this.drag;
       const clicked = !d.moved && !cancel;
+      if (d.moved) this.dropStubs(d);
       if (clicked && d.car && !d.car.dead) app.inspect({ kind: 'car', car: d.car });
+      else if (clicked && d.train && !d.train.dead) app.inspect({ kind: 'train', tr: d.train });
       else if (clicked && d.inspectTile >= 0) {
         const bi = g.bld[d.inspectTile];
         app.inspect(bi >= 0 ? { kind: 'building', id: bi } : { kind: 'tile', i: d.inspectTile });
-      } else if (clicked && p) {
+      } else if (clicked && d.tool === 'line' && d.start >= 0) app.lineTap(d.start); else if (clicked && p) {
         const i = this.tileAt(p.x, p.y);
-        if (i >= 0 && g.s.kind[i] !== KIND.PLAIN && g.editN === d.before && (app.tool === 'road' || app.tool === 'main' || app.tool === 'tree')) {
+        const S = g.s, special = i >= 0 && (S.kind[i] !== KIND.PLAIN || S.stop[i] > 0 || (S.road[i] > 0 && S.rail[i] > 0));
+        if (special && g.editN === d.before && d.tool !== 'erase') {
           app.inspect({ kind: 'tile', i });
         } else if (app.inspectorOpen() && g.editN === d.before) app.closeInspector();
       }
@@ -349,8 +428,14 @@ export class Input {
       case 'road': return g.roadPrice(i, ROAD.LOCAL) >= 0 && app.affordable(i);
       case 'main': return g.roadPrice(i, ROAD.MAIN) >= 0 && app.affordable(i);
       case 'kreisel': case 'ampel': return S.road[i] > 0 && g.deg(i) >= 3 && app.affordable(i);
-      case 'tree': return S.ter[i] === TER.GRASS && !S.road[i] && g.bld[i] < 0 && app.affordable(i);
-      case 'erase': return S.road[i] > 0 || (S.ter[i] === TER.TREE && g.bld[i] < 0 && app.affordable(i));
+      case 'tree': return S.ter[i] === TER.GRASS && !S.road[i] && !S.rail[i] && g.bld[i] < 0 && app.affordable(i);
+      case 'park': return (S.ter[i] === TER.GRASS || S.ter[i] === TER.TREE) && !S.road[i] && !S.rail[i] && g.bld[i] < 0 && app.affordable(i);
+      case 'rail': return g.railPrice(i) >= 0 && app.affordable(i);
+      case 'stop': return S.stop[i] === STOP.BUS || (!g.stopProblem(i) && app.affordable(i));
+      case 'station': return S.stop[i] === STOP.STATION || (!g.stationProblem(i) && app.affordable(i));
+      case 'line': return S.stop[i] > 0;
+      case 'erase': return S.road[i] > 0 || S.stop[i] > 0 || S.ter[i] === TER.PARK || (S.rail[i] > 0 && !S.rmain[i])
+        || (S.ter[i] === TER.TREE && g.bld[i] < 0 && app.affordable(i));
     }
     return true;
   }
@@ -408,9 +493,8 @@ export class Input {
       if (!this.spaceDown) { this.spaceDown = true; this.spaceUsed = false; }
       return;
     }
-    const tools: Tool[] = ['road', 'main', 'kreisel', 'ampel', 'tree', 'erase'];
-    const n = '123456'.indexOf(k);
-    if (n >= 0) { app.setTool(tools[n]); return; }
+    const tool = (Object.keys(TOOL_KEYS) as Tool[]).find((q) => TOOL_KEYS[q] === k.toLowerCase());
+    if (tool) { app.setTool(tool); return; }
     if (k === 'v' || k === 'V') { app.toggleHeat(); return; }
     if (k === '+' || k === '=') { app.zoomCenter(1.25); return; }
     if (k === '-' || k === '_') { app.zoomCenter(0.8); return; }

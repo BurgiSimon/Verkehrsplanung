@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.0.0
+
+Aus dem Prototyp wird das Spiel: Busse und Bahn, Leute mit eigenem Tagesablauf, Missionen und Tagesaufgaben, und eine neue Grafik.
+
+### Leute
+- Häuser sind Familien mit mehreren Personen, Autos und Arbeitsplätzen. Wer Arbeit hat, fährt morgens zur Arbeit und abends zurück; dafür kommen mit den Stufen Betriebe ins Dorf. Ihre Parkplätze sind knapp: Ist der Platz voll, kehren Pendler um, darum lohnen sich dort Bus und Bahn.
+- Jede Fahrt wird zu Fuss, mit Bus oder Bahn oder mit dem Auto gemacht. Die Leute wählen nach Weg, Wartezeit und Fahrzeit: Kurze Wege gehen sie zu Fuss, und wer kein Auto hat, geht weiter zu Fuss oder nimmt den Bus.
+- Läden haben Öffnungszeiten, Stosszeiten und Platz für eine bestimmte Zahl Kundinnen und Kunden. Ist ein Laden voll, stellen sich die Leute an; nach 22 Sekunden geben sie auf und gehen enttäuscht nach Hause. Läden lassen sich zweimal ausbauen, für mehr Platz und mehr Ware.
+- Neu im Dorf: Schule (Stufe 7), Arztpraxis (Stufe 9) und Markt (Stufe 10). Ausflügler kommen über den Ortseingang ins Café, in den Hofladen und in die Badi.
+- Das Infopanel eines Hauses zeigt Zufriedenheit, Personen, Arbeitsplätze, die Linie in der Nähe und das Fahrtenbuch mit dem Verkehrsmittel jeder Fahrt.
+
+### Bus und Bahn
+- Bushaltestellen (ab Stufe 4) stehen an geraden Strassen. Mit dem Werkzeug «Linie» tippt man Haltestellen der Reihe nach an und erhält eine Buslinie, hin und zurück oder als Ringlinie, mit bis zu sechs Bussen. Busse fahren im normalen Verkehr, halten an den Haltestellen und kosten Betrieb; Billette bringen Geld zurück.
+- Gleise und Bahnhöfe (ab Stufe 6). Eine Regionalbahn fährt durch jede neue Karte und hält an jedem Bahnhof an ihrer Strecke. Eigene Bahnlinien verbinden Bahnhöfe im Dorf.
+- Bahnübergänge: Strassen kreuzen Gleise gerade, Schranken schliessen vor jedem Zug, und Autos warten davor. Eine Überführung (im Infopanel des Übergangs) hebt die Strasse über die Gleise.
+- Die Statistik zeigt, wie die Leute unterwegs sind (Auto, zu Fuss, Bus, Bahn), dazu Linien, Bus- und Bahnfahrten, Ausflügler und Arbeitswege.
+
+### Herausforderungen
+- Neun Missionen auf festen Karten, mit Zielen, Frist und bis zu drei Sternen: von «Rund um den Kreisel» über «Schranken zu!» bis «Autofreier Sonntag». Eine Mission legt das laufende Dorf als «Vorheriges Dorf» ab.
+- Tagesaufgaben mit Belohnung, zum Beispiel Fahrten mit Bus oder Bahn, Wege zu Fuss, ein Park beim Haus einer Familie oder ein Tag, an dem niemand aufgibt.
+- Ereignisse verändern einen Tag: Schnee macht alle langsamer, eine Baustelle sperrt eine Strasse, und an einem Fest ist ein Laden besonders beliebt.
+- Parks (ab Stufe 2) machen Familien in der Nähe glücklicher. Die Ziele warnen vor Betrieben ohne Strasse oder mit zu wenig Parkplätzen und vor vollen Läden.
+
+### Grafik
+- Neue Häuser mit Fenstern und Kaminen, Läden mit Schildern, Arbeitsorte, Parks mit Brunnen, Haltestellen mit Wartehäuschen und Markierungen, Gleise mit Schwellen und Fahrleitungsmasten, Bahnhöfe mit Perron und Namensschild, Züge mit Wagen und Stirnlicht, Schranken.
+- Am Abend leuchten Fenster, Scheinwerfer und die Lampen an Haltestellen und Bahnhöfen; im Winter liegt Schnee, Seen frieren zu und Laubbäume sind kahl.
+- Wer zu Fuss geht oder auf den Bus wartet, ist auf der Karte zu sehen; Linien werden eingezeichnet.
+
+### Bedienung
+- Die Werkzeugleiste hat Gruppen: Strassen, Grün und ÖV. Auf schmalen Bildschirmen öffnet ein Knopf die Gruppe, auf Tablets werden die Namen kürzer.
+- Neue Tasten: `7` Park, `8` Haltestelle, `9` Linie, `R` Gleis, `B` Bahnhof.
+- Wer eine Strasse einem Gleis entlang zieht, statt es zu kreuzen, bekommt die Strassenstücke auf dem Gleis zurück.
+
+### Speicherstände
+- Spielstände haben das Format 3; Dörfer aus Version 1.x werden beim Laden übernommen, ihre Familien werden dabei neu gebildet. Sie haben keine Regionalbahn, Gleise und Bahnhöfe lassen sich aber selbst bauen.
+
 ## 1.1.0
 
 ### Verkehr

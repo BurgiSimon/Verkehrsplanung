@@ -1,9 +1,10 @@
-import { T, TER } from '../core/constants';
+import { STOP, T, TER } from '../core/constants';
 import type { Game } from '../core/game';
 import { hash } from '../core/rng';
 import type { Camera } from './camera';
 import { PAL } from './palette';
-import { drawGate, drawGround, drawHouse, drawMountain, drawRoads, drawShop, drawTree } from './sprites';
+import { drawRailOver, drawRails, drawStationStand, drawStopStand } from './railway';
+import { drawBuilding, drawGround, drawMountain, drawParkStand, drawRoads, drawTree, drawTunnel } from './sprites';
 
 /** Tiles per chunk edge at level 0; every deeper level halves it. */
 const CH0 = 8;
@@ -281,22 +282,29 @@ export class StaticLayer {
       return out;
     };
     drawGround(ctx, g, range(x0, y0, x1, y1), se, P);
-    drawRoads(ctx, g, range(x0 - 1, y0 - 1, x1 + 1, y1 + 1), se);
+    const around = range(x0 - 1, y0 - 1, x1 + 1, y1 + 1);
+    drawRails(ctx, g, around, se, P);
+    drawRoads(ctx, g, around, se);
+    drawRailOver(ctx, g, around, se);
     // things that stand up may reach into the row above and sideways
     const stand: [number, () => void][] = [];
     for (const i of range(x0 - 1, y0, x1 + 1, y1 + 2)) {
       const x = i % S.cols, y = Math.floor(i / S.cols);
-      if (S.ter[i] === TER.ROCK) stand.push([y * T + 31, () => drawMountain(ctx, i, x * T, y * T)]);
-      else if (S.ter[i] === TER.TREE && !S.road[i] && g.bld[i] < 0) {
+      if (S.ter[i] === TER.ROCK) {
+        if (S.road[i] || S.rail[i]) stand.push([y * T + 31, () => drawTunnel(ctx, g, i, x * T, y * T, se)]);
+        else stand.push([y * T + 31, () => drawMountain(ctx, i, x * T, y * T)]);
+      } else if (S.ter[i] === TER.TREE && !S.road[i] && !S.rail[i] && g.bld[i] < 0) {
         if (hash(i, 1) < 0.45) {
           stand.push([y * T + 20, () => drawTree(ctx, i, 0, x * T + 10, y * T + 20, se, P)]);
           stand.push([y * T + 29, () => drawTree(ctx, i, 1, x * T + 22, y * T + 29, se, P)]);
         } else stand.push([y * T + 27, () => drawTree(ctx, i, 0, x * T + 16 + (hash(i, 4) - 0.5) * 6, y * T + 27, se, P)]);
-      }
+      } else if (S.ter[i] === TER.PARK) stand.push(...drawParkStand(ctx, i, x * T, y * T, se, P));
+      if (S.stop[i] === STOP.STATION) stand.push([y * T + 30, () => drawStationStand(ctx, g, i, x * T, y * T, se)]);
+      else if (S.stop[i] === STOP.BUS) stand.push([y * T + 31, () => drawStopStand(ctx, g, i, x * T, y * T, se)]);
       const bi = g.bld[i];
       if (bi >= 0) {
         const b = S.b[bi];
-        stand.push([y * T + 28, () => (b.t === 'house' ? drawHouse(ctx, b, se) : b.t === 'gate' ? drawGate(ctx, g, b, se) : drawShop(ctx, b, se))]);
+        stand.push([y * T + 28, () => drawBuilding(ctx, g, b, se)]);
       }
     }
     stand.sort((a, b) => a[0] - b[0]);

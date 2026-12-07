@@ -214,7 +214,7 @@ function spawnRegio(g: Game, dir: number, ir: boolean): void {
   const from = S.portals[dir % 2], route = mainRoute(g, from);
   if (!route) return;
   const to = route[route.length - 1];
-  const tr = newTrain(ir ? 'ir' : 'regio', -1, ir ? 5 : 3, ir ? '#c8102e' : '#d33a2c');
+  const tr = newTrain(ir ? 'ir' : 'regio', -1, ir ? 5 : 3, ir ? '#34507f' : '#d33a2c');
   if (!place(g, tr, route, portalDir(g, from), portalDir(g, to))) return;
   if (!ir) {
     tr.halts = route.filter((i) => S.stop[i] === STOP.STATION);

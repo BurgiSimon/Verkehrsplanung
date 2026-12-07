@@ -248,7 +248,7 @@ test('the hover preview shows when the town cannot pay', async ({ page, isMobile
     S.money = 4;
     const cv = document.getElementById('cv')!.getBoundingClientRect();
     for (let i = 0; i < S.road.length; i++) {
-      if (S.ter[i] !== 0 || S.road[i] || a.g.bld[i] >= 0) continue;
+      if (S.ter[i] !== 0 || S.road[i] || S.rail[i] || a.g.bld[i] >= 0) continue;
       const [sx, sy] = a.cam.toScreen((i % C) * 32 + 16, Math.floor(i / C) * 32 + 16);
       if (sx > 300 && sy > 200 && sx < cv.width - 100 && sy < cv.height - 220) return [cv.left + sx, cv.top + sy];
     }
