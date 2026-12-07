@@ -35,6 +35,23 @@ test('the start menu takes no focus, and the first key starts the sound', async 
   expect(errors).toEqual([]);
 });
 
+test('a key pressed right as the start menu closes already reaches the map', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'keyboard');
+  const errors = await start(page);
+  // the dialog's close event comes a little after close(), later still while the first frames are drawn
+  const tool = await page.evaluate(() => {
+    const go = [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find((b) => b.textContent!.includes('Los geht’s'))!;
+    go.click();
+    dispatchEvent(new KeyboardEvent('keydown', { key: '6', bubbles: true }));
+    return (window as any).__kg.tool;
+  });
+  expect(tool).toBe('erase');
+  // Escape right away opens the menu again
+  await page.keyboard.press('Escape');
+  await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
+  expect(errors).toEqual([]);
+});
+
 test('Enter at start-up runs the start menu’s main action', async ({ page, isMobile }) => {
   test.skip(isMobile, 'keyboard');
   await start(page);

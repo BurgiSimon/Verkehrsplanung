@@ -476,6 +476,8 @@ export class Input {
   private keydown(e: KeyboardEvent): void {
     const app = this.app;
     if (typeof e.key !== 'string' || this.typing(e)) return;
+    // a dialog already acted on this key (Escape closed it, Enter ran its main action): not again for the map
+    if (e.defaultPrevented) return;
     if (app.dialogOpen) return; // the dialog handles Escape natively
     const k = e.key;
     if ((e.ctrlKey || e.metaKey) && k.toLowerCase() === 'z') { e.preventDefault(); app.undo(); return; }

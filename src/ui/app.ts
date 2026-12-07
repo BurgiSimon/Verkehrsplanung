@@ -130,7 +130,11 @@ export class App {
   tool: Tool = 'road';
   paused = false;
   speed = 1;
-  dialogOpen = false;
+  /**
+   * A dialog is on screen. Read from the element itself: its close event arrives a little later than close()
+   * (much later while a busy frame runs), and keys pressed in between must already reach the map.
+   */
+  get dialogOpen(): boolean { return this.dlg.open; }
   /** The menu offers "continue" rather than "let's go". */
   hasProgress = false;
   private unsub: (() => void) | null = null;
@@ -1540,7 +1544,6 @@ export class App {
 
   private onDialogClose(): void {
     if (this.dlg.open) return; // opened again before this event arrived
-    this.dialogOpen = false;
     closeNonModal(this.dlg);
     this.placeToasts();
     if (fatalShown) return;
@@ -1594,7 +1597,6 @@ export class App {
       else openNonModal(d);
     }
     d.scrollTop = 0; // a new page starts at its top
-    this.dialogOpen = true;
     this.placeToasts();
     $('tutorial').hidden = true;
     $('tip').style.display = 'none';
