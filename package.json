@@ -1,6 +1,6 @@
 {
   "name": "kreiselglueck",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Kreiselglück – ein gemütliches Verkehrsspiel im Browser",
   "private": true,
   "type": "module",
