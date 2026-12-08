@@ -8,12 +8,12 @@ Inspiriert vom Verkehrsplaner-Spiel *Trafficity* (Onramp Games), mit eigener Spi
 
 | | | |
 | --- | --- | --- |
-| ![Das ganze Dorf mit Bahnlinie](docs/screenshots/01-overview.webp) | ![Buslinie und Haltestellen](docs/screenshots/02-village-bus.webp) | ![Regionalbahn im Bahnhof, Schranken zu](docs/screenshots/03-station-train.webp) |
-| Das Dorf mit Bahnlinie und Übergängen | Buslinie mit Haltestellen | Regionalbahn im Bahnhof |
-| ![Linien-Werkzeug](docs/screenshots/04-lines-panel.webp) | ![Abend](docs/screenshots/05-evening.webp) | ![Winter](docs/screenshots/06-winter.webp) |
-| Linien planen | Abend | Winter |
-| ![Statistik](docs/screenshots/07-stats.webp) | ![Missionen](docs/screenshots/08-missions.webp) | ![Handy](docs/screenshots/09-phone.webp) |
-| Statistik mit Verkehrsmitteln | Missionen | Auf dem Handy |
+| ![Dorfjahr am sechsten Tag: vier farbige Quartiere, Zettel an den Brettern, oben das Jahresband, unten der Werkhof](docs/screenshots/01-dorfjahr.webp) | ![Gemeindeversammlung mit zwei Stimmzetteln: Ampeln oder Busse](docs/screenshots/02-gemeindeversammlung.webp) | ![Dorfchronik eines Jahres ohne Ruhetag mit drei Sternen](docs/screenshots/03-dorfchronik.webp) |
+| Dorfjahr: Quartiere, Bretter und Werkhof | Gemeindeversammlung am Morgen | Dorfchronik mit drei Sternen |
+| ![Nahaufnahme: gefaltete Zettel an Café und Post, an der Badi ohne Strasse ein volles Brett mit dem Geduld-Balken](docs/screenshots/04-zettel.webp) | ![Nacht im Dorfjahr mit beleuchteten Fenstern, Scheinwerfern und der Regionalbahn](docs/screenshots/05-nacht.webp) | ![Wintertag mit Schnee und zugefrorenem See, rundherum das Nebelmeer](docs/screenshots/06-winter.webp) |
+| Zettel, gefaltete Zettel und Geduld | Nacht im Dorf | Winter am Nebelmeer |
+| ![«Gemütlich»: gewachsenes Dorf mit Kreiseln, Buslinie und der Regionalbahn im Bahnhof](docs/screenshots/07-gemuetlich.webp) | ![«Gemütlich»: das Linien-Werkzeug mit Bus 1 und seiner Strecke](docs/screenshots/08-linien.webp) | ![Dorfjahr auf dem Handy](docs/screenshots/09-handy.webp) |
+| «Gemütlich» mit Bus und Bahn | Linien planen | Auf dem Handy |
 
 ## Spielen
 
@@ -90,7 +90,7 @@ npm run dev
 | `npm run e2e` | Baut zuerst (`build:single`) und testet dann End-to-End (Playwright) auf Desktop- und Handy-Viewport gegen `npm run preview`: Spiel, Dorfjahr, Offline-Betrieb, Einzeldatei im abgeschotteten Frame |
 | `npm run survey` | Stau-Erhebung und Dorfjahr-Erhebung über viele Karten (Vitest, `tests/bench`), gibt die Messwerte aus (siehe unten) |
 | `npm run icons` | App-Icons aus `public/icons/favicon.svg` rendern |
-| `node scripts/make-og.mjs` | Vorschaubild `public/icons/og.png` (1200×630) aus einer echten Spielszene; braucht `npm run preview` |
+| `node scripts/make-og.mjs` | Vorschaubild `public/icons/og.png` (1200×630) aus einem echt gespielten Dorfjahr; braucht `npm run preview` (anderer Port: `OG_PORT=…`) |
 
 Für `npm run e2e`, `npm run icons` und `make-og` kann mit `PW_CHROMIUM=/pfad/zu/chrome` ein vorhandenes Chromium verwendet werden.
 
