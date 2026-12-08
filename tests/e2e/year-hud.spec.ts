@@ -197,6 +197,142 @@ test('after the first town meeting the dock and the goals panel show what was gr
   expect(errors).toEqual([]);
 });
 
+test('the Werkhof pill counts the places nobody can reach, in wood, and not while the coach explains the first street', async ({ page }) => {
+  const errors = await startYear(page, YEAR.replace('tut=0', 'tut=1'));
+  const sum = page.locator('#g-sum');
+  await expect(page.locator('#tutorial')).toBeVisible();
+  // day 1: one home has no street yet, but the coach is just asking for it
+  expect(await page.evaluate(() => (window as any).__kg.g.status().noDoor)).toBe(1);
+  await expect(sum).toHaveAttribute('data-warn', '');
+  await expect(sum).toHaveAccessibleName('Werkhof');
+  await expect(sum).not.toHaveAttribute('title');
+  await page.locator('#tutorial [data-t=skip]').click();
+  await expect(page.locator('#tutorial')).toBeHidden();
+  await expect(sum).toHaveAttribute('data-warn', '1');
+  await expect(sum).toHaveAccessibleName('Werkhof, ein Ort ohne Anschluss');
+  // the mouse gets it in words too, and the count wears a little house: places, not Werkhof stock
+  await expect(sum).toHaveAttribute('title', 'Werkhof, ein Ort ohne Anschluss');
+  expect(await sum.evaluate((e) => getComputedStyle(e, '::before').backgroundImage)).toContain('data:image/svg+xml');
+  // places, not hint lines: two homes without a street are one line in the panel and a 2 on the pill
+  const n = await page.evaluate(() => {
+    const app = (window as any).__kg, g = app.g, h = g.s.b.find((b: any) => b.t === 'house' && b.door >= 0);
+    app.setPaused(true);
+    h.door = -1;
+    const st = g.status();
+    return st.shopsNoDoor.length + st.worksNoDoor.length + st.noDoor + st.lost;
+  });
+  expect(n).toBe(2);
+  await expect(sum).toHaveAttribute('data-warn', '2');
+  await expect(sum).toHaveAccessibleName('Werkhof, 2 Orte ohne Anschluss');
+  // red stays for overflowing boards and Geduld: the count is wooden
+  const bg = await sum.evaluate((e) => getComputedStyle(e, '::before').backgroundColor);
+  expect(bg).toBe('rgb(138, 90, 60)');
+  // on narrow phones the pill keeps its count and its chevron (the cue that it opens) beside the controls,
+  // and every control stays 44 px wide to tap
+  const vp = page.viewportSize()!;
+  for (const width of [320, 360, 390, 412]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect.poll(() => page.evaluate(() => {
+      const s = document.getElementById('g-sum')!, ctrl = document.querySelector('header .ctrl')!.getBoundingClientRect();
+      return s.scrollWidth <= s.clientWidth && document.getElementById('goals')!.getBoundingClientRect().right <= ctrl.left;
+    }), `${width} px`).toBe(true);
+    const narrow = await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('.ctrl .ib')].filter((b) => b.offsetWidth && b.offsetWidth < 44).length);
+    expect(narrow, `${width} px`).toBe(0);
+  }
+  await page.setViewportSize(vp);
+  // a Gemütlich village founded next does not inherit the count
+  await page.locator('#b-menu').click();
+  await page.locator('[data-a=new]').click();
+  await page.locator('.cards.modes label.card').nth(1).click();
+  await expect(page.locator('input[name=mode][value=cozy]')).toBeChecked();
+  await page.getByRole('button', { name: 'Dorf gründen' }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page.locator('#c-money')).toBeVisible();
+  await expect(sum).toHaveAttribute('data-warn', '');
+  await expect(sum).toHaveAccessibleName(/^Stufe 1/);
+  await expect(sum).not.toHaveAttribute('title');
+  expect(errors).toEqual([]);
+});
+
+/**
+ * The first coach step on a portrait phone: the home without a street ends above the coach card and
+ * below the header, the tiles stay big enough to draw on, and the map keeps the size it has after the coach.
+ */
+async function coachStep(page: Page, size: { width: number; height: number }) {
+  await page.setViewportSize(size);
+  const errors = await startYear(page, YEAR.replace('tut=0', 'tut=1'));
+  await expect(page.locator('#tutorial')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+  const r = await page.evaluate(() => {
+    const app = (window as any).__kg, cv = document.getElementById('cv')!.getBoundingClientRect();
+    const top = document.getElementById('tutorial')!.getBoundingClientRect().top, head = document.querySelector('header.top .stats')!.getBoundingClientRect().bottom;
+    const h = app.g.s.b.find((b: any) => b.t === 'house' && b.door < 0);
+    const [x, y0] = app.cam.toScreen(h.x * 32, h.y * 32), [, y1] = app.cam.toScreen(h.x * 32 + 32, h.y * 32 + 32);
+    return { top: Math.round(top), head: Math.round(head), y0: Math.round(cv.top + y0), y1: Math.round(cv.top + y1), x: Math.round(cv.left + x), tile: app.cam.s * 32 };
+  });
+  const msg = JSON.stringify({ size, ...r });
+  expect(r.y1, msg).toBeLessThanOrEqual(r.top);
+  expect(r.y0, msg).toBeGreaterThanOrEqual(r.head);
+  expect(r.tile, msg).toBeGreaterThanOrEqual(24);
+  // after the coach the map has the same size: it does not jump
+  await page.locator('#tutorial [data-t=skip]').click();
+  await expect(page.locator('#tutorial')).toBeHidden();
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+  const after = await page.evaluate(() => (window as any).__kg.cam.s * 32);
+  expect(r.tile, msg).toBeGreaterThanOrEqual(after * 0.95);
+  expect(errors).toEqual([]);
+}
+
+const COACH_SIZES = [{ width: 390, height: 844 }, { width: 360, height: 640 }, { width: 375, height: 667 }, { width: 414, height: 896 }];
+for (const size of COACH_SIZES) {
+  test(`on a ${size.width} × ${size.height} portrait phone the first coach step keeps the home without a street in view, above the coach card, at full size`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'portrait phones');
+    await coachStep(page, size);
+  });
+}
+
+// the second coach step talks about the slips on the board and the Geduld bar: on a small phone's
+// fitted view (far out, where the boards are count signs otherwise) they are drawn as boards meanwhile
+for (const size of [{ width: 360, height: 640 }, { width: 667, height: 375 }]) {
+  test(`on a ${size.width} × ${size.height} phone the coach step about the slips shows the boards it talks about`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'phone sizes');
+    await page.setViewportSize(size);
+    const errors = await startYear(page, YEAR.replace('tut=0', 'tut=1'));
+    await page.evaluate(() => { const app = (window as any).__kg; app.g.s.tutorial = 1; app.tutorial(); });
+    await expect(page.locator('#tutorial')).toContainText('Die Zettel am Brett');
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+    const view = () => page.evaluate(() => { const app = (window as any).__kg; return { s: app.cam.s, far: app.r.boardFar() }; });
+    const r = await view();
+    // zoomed out as far as the count signs, yet the boards stay boards...
+    expect(r.s, JSON.stringify(r)).toBeLessThan(0.95);
+    expect(r.far, JSON.stringify(r)).toBe(0);
+    // ...for this step only
+    await page.locator('#tutorial [data-t=skip]').click();
+    await expect(page.locator('#tutorial')).toBeHidden();
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+    const after = await view();
+    if (after.s < 0.95) expect(after.far).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('the Nebelmeer follows the colour scheme, so it does not glare around the dark panels', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const errors = await startYear(page);
+  // the canvas corner lies in the fog
+  const corner = () => page.evaluate(() => {
+    const cv = document.getElementById('cv') as HTMLCanvasElement;
+    return Math.max(...cv.getContext('2d')!.getImageData(2, 2, 1, 1).data.slice(0, 3));
+  });
+  expect(await page.evaluate(() => (window as any).__kg.r.opts.dark)).toBe(true);
+  await expect.poll(corner).toBeLessThan(90);
+  // and it turns light again with the system setting
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.r.opts.dark)).toBe(false);
+  await expect.poll(corner).toBeGreaterThan(180);
+  expect(errors).toEqual([]);
+});
+
 test('the Dorfjahr shows no money anywhere', async ({ page }) => {
   const errors = await startYear(page);
   await advance(page, 200);
@@ -294,6 +430,98 @@ for (const [name, params] of [['cozy', ''], ['Dorfjahr', YEAR.replace('tut=0', '
   });
 }
 
+test('on portrait phones and tablets a toast shows below the open Werkhof panel, not under it', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'portrait sizes');
+  const errors = await startYear(page);
+  for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { width: 601, height: 900 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.W === document.getElementById('stage')!.clientWidth)).toBe(true);
+    await page.evaluate(() => { (document.getElementById('goals') as HTMLDetailsElement).open = true; });
+    await expect(page.locator('#g-body')).toBeVisible();
+    const msg = `Angenommen: Brückenteile ×3 für den Werkhof (${size.width} px).`;
+    await page.evaluate((msg) => (window as any).__kg.toast(msg, 3000, 'now'), msg);
+    const shown = page.locator('#toast .toast.show', { hasText: msg });
+    await expect(shown).toHaveCount(1);
+    await shown.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+    const goals = (await page.locator('#goals').boundingBox())!, t = (await shown.boundingBox())!;
+    expect(t.y, `${size.width}x${size.height}`).toBeGreaterThanOrEqual(goals.y + goals.height);
+    expect(t.y + t.height, `${size.width}x${size.height}`).toBeLessThanOrEqual((await page.locator('#tools').boundingBox())!.y);
+    await page.evaluate(() => { (document.getElementById('goals') as HTMLDetailsElement).open = false; });
+  }
+  expect(errors).toEqual([]);
+});
+
+test('a phone shows one floating panel at a time: the Werkhof panel or the inspector, and toasts over neither', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone sizes');
+  const errors = await startYear(page);
+  const goals = page.locator('#goals'), insp = page.locator('#inspector');
+  const isOpen = () => goals.evaluate((d) => (d as HTMLDetailsElement).open);
+  for (const size of [{ width: 360, height: 640 }, { width: 667, height: 375 }, { width: 932, height: 430 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.W === document.getElementById('stage')!.clientWidth)).toBe(true);
+    await page.locator('#g-sum').click();
+    await expect.poll(isOpen, `${size.width} px`).toBe(true);
+    // a place tapped with the Werkhof panel open: the panel closes, the inspector's title is not under it
+    const id = await page.evaluate(() => (window as any).__kg.g.s.b.find((b: any) => b.t !== 'house' && b.q >= 0).id);
+    await page.evaluate((id) => (window as any).__kg.inspect({ kind: 'building', id }), id);
+    await expect(insp).toBeVisible();
+    await expect.poll(isOpen, `${size.width} px`).toBe(false);
+    const title = (await insp.locator('h2').boundingBox())!;
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('#inspector') !== null, [title.x + 4, title.y + title.height / 2])).toBe(true);
+    // a toast passes by over neither panel's title
+    await page.evaluate(() => (window as any).__kg.toast('Angenommen: Busse ×2 für den Werkhof.', 3000, 'now'));
+    const shown = page.locator('#toast .toast.show').last();
+    await expect(shown).toBeVisible();
+    await shown.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+    const t = (await shown.boundingBox())!;
+    const hit = t.x < title.x + title.width && title.x < t.x + t.width && t.y < title.y + title.height && title.y < t.y + t.height;
+    expect(hit, `${size.width} px: toast ${JSON.stringify(t)} over the title ${JSON.stringify(title)}`).toBe(false);
+    // and opening the Werkhof panel again closes the inspector
+    await page.locator('#g-sum').click();
+    await expect.poll(isOpen, `${size.width} px`).toBe(true);
+    await expect(insp).toBeHidden();
+    await page.locator('#g-sum').click();
+    await expect.poll(isOpen).toBe(false);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('on small landscape phones the Werkhof pill sits under the header row, not under its chips', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone sizes');
+  const errors = await startYear(page);
+  for (const size of [{ width: 568, height: 320 }, { width: 640, height: 360 }, { width: 667, height: 375 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => page.evaluate(() => {
+      const pill = document.getElementById('goals')!.getBoundingClientRect(), head = document.querySelector('header.top')!.getBoundingClientRect();
+      return pill.top >= head.bottom;
+    }), `${size.width} × ${size.height}`).toBe(true);
+    const sum = (await page.locator('#g-sum').boundingBox())!;
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('#goals') !== null, [sum.x + sum.width / 2, sum.y + sum.height / 2])).toBe(true);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('on desktops and tablets a tall inspector ends above the zoom buttons', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'desktop sizes');
+  const errors = await startYear(page);
+  await page.evaluate(() => {
+    const app = (window as any).__kg;
+    app.setPaused(true);
+    app.inspect({ kind: 'building', id: app.g.s.b.find((b: any) => b.t !== 'house' && b.q >= 0).id });
+  });
+  await expect(page.locator('#inspector')).toBeVisible();
+  // as tall as the line editor with many lines gets
+  await page.evaluate(() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.getElementById('inspector')!.append(pad); });
+  for (const size of [{ width: 1024, height: 768 }, { width: 1280, height: 800 }, { width: 1366, height: 768 }, { width: 900, height: 1200 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => page.evaluate(() => {
+      const a = document.getElementById('inspector')!.getBoundingClientRect(), b = document.getElementById('zoom')!.getBoundingClientRect();
+      return { meet: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom, tall: a.height > 300 };
+    }), `${size.width} × ${size.height}`).toEqual({ meet: false, tall: true });
+  }
+  expect(errors).toEqual([]);
+});
+
 test('a cozy village keeps the classic HUD', async ({ page }) => {
   const errors = await startYear(page, '');
   await expect(page.locator('#t-level')).toHaveText('Stufe 1');
@@ -307,11 +535,19 @@ test('a cozy village keeps the classic HUD', async ({ page }) => {
 test.describe('in English', () => {
   test.use({ locale: 'en-GB' });
 
+  for (const size of COACH_SIZES.slice(1, 3)) {
+    test(`on a ${size.width} × ${size.height} portrait phone the first coach step keeps the home in view at full size`, async ({ page, isMobile }) => {
+      test.skip(!isMobile, 'portrait phones');
+      await coachStep(page, size);
+    });
+  }
+
   test('the year HUD speaks English', async ({ page }) => {
     const errors = await startYear(page);
     await expect(page.locator('#t-date')).toHaveText('Day 1 · Spring');
     await expect(page.locator('#d-label')).toHaveText('Depot');
-    await expect(page.locator('#c-year')).toHaveAttribute('aria-label', 'Village year: day 1 of 12, Spring. Open statistics');
+    await expect(page.locator('#c-year')).toHaveAttribute('aria-label', 'Village year: day 1 of 12, Spring. New quarter on day 2. Open statistics');
+    await expect(page.locator('#g-sum')).toHaveAccessibleName('Depot, one place not connected');
     expect(errors).toEqual([]);
   });
 });

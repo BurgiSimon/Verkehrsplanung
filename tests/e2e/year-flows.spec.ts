@@ -149,7 +149,7 @@ test('the Herausforderung ends with the first Ruhetag and can go on without it',
   const dlg = page.locator('dialog[open]');
   await expect(dlg.locator('h2')).toHaveText(/^Dorfchronik /);
   await expect(dlg).toContainText('Das Dorf braucht eine Pause');
-  await dlg.getByRole('button', { name: 'Gemütlich weiterspielen' }).click();
+  await dlg.getByRole('button', { name: 'Ohne Herausforderung weiterspielen' }).click();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
   expect(await page.evaluate(() => { const yr = (window as any).__kg.g.s.yr; return [yr.hard, yr.ended]; })).toEqual([false, false]);
   expect(errors).toEqual([]);

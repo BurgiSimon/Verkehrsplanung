@@ -4,9 +4,13 @@ export interface Insets { l: number; t: number; r: number; b: number }
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 /**
  * Panels the fitted map must avoid (`need`) or should avoid when that is cheap (`nice`), and
- * spots on the map (world px) that should not end up under a panel (`focus`).
+ * spots on the map (world px) that should not end up under a panel (`focus`); to keep them free,
+ * the map may shrink by up to `focusCost` (a share, by default half), and with `lift` it first
+ * tries to move up instead, its top under the header but never past the screen top. A `nice`
+ * panel may be measured larger than it shows (the tallest step of the coach card, so the fit
+ * stays put from step to step): `shown` gives each one as it is now, and only that hides a spot.
  */
-export interface Panels { need: Box[]; nice: Box[]; focus?: Box[] }
+export interface Panels { need: Box[]; nice: Box[]; shown?: Box[]; focus?: Box[]; focusCost?: number; lift?: boolean }
 
 const NONE: Insets = { l: 0, t: 0, r: 0, b: 0 };
 const NO_PANELS: Panels = { need: [], nice: [] };
@@ -18,7 +22,7 @@ const GAP = 4;
 const HUG = 24;
 /** A `nice` panel is kept free only if the map shrinks by at most this share. */
 const NICE_COST = 0.1;
-/** To keep a `focus` spot out from under a panel, the map may shrink by up to this share. */
+/** To keep a `focus` spot out from under a panel, the map may shrink by up to this share (unless the panels say otherwise). */
 const FOCUS_COST = 0.5;
 /** Duration of the glide to a new fit after panels change (s). */
 const GLIDE = 0.35;
@@ -54,8 +58,47 @@ function strips(b: Box, W: number, H: number): Insets[] {
 const size = (i: Insets) => i.l + i.t + i.r + i.b;
 const merge = (a: Insets, b: Insets): Insets => ({ l: Math.max(a.l, b.l), t: Math.max(a.t, b.t), r: Math.max(a.r, b.r), b: Math.max(a.b, b.b) });
 const real = (b: Box) => b.x1 - b.x0 > 0 && b.y1 - b.y0 > 0;
-/** A bigger map wins; at the same size, the one that keeps less of the screen free, so it is not pushed aside for nothing. */
-const bigger = (a: { s: number; ins: Insets }, b: { s: number; ins: Insets }) => a.s > b.s + 1e-9 || (a.s > b.s - 1e-9 && size(a.ins) < size(b.ins));
+/** Fits whose scales differ by less than this share count as the same size. */
+const TIE = 0.01;
+type Fit = { s: number; ins: Insets };
+/**
+ * The biggest map; among fits of nearly the same size (within TIE of the biggest), the one that
+ * keeps the least of the screen free, so a map is not pushed aside for a gain nobody can see.
+ */
+function biggest<F extends Fit>(fits: F[]): F | null {
+  let top = 0;
+  for (const f of fits) top = Math.max(top, f.s);
+  let pick: F | null = null;
+  for (const f of fits) {
+    if (f.s < top * (1 - TIE)) continue;
+    if (!pick || size(f.ins) < size(pick.ins) - 1e-9 || (size(f.ins) < size(pick.ins) + 1e-9 && f.s > pick.s)) pick = f;
+  }
+  return pick;
+}
+
+/** Screen box of a world box in the fitted pose [s, ox, oy]. */
+const onScreen = (f: Box, [s, ox, oy]: [number, number, number]): Box => ({ x0: ox + f.x0 * s, y0: oy + f.y0 * s, x1: ox + f.x1 * s, y1: oy + f.y1 * s });
+
+/**
+ * A fit at scale s with the side insets of `base` and the map moved up from the centre of the free
+ * space just so far that no focus spot is under one of the panels `over` (a coach card at the
+ * bottom); the top of the map may slide under the header, but no spot may, nor under any `need`
+ * panel. Null if there is no such place.
+ */
+function lifted(W: number, H: number, ww: number, wh: number, base: Insets, s: number, focus: Box[], over: Box[], need: Box[]): Insets | null {
+  const mh = wh * s, ox = base.l + (W - base.l - base.r - ww * s) / 2, centred = base.t + (H - base.t - base.b - mh) / 2;
+  let oy = centred;
+  for (const f of focus) {
+    const x0 = ox + f.x0 * s, x1 = ox + f.x1 * s;
+    for (const b of over) if (x0 < b.x1 && b.x0 < x1) oy = Math.min(oy, b.y0 - GAP - f.y1 * s);
+  }
+  // the map top may reach the screen top, not past it (its rows there could not be scrolled to)
+  if (oy < PAD_Y / 2 - 1e-6) return null;
+  const t = oy - PAD_Y / 2, ins = { ...base, t, b: H - PAD_Y - mh - t };
+  if (rawScale(W, H, ww, wh, ins) < s - 1e-6) return null;
+  const pose = fitPose(W, H, ww, wh, ins);
+  return focus.some((f) => { const at = onScreen(f, pose); return [...over, ...need].some((b) => overlap(at, b)); }) ? null : ins;
+}
 
 /** Every way to pick one entry from each list. */
 function* combos<V>(opts: V[][]): Generator<V[]> {
@@ -75,37 +118,40 @@ function* combos<V>(opts: V[][]): Generator<V[]> {
  * hide a `focus` spot. `reach` lets a zoomed-in map scroll its edges out from under any panel.
  */
 export function panelInsets(W: number, H: number, ww: number, wh: number, p: Panels): { fit: Insets; reach: Insets } {
-  const need = p.need.filter(real), nice = p.nice.filter(real), focus = p.focus ?? [];
+  const keep = p.nice.map(real), need = p.need.filter(real), nice = p.nice.filter((_, k) => keep[k]), focus = p.focus ?? [];
+  const shown = p.shown ? p.shown.filter((_, k) => keep[k]) : nice;
   const opts: (Insets | null)[][] = [...need.map((b) => strips(b, W, H)), ...nice.map((b) => [null, ...strips(b, W, H)])];
-  const all: { ins: Insets; s: number; n: number; hides: boolean; fits: boolean }[] = [];
+  type Cand = Fit & { n: number; hides: boolean; fits: boolean };
+  const all: Cand[] = [];
   for (const pick of combos(opts)) {
     let ins = NONE, n = 0;
     const open: Box[] = [];
     pick.forEach((st, k) => {
-      if (st) { ins = merge(ins, st); if (k >= need.length) n++; } else open.push(nice[k - need.length]);
+      if (st) { ins = merge(ins, st); if (k >= need.length) n++; } else open.push(shown[k - need.length]);
     });
     // does a nice panel that stays on the map cover a focus spot?
-    const [s, ox, oy] = fitPose(W, H, ww, wh, ins);
-    const hides = focus.some((f) => {
-      const at = { x0: ox + f.x0 * s, y0: oy + f.y0 * s, x1: ox + f.x1 * s, y1: oy + f.y1 * s };
-      return open.some((b) => overlap(at, b));
-    });
-    all.push({ ins, s, n, hides, fits: rawScale(W, H, ww, wh, ins) >= MIN_FIT });
+    const pose = fitPose(W, H, ww, wh, ins);
+    const hides = focus.some((f) => { const at = onScreen(f, pose); return open.some((b) => overlap(at, b)); });
+    all.push({ ins, s: pose[0], n, hides, fits: rawScale(W, H, ww, wh, ins) >= MIN_FIT });
   }
   // the best fit that avoids just the need panels...
-  let best = all[0];
-  for (const c of all) if (c.n === 0 && bigger(c, best)) best = c;
-  // ...or, if that hides a focus spot, the best one that does not, unless it is far smaller
+  let best = biggest(all.filter((c) => c.n === 0)) ?? all[0];
+  // ...or, if that hides a focus spot, the same map a little higher, or the biggest one that does not hide it, unless it is far smaller
   if (best.hides) {
-    let safe = null;
-    for (const c of all) if (c.fits && !c.hides && c.s >= best.s * (1 - FOCUS_COST) && (!safe || bigger(c, safe))) safe = c;
-    if (safe) best = safe;
+    const cost = p.focusCost ?? FOCUS_COST, low = best.s * (1 - cost);
+    let up: Cand | null = null;
+    for (let s = best.s; p.lift && s >= low - 1e-9 && !up; s -= best.s * 0.01) {
+      const ins = lifted(W, H, ww, wh, best.ins, s, focus, shown.filter(real), need);
+      if (ins) up = { ins, s, n: 0, hides: false, fits: true };
+    }
+    const safe = biggest(all.filter((c) => c.fits && !c.hides && c.s >= low));
+    if (up && (!safe || up.s >= safe.s * (1 - TIE))) best = up;
+    else if (safe) best = safe;
   }
   // then keep as many nice panels free as stay cheap
-  const floor = best.s * (1 - NICE_COST);
-  for (const c of all) {
-    if (c.s >= floor && (!c.hides || best.hides) && (c.n > best.n || (c.n === best.n && bigger(c, best)))) best = c;
-  }
+  const floor = best.s * (1 - NICE_COST), more = all.filter((c) => c.s >= floor && (!c.hides || best.hides) && c.n > best.n);
+  const most = Math.max(-1, ...more.map((c) => c.n));
+  best = biggest(more.filter((c) => c.n === most)) ?? best;
   // scrolling room: for each panel, the thinnest strip along an edge it sits on
   let reach = best.ins;
   for (const b of [...need, ...nice]) {
@@ -118,7 +164,7 @@ export function panelInsets(W: number, H: number, ww: number, wh: number, p: Pan
 }
 
 const sameBox = (a: Box[] = [], b: Box[] = []) => a.length === b.length && a.every((x, k) => x.x0 === b[k].x0 && x.y0 === b[k].y0 && x.x1 === b[k].x1 && x.y1 === b[k].y1);
-const samePanels = (a: Panels, b: Panels) => sameBox(a.need, b.need) && sameBox(a.nice, b.nice) && sameBox(a.focus, b.focus);
+const samePanels = (a: Panels, b: Panels) => sameBox(a.need, b.need) && sameBox(a.nice, b.nice) && sameBox(a.shown, b.shown) && sameBox(a.focus, b.focus) && a.focusCost === b.focusCost && a.lift === b.lift;
 
 /** Screen-space camera: screen = world * s + offset. */
 export class Camera {
@@ -149,17 +195,20 @@ export class Camera {
   /** Target offset of a gentle pan (glideBy, setCover), if one is running. */
   private goal: [number, number] | null = null;
 
-  /** Sets the stage size and the panels over it. With `smooth`, a fitted view glides to its new place. */
-  setViewport(W: number, H: number, panels: Panels = NO_PANELS, smooth = false): void {
+  /**
+   * Sets the stage size and the panels over it. With `smooth`, a fitted view glides to its new place.
+   * False if nothing changed; otherwise a gentle pan that was running is dropped.
+   */
+  setViewport(W: number, H: number, panels: Panels = NO_PANELS, smooth = false): boolean {
     W = Math.max(1, W);
     H = Math.max(1, H);
-    if (W === this.W && H === this.H && samePanels(panels, this.panels)) return;
+    if (W === this.W && H === this.H && samePanels(panels, this.panels)) return false;
     this.goal = null;
     const first = this.W <= 1, wasZoomed = this.zoomed(), sameSize = W === this.W && H === this.H;
     const cx = (this.W / 2 - this.ox) / this.s, cy = (this.H / 2 - this.oy) / this.s;
     this.W = W;
     this.H = H;
-    this.panels = { need: panels.need.slice(), nice: panels.nice.slice(), focus: panels.focus?.slice() };
+    this.panels = { need: panels.need.slice(), nice: panels.nice.slice(), shown: panels.shown?.slice(), focus: panels.focus?.slice(), focusCost: panels.focusCost, lift: panels.lift };
     this.computeFit();
     if (first || !wasZoomed) {
       if (smooth && sameSize && !first) this.glide = { s: this.s, ox: this.ox, oy: this.oy, u: 0 };
@@ -170,6 +219,7 @@ export class Camera {
       this.oy = this.H / 2 - cy * this.s;
       this.clamp();
     }
+    return true;
   }
 
   /** Sets the world size and fits all of it (bounds set before are dropped). */
@@ -253,6 +303,11 @@ export class Camera {
   }
 
   gliding(): boolean { return this.glide !== null || this.goal !== null; }
+
+  /** Ends a running glide to a new fit at once (a gentle pan goes on), so what is measured on screen is where it stays. */
+  settle(): void {
+    if (this.glide) this.fit();
+  }
 
   zoomAt(px: number, py: number, f: number): void {
     this.glide = null;

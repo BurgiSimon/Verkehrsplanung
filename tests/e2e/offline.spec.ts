@@ -26,7 +26,14 @@ interface Host {
 
 async function host(): Promise<Host> {
   const files = new Map<string, string | Buffer>(); // overrides, by path below BASE
-  const me: Host = { url: '', files, close: () => new Promise((ok) => server.close(() => ok())) };
+  // server.close() waits until every connection has ended but ends only idle keep-alive ones itself.
+  // Chromium can keep a connection it opened but never sent a request on (opened for a reload that the
+  // service worker answers offline, or a spare from a burst of requests) for about a minute, longer
+  // than the test timeout. A test is done with its server when it closes it, so end them all.
+  const me: Host = {
+    url: '', files,
+    close: () => new Promise((ok) => { server.close(() => ok()); server.closeAllConnections(); }),
+  };
   const server = createServer((req, res) => {
     if (me.movedTo) {
       res.writeHead(301, { Location: new URL(req.url ?? '/', me.movedTo).href, 'Cache-Control': 'no-cache' });

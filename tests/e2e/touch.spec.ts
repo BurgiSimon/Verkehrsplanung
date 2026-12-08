@@ -180,6 +180,34 @@ test('on phones the tutorial folds into a pill while the inspector is open', asy
   expect(errors).toEqual([]);
 });
 
+test('in landscape the inspected place stays clear of the side panel when the dock changes under it', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone layout');
+  const errors = await start(page);
+  await freePlay(page);
+  await page.setViewportSize({ width: 667, height: 375 });
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.W === document.getElementById('stage')!.clientWidth)).toBe(true);
+  await page.evaluate(() => (window as any).__kg.cam.fit());
+  // a junction with traffic lights on the far right, where the side panel will open
+  const i = await buildJunction(page, 'right', false);
+  expect(await page.evaluate((i) => { const g = (window as any).__kg.g, r = g.placeLight(i); g.flush(); return r; }, i)).toBe('ok');
+  expect(await page.evaluate((i) => { const a = (window as any).__kg; return a.cam.toScreen((i % a.g.s.cols) * 32, 0)[0] / a.cam.W; }, i)).toBeGreaterThan(0.6);
+  const clear = () => page.evaluate((i) => {
+    const a = (window as any).__kg, [x] = a.cam.toScreen((i % a.g.s.cols) * 32 + 32, 0);
+    return x + document.getElementById('cv')!.getBoundingClientRect().left <= document.getElementById('inspector')!.getBoundingClientRect().left;
+  }, i);
+  await page.evaluate((i) => (window as any).__kg.inspect({ kind: 'tile', i }), i);
+  await expect(page.locator('#inspector')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+  expect(await clear()).toBe(true);
+  // the dock changes size (another tool group): the map re-fits, and the place is kept clear again
+  const fitS = await page.evaluate(() => (window as any).__kg.cam.fitS);
+  await page.evaluate(() => { document.getElementById('tools')!.style.minHeight = '72px'; });
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.fitS)).not.toBe(fitS);
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+  expect(await clear()).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 test('in landscape the toast stays clear of the inspector side panel', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'phone layout');
   const errors = await start(page);

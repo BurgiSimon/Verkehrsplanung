@@ -41,6 +41,8 @@ export const CREAM = '#fff6df';
 /** Wood of the slip board and its hooks. */
 export const PLANK = '#8a5a3c';
 export const HOOK = '#5b3b26';
+/** Shutter of a destination on its Ruhetag. */
+export const SHUTTER = '#9b7b5a';
 /** Background of the Geduld bar. */
 export const BAR_BG = '#e9e1cf';
 /** Light-wood poles of the Baugespann. */
@@ -48,6 +50,14 @@ export const POLE = '#c8a46a';
 /** Nebelmeer outside the playable area, and its winter tone: a cool mist a little darker than the snow, so the bounds stay clear. */
 export const FOG = '#eef2f4';
 export const FOG_WINTER = '#c9d3dc';
+/** The same fog in the dark colour scheme, so it does not glare around the dark panels. */
+export const FOG_DARK = '#2a2f33';
+export const FOG_DARK_WINTER = '#343c44';
+
+/** Nebelmeer colour for a season (3: winter) and colour scheme. */
+export function fogColor(se: number, dark: boolean): string {
+  return dark ? (se === 3 ? FOG_DARK_WINTER : FOG_DARK) : se === 3 ? FOG_WINTER : FOG;
+}
 /** Marchsteine (boundary stones) and their outline. */
 export const MARCH = '#d9d4c7';
 export const MARCH_LINE = '#8f8a7d';

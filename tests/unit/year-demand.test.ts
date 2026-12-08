@@ -459,7 +459,7 @@ describe('year demand: Geduld and Ruhetag', () => {
     Object.assign(bk, { pins: bk.slots + 2, pat: 1 });
     yearSecond(g);
     expect([yr.ended, yr.early, bk.pins]).toEqual([true, true, bk.slots - YEAR.pat.clear]);
-    // «Gemütlich weiterspielen»
+    // «Ohne Herausforderung weiterspielen»
     yr.cont = true;
     yr.hard = false;
     const hearts = S.trips, sent = new Set<Vehicle | Pax>();

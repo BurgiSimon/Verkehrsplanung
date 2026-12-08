@@ -9,7 +9,7 @@ import { phase } from '../core/traffic';
 import type { GameEvent, Train, Vehicle } from '../core/types';
 import type { Camera } from './camera';
 import { StaticLayer } from './chunks';
-import { FOG, FOG_WINTER, PAL, rgba } from './palette';
+import { PAL, fogColor, rgba } from './palette';
 import { drawBarrier, drawFestival, drawPerson, drawRoadworks, drawTrain, drawYearPerson } from './railway';
 import {
   NOSE, drawBoard, drawBus, drawCar, drawMarchStone, drawStake, drawTruck, drawYearBus, drawYearCar, fogDrift, fogTiles, icon, makeBeam,
@@ -31,12 +31,23 @@ export type Selection =
 /** Lines shown on the map while the line tool is active: the existing ones and the one being drawn. */
 export interface LineOverlay { show: boolean; draft: number[]; color: string; focus: number }
 
-export interface RenderOptions { reducedMotion: boolean; showGrid: boolean; showHeat: boolean }
+/** `dark`: the page shows its dark colour scheme (the Nebelmeer follows it; the village keeps its own day and night). */
+export interface RenderOptions { reducedMotion: boolean; showGrid: boolean; showHeat: boolean; dark: boolean }
 
 /** Longest edge of the cached fog puffs (device px); closer up they are shown enlarged, which suits fog. */
 const FOG_PX = 1536;
 /** Tiles of fog puffs beyond the map edges. */
 const FOG_MARGIN = 10;
+/**
+ * Below this zoom (screen pixels per world unit) the slip boards become count badges: a slip would
+ * be under 6 px wide and its quarter band a sliver. Desktop views of medium and large villages and
+ * every phone view get the badges; a small village on a desktop, or any village zoomed in, the boards.
+ */
+export const BOARD_FAR = 0.95;
+/** While the coach explains the boards, they stay boards down to this zoom (the smallest phone's fitted view is about 0.65). */
+export const COACH_BOARD_MIN = 0.55;
+/** The veil over the land in the dark colour scheme, and over winter snow. */
+export const DARK_VEIL = 'rgba(16,20,28,.08)', DARK_VEIL_WINTER = 'rgba(16,20,28,.16)';
 
 export class Renderer {
   readonly layer: StaticLayer;
@@ -50,7 +61,7 @@ export class Renderer {
   hover: HoverInfo | null = null;
   hoverCar: Vehicle | null = null;
   selection: Selection = null;
-  opts: RenderOptions = { reducedMotion: false, showGrid: false, showHeat: false };
+  opts: RenderOptions = { reducedMotion: false, showGrid: false, showHeat: false, dark: false };
   lines: LineOverlay = { show: false, draft: [], color: '#e2007a', focus: -1 };
   dpr = 1;
 
@@ -120,7 +131,7 @@ export class Renderer {
     const se = g.season(), P = PAL[se], dk = g.dark(), du = g.dusk(), rm = this.opts.reducedMotion, year = S.mode === 'year';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // beyond the map: the meadow's edge, or in the Dorfjahr the Nebelmeer, so the fog has one tone everywhere
-    ctx.fillStyle = year ? (se === 3 ? FOG_WINTER : FOG) : P.edge;
+    ctx.fillStyle = year ? fogColor(se, this.opts.dark) : P.edge;
     ctx.fillRect(0, 0, cam.W, cam.H);
     const pending = this.layer.draw(ctx, cam, dpr);
     ctx.setTransform(cam.s * dpr, 0, 0, cam.s * dpr, cam.ox * dpr, cam.oy * dpr);
@@ -198,7 +209,7 @@ export class Renderer {
     const detail = cam.s > 0.9;
     for (const p of g.pax) {
       if (p.dead || (p.st !== 'walk' && p.st !== 'wait') || !inView(p.x, p.y)) continue;
-      if (year && p.home.q >= 0) drawYearPerson(ctx, p, quarterStyle(p.home.q).color);
+      if (year && p.home.q >= 0) drawYearPerson(ctx, p, quarterStyle(p.home.q).color, t, detail, rm);
       else drawPerson(ctx, p, t, detail, rm);
     }
 
@@ -234,9 +245,9 @@ export class Renderer {
 
     if (this.lines.show || this.lines.draft.length) this.drawLines(t, rm);
 
-    // seasonal ambience
+    // seasonal ambience (in the Dorfjahr only over the land, not as specks in the Nebelmeer)
     if (!rm) {
-      const MW = S.cols * T, MH = S.rows * T;
+      const MW = S.cols * T, MH = S.rows * T, yb = year ? S.yr!.bounds : null;
       for (const a of this.amb) {
         if (se === 3) { a.y += dt * (6 + a.s * 7); a.x += Math.sin(t * 0.8 + a.p) * dt * 4; }
         else if (se === 1) { a.x += Math.sin(t * 0.7 + a.p) * dt * 6; a.y += Math.cos(t * 0.6 + a.p * 2) * dt * 6; }
@@ -244,6 +255,7 @@ export class Renderer {
         a.x = (a.x + MW) % MW;
         a.y = (a.y + MH) % MH;
         if (!inView(a.x, a.y, 4)) continue;
+        if (yb && (a.x < yb[0] * T || a.y < yb[1] * T || a.x > (yb[2] + 1) * T || a.y > (yb[3] + 1) * T)) continue;
         if (se === 3) {
           ctx.globalAlpha = 0.85; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(a.x, a.y, 0.7 + a.s * 0.9, 0, TAU); ctx.fill();
           // a snowstorm: twice the flakes
@@ -347,7 +359,7 @@ export class Renderer {
    * jump) and fade in beyond the rim, and the Marchsteine along the edge.
    */
   private drawFog(t: number, rm: boolean, inView: (x: number, y: number, m?: number) => boolean): void {
-    const ctx = this.ctx, S = this.g.s, bounds = S.yr!.bounds, se = this.g.season(), col = se === 3 ? FOG_WINTER : FOG;
+    const ctx = this.ctx, S = this.g.s, bounds = S.yr!.bounds, se = this.g.season(), col = fogColor(se, this.opts.dark);
     const F = T / 2, X0 = bounds[0] * T - F, Y0 = bounds[1] * T - F, X1 = (bounds[2] + 1) * T + F, Y1 = (bounds[3] + 1) * T + F;
     const [vx0, vy0, vx1, vy1] = this.cam.view();
     // everything in view but the bounds and the rim
@@ -371,12 +383,18 @@ export class Renderer {
     // the rim: clear at the bounds, full fog half a tile out
     const rim = () => band(X0 + F, Y0 + F, X1 - F, Y1 - F, F, 0, 1);
     ctx.save();
+    // in the dark colour scheme a light veil dims the land a little (more over winter snow), so it does
+    // not glare inside the dark Nebelmeer and panels; the boards and slips come later, above it
+    if (this.opts.dark) {
+      ctx.fillStyle = se === 3 ? DARK_VEIL_WINTER : DARK_VEIL;
+      ctx.fillRect(X0, Y0, X1 - X0, Y1 - Y0);
+    }
     ctx.fillStyle = col;
     outside();
     ctx.fill('evenodd');
     rim();
     // drifting puffs beyond the rim
-    const puffs = this.fogPuffs(se, col), E = FOG_MARGIN * T, w = S.cols * T + 2 * E, h = S.rows * T + 2 * E;
+    const puffs = this.fogPuffs(col), E = FOG_MARGIN * T, w = S.cols * T + 2 * E, h = S.rows * T + 2 * E;
     const d = fogDrift(t, rm), u = d / (4 * T);
     ctx.save();
     outside();
@@ -391,21 +409,43 @@ export class Renderer {
     // a second veil over the rim and a tile beyond fades the puffs in without a seam
     rim();
     band(X0, Y0, X1, Y1, T, 1, 0);
+    // where the bounds reach the edge of the world there is no land beyond to fade over: the land
+    // fades into the fog just inside the edge instead, so every side of the bounds looks the same
+    const H = F / 2, WW = S.cols * T, WH = S.rows * T;
+    const feather = (x: number, y: number, w: number, h: number, ex: number, ey: number, ix: number, iy: number) => {
+      const gr = ctx.createLinearGradient(ex, ey, ix, iy);
+      gr.addColorStop(0, rgba(col, 0.85));
+      gr.addColorStop(1, rgba(col, 0));
+      ctx.fillStyle = gr;
+      ctx.fillRect(x, y, w, h);
+    };
+    if (bounds[1] === 0) feather(X0, 0, X1 - X0, H, 0, 0, 0, H);
+    if (bounds[3] === S.rows - 1) feather(X0, WH - H, X1 - X0, H, 0, WH, 0, WH - H);
+    if (bounds[0] === 0) feather(0, Y0, H, Y1 - Y0, 0, 0, H, 0);
+    if (bounds[2] === S.cols - 1) feather(WW - H, Y0, H, Y1 - Y0, WW, 0, WW - H, 0);
     ctx.restore();
-    for (const m of marchStones(bounds)) if (inView(m.x * T + T / 2, m.y * T + T / 2, T)) drawMarchStone(ctx, m.x, m.y, m.d);
+    // boundary stones only on plain ground: never on a street, the rails, a lake or a house
+    const C = S.cols, bld = this.g.bld;
+    const plain = (x: number, y: number) => {
+      if (x < 0 || y < 0 || x >= C || y >= S.rows) return true;
+      const i = y * C + x;
+      return !S.road[i] && !S.rail[i] && S.ter[i] !== TER.WATER && bld[i] < 0;
+    };
+    for (const m of marchStones(bounds, plain)) if (inView(m.x * T + T / 2, m.y * T + T / 2, T)) drawMarchStone(ctx, m.x, m.y, m.d);
   }
 
-  /** The fog puffs for the current bounds, season and zoom bucket, drawn once into an offscreen canvas. */
-  private fogPuffs(se: number, col: string): HTMLCanvasElement {
+  /** The fog puffs for the current bounds, fog colour (season and colour scheme) and zoom bucket, drawn once into an offscreen canvas. */
+  private fogPuffs(col: string): HTMLCanvasElement {
     const S = this.g.s, M = FOG_MARGIN, E = M * T, w = S.cols * T + 2 * E, h = S.rows * T + 2 * E;
     const k = Math.min(2 ** Math.round(Math.log2(Math.max(1 / 16, this.cam.s * this.dpr))), FOG_PX / Math.max(w, h));
-    const key = `${S.yr!.bounds.join(',')}|${se}|${k}`;
+    const key = `${S.yr!.bounds.join(',')}|${col}|${k}`;
     if (this.fog?.key === key) return this.fog.canvas;
     // a puff is a large, soft light: a few of them give the sea of fog its calm swell
     const light = document.createElement('canvas');
     light.width = light.height = 64;
     const lc = light.getContext('2d')!, rg = lc.createRadialGradient(32, 32, 0, 32, 32, 32);
-    rg.addColorStop(0, 'rgba(255,255,255,.6)');
+    // white swells on the light fog; on the dark one a slightly lighter mist, so no puff glows
+    rg.addColorStop(0, this.opts.dark ? 'rgba(255,255,255,.07)' : 'rgba(255,255,255,.6)');
     rg.addColorStop(1, rgba(col, 0));
     lc.fillStyle = rg;
     lc.fillRect(0, 0, 64, 64);
@@ -427,15 +467,25 @@ export class Renderer {
     return canvas;
   }
 
+  /**
+   * How the slip boards draw now: 0 as boards on the front of their buildings, else zoomed out so far
+   * that their slips would be specks, as count signs sized for this many world units per screen pixel.
+   * While the coach's second step explains the slips, the board and the Geduld bar, the boards stay
+   * boards on a phone's fitted view too (down to COACH_BOARD_MIN), so what it talks about is on the map.
+   */
+  boardFar(): number {
+    const s = this.cam.s, coach = this.g.s.mode === 'year' && this.g.s.tutorial === 1 && s >= COACH_BOARD_MIN;
+    return s < BOARD_FAR && !coach ? 1 / s : 0;
+  }
+
   /** Year mode, per frame and above the night: the Baugespann, then the slip boards with their Geduld bars and Ruhetag shutters. */
   private drawYear(t: number, rm: boolean, inView: (x: number, y: number, m?: number) => boolean): void {
-    // boards keep a readable size on screen: they grow as the view zooms out, and far out they become count badges
-    const ctx = this.ctx, S = this.g.s, s = this.cam.s, far = s < 0.7 ? 1 / s : 0, k = Math.min(2, Math.max(1, 1.4 / s));
+    const ctx = this.ctx, S = this.g.s, far = this.boardFar();
     const st = S.yr!.stake, [x0, y0, x1, y1] = S.yr!.bounds;
     // nothing shows through the fog
     const seen = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inView(x * T + T / 2, y * T, 50);
     if (st && seen(st.x, st.y)) drawStake(ctx, st, t, rm);
-    for (const b of S.b) if (b.q >= 0 && b.slots > 0 && isShop(b.t) && seen(b.x, b.y)) drawBoard(ctx, b, S.time, t, rm, far, k);
+    for (const b of S.b) if (b.q >= 0 && b.slots > 0 && isShop(b.t) && seen(b.x, b.y)) drawBoard(ctx, b, S.time, t, rm, far);
   }
 
   /** Where a car waiting to leave its driveway stands: x, y and heading. */

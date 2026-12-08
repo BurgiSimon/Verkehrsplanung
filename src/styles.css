@@ -5,8 +5,8 @@
    TYPE    Fredoka for names and numbers, Nunito for text
    LAYOUT  the town fills the window; paper chips float at the top, a wooden tool dock at the bottom, panels over the map */
 :root{color-scheme:light dark;--paper:#fffaf0;--paper-line:#d8c7a3;--paper-shadow:0 2px 0 rgba(90,70,40,.18);--tile:#fff6e6;--wood-a:#b98a5a;--wood-b:#a27447;--wood-ink:#4a3320;--leaf-ink:#2f6e22;--red-title:#d52b1e;--bg:#efe9dc;--panel:#fffcf5;--ink:#1c291f;--soft:#566659;--line:#e4d8bf;--chip:#f6efe0;--panel-line:#d8c7a3;--panel-shadow:0 2px 0 rgba(90,70,40,.18),0 8px 22px rgba(60,40,20,.12);--red:#d52b1e;--red-ink:#b8241a;--lake:#2f7fc1;--leaf:#4f9a3c;--warn:#e3963a;--shadow:0 1px 0 rgba(0,0,0,.04),0 6px 18px rgba(20,40,20,.12)}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#262219;--paper-line:#4a4234;--paper-shadow:0 2px 0 rgba(0,0,0,.4);--tile:#2c271e;--wood-a:#7a5a3a;--wood-b:#634830;--wood-ink:#f3e6cf;--leaf-ink:#8fd27a;--red-title:#f2655a;--bg:#0f1711;--panel:#17221a;--ink:#eef4ea;--soft:#a6b8a8;--line:#2b3a2f;--chip:#1f2c22;--red-ink:#ff8a80;--panel-line:#2b3a2f;--panel-shadow:0 1px 0 rgba(0,0,0,.04),0 6px 18px rgba(20,40,20,.12)}}
-:root[data-theme=dark]{color-scheme:dark;--paper:#262219;--paper-line:#4a4234;--paper-shadow:0 2px 0 rgba(0,0,0,.4);--tile:#2c271e;--wood-a:#7a5a3a;--wood-b:#634830;--wood-ink:#f3e6cf;--leaf-ink:#8fd27a;--red-title:#f2655a;--bg:#0f1711;--panel:#17221a;--ink:#eef4ea;--soft:#a6b8a8;--line:#2b3a2f;--chip:#1f2c22;--red-ink:#ff8a80;--panel-line:#2b3a2f;--panel-shadow:0 1px 0 rgba(0,0,0,.04),0 6px 18px rgba(20,40,20,.12)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#262219;--paper-line:#4a4234;--star-off:#625845;--paper-shadow:0 2px 0 rgba(0,0,0,.4);--tile:#2c271e;--wood-a:#7a5a3a;--wood-b:#634830;--wood-ink:#f3e6cf;--leaf-ink:#8fd27a;--red-title:#f2655a;--bg:#0f1711;--panel:#17221a;--ink:#eef4ea;--soft:#a6b8a8;--line:#2b3a2f;--chip:#1f2c22;--red-ink:#ff8a80;--panel-line:#2b3a2f;--panel-shadow:0 1px 0 rgba(0,0,0,.04),0 6px 18px rgba(20,40,20,.12)}}
+:root[data-theme=dark]{color-scheme:dark;--paper:#262219;--paper-line:#4a4234;--star-off:#625845;--paper-shadow:0 2px 0 rgba(0,0,0,.4);--tile:#2c271e;--wood-a:#7a5a3a;--wood-b:#634830;--wood-ink:#f3e6cf;--leaf-ink:#8fd27a;--red-title:#f2655a;--bg:#0f1711;--panel:#17221a;--ink:#eef4ea;--soft:#a6b8a8;--line:#2b3a2f;--chip:#1f2c22;--red-ink:#ff8a80;--panel-line:#2b3a2f;--panel-shadow:0 1px 0 rgba(0,0,0,.04),0 6px 18px rgba(20,40,20,.12)}
 :root[data-theme=light]{color-scheme:light}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -66,8 +66,10 @@ button.chip::before{content:'';position:absolute;inset:-2px 0}
 #goals summary{list-style:none;cursor:pointer;padding:8px 14px;font:600 16px/1.2 Fredoka,Nunito,sans-serif;display:flex;justify-content:space-between;gap:8px;align-items:center;min-height:44px}
 #goals summary::-webkit-details-marker{display:none}
 #goals summary::after{content:'';order:3;width:8px;height:8px;border-right:2px solid var(--soft);border-bottom:2px solid var(--soft);transform:rotate(45deg) translateY(-3px);flex:none}
-/* Dorfjahr: the closed panel is a small pill; a red count says how many places nobody can reach yet */
-#g-sum[data-warn]:not([data-warn=""])::before{content:attr(data-warn);content:attr(data-warn) / '';order:2;margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--red);color:#fff;font:700 12px/20px Fredoka,Nunito,sans-serif;text-align:center}
+/* Dorfjahr: the closed panel is a small pill; a wooden count says how many places nobody can reach yet (red stays
+   for overflowing boards and Geduld), behind a little house standing on a broken street, so it does not read as
+   Werkhof stock. The summary's aria-label and title say it in words, so the count itself is not read out */
+#g-sum[data-warn]:not([data-warn=""])::before{content:attr(data-warn);content:attr(data-warn) / '';order:2;margin-left:auto;min-width:20px;height:20px;padding:0 6px 0 22px;border-radius:10px;background:#8a5a3c url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 12'%3E%3Cpath fill='%23fffaf0' d='M2.6 4.6 6.6.6l4 4V8.6h-8z'/%3E%3Cpath fill='%238a5a3c' d='M5.7 6h1.8v2.6H5.7z'/%3E%3Cpath fill='%23fffaf0' d='M0 9.4h5.6V12H0zm10.4 0H16V12h-5.6z'/%3E%3C/svg%3E") no-repeat 5px 50%/14px 10.5px;color:#fffaf0;box-shadow:inset 0 -1px 0 rgba(60,40,20,.35);font:700 12px/20px Fredoka,Nunito,sans-serif;text-align:center}
 #app[data-mode=year] #goals:not([open]){width:auto}
 #goals[open] summary::after{transform:rotate(225deg) translateY(-2px)}
 #g-body{padding:0 14px 12px}
@@ -80,9 +82,11 @@ button.chip::before{content:'';position:absolute;inset:-2px 0}
 #g-body li{padding-left:16px;position:relative}
 #g-body li::before{content:'';position:absolute;left:2px;top:.5em;width:7px;height:7px;border-radius:50%;background:var(--leaf)}
 #g-body li.warn::before{background:var(--red)}
+/* the side inspector ends above the zoom buttons (three of 44 px, two gaps of 6 px and 8 px to spare); phones hide them */
+#stage{--zoom-h:152px}
 .zoom{position:absolute;right:var(--pr);bottom:calc(var(--hud-b) + 8px);display:grid;gap:6px;z-index:2}
 .zoom .ib{background:var(--paper);border-color:var(--paper-line);box-shadow:var(--paper-shadow)}
-#inspector{position:absolute;right:var(--pr);top:calc(var(--hud-t) + 8px);width:min(300px,calc(100% - var(--pl) - var(--pr)));max-height:calc(100% - var(--hud-t) - var(--hud-b) - 16px);overflow:auto;overscroll-behavior:contain;touch-action:pan-y;padding:14px 16px 16px;z-index:3;font-size:15px}
+#inspector{position:absolute;right:var(--pr);top:calc(var(--hud-t) + 8px);width:min(300px,calc(100% - var(--pl) - var(--pr)));max-height:calc(100% - var(--hud-t) - var(--hud-b) - 16px - var(--zoom-h));overflow:auto;overscroll-behavior:contain;touch-action:pan-y;padding:14px 16px 16px;z-index:3;font-size:15px}
 #inspector .ih{display:flex;align-items:center;gap:10px;margin:0 40px 10px 0;min-height:44px}
 #inspector h2{font:600 20px/1.15 Fredoka,Nunito,sans-serif;margin:0}
 #inspector .x{position:absolute;right:6px;top:6px;width:44px;height:44px;border:0;background:transparent;border-radius:10px;display:grid;place-items:center}
@@ -188,7 +192,9 @@ nav#tools{--dl:max(8px,env(safe-area-inset-left));--dr:max(8px,env(safe-area-ins
 .band i.s1{--sc:#3f8f34}
 .band i.s2{--sc:#d4823a}
 .band i.s3{--sc:#8fb4d6}
-.band i.done{background:color-mix(in srgb,var(--sc) 40%,var(--paper));box-shadow:none}
+.band i.done{background:color-mix(in srgb,var(--sc) 55%,var(--paper));box-shadow:none}
+/* a day that founded a quarter keeps a thin tick in its colour */
+.band i.done .mk.q{width:6px;height:2px;border-radius:1px;margin-top:auto;margin-bottom:3px;box-shadow:0 0 0 1px color-mix(in srgb,var(--qc) 50%,#000)}
 .band i.now{z-index:1;background:linear-gradient(to top,var(--sc) var(--p),color-mix(in srgb,var(--sc) 30%,var(--paper)) var(--p));outline:2px solid var(--ink);outline-offset:1px}
 .band .mk{width:6px;height:6px;border-radius:50%;box-shadow:0 0 0 1px var(--paper)}
 .band .mk.vote{background:var(--ink)}
@@ -233,7 +239,8 @@ i.mi svg{width:18px;height:18px}
 .mcard .small{color:var(--soft)}
 .mcard .btn{flex:none}
 .stars{display:flex;gap:4px;margin:0}
-.stars span{display:inline-grid;color:var(--line)}
+/* an unearned star: faint, but still a star on the dark card too */
+.stars span{display:inline-grid;color:var(--star-off,var(--line))}
 .stars span.on{color:#d39a3c}
 .stars svg{width:36px;height:36px}
 .stars.sm{display:inline-flex;margin-left:8px;vertical-align:-3px}
@@ -385,10 +392,13 @@ dialog .dlg>.cfoot{position:sticky;bottom:0;z-index:2;margin:0 calc(-1 * var(--p
 .qchip .qe{width:14px;height:14px;flex:none}
 #inspector .qrow{margin:0 0 6px}
 #inspector .board{flex-wrap:wrap}
+#inspector .board>span:first-child{text-wrap:balance}
 #inspector .board>span:last-child{display:flex;flex-wrap:wrap;gap:3px}
 #inspector .board i{width:10px;height:14px;border-radius:2px;border:1.5px solid var(--paper-line)}
 #inspector .board i.on{background:#fff6df;border-color:var(--qc)}
 #inspector .board i.over{background:#fbeceb;border-color:var(--red)}
+/* a claimed slip is folded up, as on the board: a half-length tab in the quarter colour */
+#inspector .board i.done{height:8px;background:var(--qc);border-color:var(--qc)}
 #inspector .bar i.pat{background:var(--qc)}
 #inspector .bar i.pat.low{background:var(--red)}
 #inspector .btn svg{width:20px;height:20px;vertical-align:-4px;margin-right:6px}
@@ -408,7 +418,18 @@ dialog .dlg>.cfoot{position:sticky;bottom:0;z-index:2;margin:0 calc(-1 * var(--p
 @media(max-height:500px) and (orientation:landscape){#fatal{--st:max(8px,env(safe-area-inset-top));--sb:max(8px,env(safe-area-inset-bottom));width:min(640px,calc(100% - var(--sl) - var(--sr)));padding:14px 20px}#fatal[open]{gap:8px}#fatal h2{font-size:22px}#fatal textarea.input{height:56px}}
 /* tablets and small laptops: keep the header on one row */
 @media(min-width:861px) and (max-width:1240px){#t-day{display:none}.meter{width:44px}.town{max-width:10ch}}
+/* the Dorfjahr's wide Jahresband and the Ruhetage chip need the town name's room to stay on one row */
+@media(min-width:861px) and (max-width:1100px){#app[data-mode=year] .town{display:none}}
 @media(min-width:861px) and (max-width:1100px){#t-trips{display:none}}
+/* still too narrow for the Ruhetage chip beside the Jahresband: the date stacks over the band, as on phones */
+@media(min-width:861px) and (max-width:980px){
+  #app[data-mode=year] .chip.year{flex-direction:column;align-items:stretch;justify-content:center;gap:3px}
+  #app[data-mode=year] .chip.year b{font-size:14px}
+  #app[data-mode=year] .band{gap:1px;height:12px}
+  #app[data-mode=year] .band i{flex:1 1 0;width:auto;border-radius:2px}
+  #app[data-mode=year] .band i.now{outline-width:1.5px;outline-offset:0}
+  #app[data-mode=year] .band .mk{width:5px;height:5px}
+}
 /* wide screens: the village name gets whatever room the header has left */
 @media(min-width:1241px){.town{max-width:clamp(10ch,100vw - 1140px,28ch)}}
 @media(max-width:860px){.stats{order:3;flex-basis:100%}.ctrl{order:2}}
@@ -456,6 +477,10 @@ dialog .dlg>.cfoot{position:sticky;bottom:0;z-index:2;margin:0 calc(-1 * var(--p
 @media(min-width:601px) and (max-width:879px) and (min-height:501px){
   #stage>#toast{top:calc(var(--hud-t) + 64px);max-width:min(560px,calc(100% - 32px))}
   #stage.insp>#toast{left:var(--pl);justify-items:start}
+}
+/* portrait screens, where the open goals panel floats over the map: toasts go below it (never down to the dock) */
+@media(max-width:879px) and (min-height:501px){
+  #app #stage:has(>#goals[open])>#toast{top:min(calc(var(--goals-b,0px) + 8px),calc(100% - var(--hud-b,0px) - 72px))}
 }
 /* phones in portrait: compact header, tool tray filling the width, inspector as a bottom sheet */
 @media(max-width:600px){
@@ -506,7 +531,14 @@ dialog .dlg>.cfoot{position:sticky;bottom:0;z-index:2;margin:0 calc(-1 * var(--p
   #app[data-mode=year] #stage>#toast{top:calc(var(--hud-t) + 10px)}
 }
 @media(max-width:400px){#t-trips{display:none}}
-@media(max-width:380px){.ctrl #b-sound{display:none}}
+@media(max-width:387px){.ctrl #b-sound{display:none}}
+/* five control buttons and the Werkhof pill with its count share the first row: the buttons close up (each keeps
+   its 44 px to tap) and the pill comes a little nearer, so its chevron stays */
+@media(min-width:388px) and (max-width:412px){
+  #app[data-mode=year] .ctrl{gap:0}
+  #app[data-mode=year] #goals:not([open]){max-width:calc(100% - var(--ctrl-w,230px) - 16px)}
+  #app[data-mode=year] #goals:not([open]) summary{gap:6px;padding:8px 10px 8px 12px}
+}
 @media(max-width:360px){.stats{gap:4px}.chip{padding:0 8px;gap:4px}}
 @media(max-width:350px){
   header.top{left:max(4px,env(safe-area-inset-left));right:max(4px,env(safe-area-inset-right));column-gap:4px}
@@ -516,6 +548,20 @@ dialog .dlg>.cfoot{position:sticky;bottom:0;z-index:2;margin:0 calc(-1 * var(--p
   .chip{padding:0 7px}
   .chip b{font-size:15px}
   .tool>span.s{font-size:12px}
+  /* the Werkhof pill keeps its count and its chevron, the one cue that it opens */
+  #app[data-mode=year] #goals:not([open]) summary{padding:8px 8px 8px 10px;gap:4px;font-size:15px}
+  #g-sum[data-warn]:not([data-warn=""])::before{padding:0 5px 0 19px;background-position:4px 50%;background-size:12px 9px}
+  /* «Gemeindeversammlung» is one long word: it fits the dialog a little smaller */
+  dialog h2{font-size:24px}
+  /* the Dorfchronik's seasons two by two, so their names and four-digit totals fit their tiles */
+  .cseasons{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+/* the narrowest phones: the same, a tighter pill, and the count without its house, so the pill keeps its chevron */
+@media(max-width:339px){
+  #app[data-mode=year] .ctrl{gap:0}
+  #app[data-mode=year] #goals:not([open]){max-width:calc(100% - var(--ctrl-w,230px) - 16px)}
+  #app[data-mode=year] #goals:not([open]) summary{padding:8px 6px 8px 8px;gap:3px}
+  #g-sum[data-warn]:not([data-warn=""])::before{padding:0 6px;background-image:none}
 }
 /* phones in landscape: one slim header row, inspector as a side panel */
 @media(max-height:500px) and (orientation:landscape){
@@ -546,6 +592,11 @@ dialog .dlg>.cfoot{position:sticky;bottom:0;z-index:2;margin:0 calc(-1 * var(--p
   #tutorial{left:var(--pl);transform:none;bottom:calc(var(--hud-b) + 6px);width:min(380px,calc(100% - var(--pl) - var(--pr)));padding:10px 12px;gap:6px}
   #tutorial p{font-size:14px}
   #goals{top:calc(var(--hud-t) + 6px);max-height:calc(100% - var(--hud-t) - var(--hud-b) - 12px)}
+  /* the chips share the one header row with the controls: the Werkhof pill stays under it, also on landscape
+     phones 600 px wide or less, where the portrait rule would lift it into that row */
+  #app[data-mode=year] #goals:not([open]){top:calc(var(--hud-t) + 6px);max-width:none}
+  #app[data-mode=year] #stage>#toast{top:calc(var(--hud-t) + 6px)}
+  #app[data-mode=year] #stage.insp>#toast{top:calc(var(--hud-t) + 60px)}
   /* toasts sit right of the goals summary instead of on top of it (inside a dialog they stay at the bottom) */
   #stage>#toast{top:calc(var(--hud-t) + 6px);left:calc(var(--pl) + 280px);max-width:calc(100% - var(--pl) - var(--pr) - 288px);transform:none;justify-items:start}
   /* the side panel leaves no room up there: the toast goes under the goals summary, clear of the panel */
