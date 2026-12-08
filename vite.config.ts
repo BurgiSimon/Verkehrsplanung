@@ -69,5 +69,8 @@ export default defineConfig({
   test: {
     include: ['tests/unit/**/*.test.ts'],
     environment: 'node',
+    // CI runners play the simulation about twice as slowly as a laptop: a test that needs 3 s here
+    // must not time out there. The slowest tests still set their own, longer limits.
+    testTimeout: 20_000,
   },
 });

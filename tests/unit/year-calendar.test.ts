@@ -112,7 +112,8 @@ describe('year calendar: a whole year', () => {
       expect(g.houses().length, tag).toBeLessThanOrEqual(MAX_HOUSES.S);
       expect(ms, tag).toBeLessThan(20000);
     }
-  });
+    // six years of up to 20 s each; the first test to play them pays for all, so it needs more than the default
+  }, 120_000);
 
   it('builds every home where its quarter has a place on the same land, and keeps the anchors apart', () => {
     for (const [seed, map] of RUNS) {
@@ -347,7 +348,7 @@ describe('year calendar: room and reach', () => {
         expect(b.door >= 0 || free, `${tag} ${b.t} ${b.id}`).toBe(true);
       }
     }
-  });
+  }, 60_000);
 
   it('a first place across water or rock brings the pieces of the shorter way to the start', () => {
     /** Pieces of one kind a street from tile i to the start's land needs, the other kind blocking. */
