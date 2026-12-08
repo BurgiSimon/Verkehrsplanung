@@ -5,7 +5,8 @@ import indexHtml from '../../index.html?raw';
 import manifest from '../../public/manifest.webmanifest?raw';
 import { QUARTER_COLORS, SERVICES, TOWN_NAMES } from '../../src/core/constants';
 import {
-  ASPHALT_MAIN_YEAR, ASPHALT_YEAR, BAR_BG, CREAM, FOG, FOG_WINTER, HOOK, MARCH, MARCH_LINE, PLANK, POLE, SIGN_BLUE, SWISS_RED, WINDSCREEN,
+  ASPHALT_MAIN_YEAR, ASPHALT_YEAR, BAR_BG, CREAM, FOG, FOG_DARK, FOG_DARK_WINTER, FOG_WINTER, HOOK, MARCH, MARCH_LINE, PLANK, POLE, SHUTTER, SIGN_BLUE, SWISS_RED,
+  WINDSCREEN,
 } from '../../src/render/palette';
 import { icon } from '../../src/render/sprites';
 import { KEYS_DE, KEYS_EN, setLang, t } from '../../src/ui/i18n';
@@ -236,7 +237,7 @@ describe('Kreiselglück keeps its own identity', () => {
     });
 
     it('the other year colours are not Post yellow either', () => {
-      for (const c of [ASPHALT_YEAR, ASPHALT_MAIN_YEAR, CREAM, PLANK, HOOK, BAR_BG, POLE, FOG, FOG_WINTER, MARCH, MARCH_LINE, WINDSCREEN]) {
+      for (const c of [ASPHALT_YEAR, ASPHALT_MAIN_YEAR, CREAM, PLANK, HOOK, SHUTTER, BAR_BG, POLE, FOG, FOG_WINTER, FOG_DARK, FOG_DARK_WINTER, MARCH, MARCH_LINE, WINDSCREEN]) {
         expect(deltaE(c, POST_YELLOW), c).toBeGreaterThanOrEqual(30);
       }
     });

@@ -66,8 +66,9 @@ button.chip::before{content:'';position:absolute;inset:-2px 0}
 #goals summary{list-style:none;cursor:pointer;padding:8px 14px;font:600 16px/1.2 Fredoka,Nunito,sans-serif;display:flex;justify-content:space-between;gap:8px;align-items:center;min-height:44px}
 #goals summary::-webkit-details-marker{display:none}
 #goals summary::after{content:'';order:3;width:8px;height:8px;border-right:2px solid var(--soft);border-bottom:2px solid var(--soft);transform:rotate(45deg) translateY(-3px);flex:none}
-/* Dorfjahr: the closed panel is a small pill; a red count says how many places nobody can reach yet */
-#g-sum[data-warn]:not([data-warn=""])::before{content:attr(data-warn);content:attr(data-warn) / '';order:2;margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--red);color:#fff;font:700 12px/20px Fredoka,Nunito,sans-serif;text-align:center}
+/* Dorfjahr: the closed panel is a small pill; a wooden count says how many places nobody can reach yet (red stays
+   for overflowing boards and Geduld). The summary's aria-label says it in words, so the count itself is not read out */
+#g-sum[data-warn]:not([data-warn=""])::before{content:attr(data-warn);content:attr(data-warn) / '';order:2;margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:#8a5a3c;color:#fffaf0;box-shadow:inset 0 -1px 0 rgba(60,40,20,.35);font:700 12px/20px Fredoka,Nunito,sans-serif;text-align:center}
 #app[data-mode=year] #goals:not([open]){width:auto}
 #goals[open] summary::after{transform:rotate(225deg) translateY(-2px)}
 #g-body{padding:0 14px 12px}
@@ -188,7 +189,9 @@ nav#tools{--dl:max(8px,env(safe-area-inset-left));--dr:max(8px,env(safe-area-ins
 .band i.s1{--sc:#3f8f34}
 .band i.s2{--sc:#d4823a}
 .band i.s3{--sc:#8fb4d6}
-.band i.done{background:color-mix(in srgb,var(--sc) 40%,var(--paper));box-shadow:none}
+.band i.done{background:color-mix(in srgb,var(--sc) 55%,var(--paper));box-shadow:none}
+/* a day that founded a quarter keeps a thin tick in its colour */
+.band i.done .mk.q{width:6px;height:2px;border-radius:1px;margin-top:auto;margin-bottom:3px;box-shadow:0 0 0 1px color-mix(in srgb,var(--qc) 50%,#000)}
 .band i.now{z-index:1;background:linear-gradient(to top,var(--sc) var(--p),color-mix(in srgb,var(--sc) 30%,var(--paper)) var(--p));outline:2px solid var(--ink);outline-offset:1px}
 .band .mk{width:6px;height:6px;border-radius:50%;box-shadow:0 0 0 1px var(--paper)}
 .band .mk.vote{background:var(--ink)}

@@ -197,6 +197,82 @@ test('after the first town meeting the dock and the goals panel show what was gr
   expect(errors).toEqual([]);
 });
 
+test('the Werkhof pill counts the places nobody can reach, in wood, and not while the coach explains the first street', async ({ page }) => {
+  const errors = await startYear(page, YEAR.replace('tut=0', 'tut=1'));
+  const sum = page.locator('#g-sum');
+  await expect(page.locator('#tutorial')).toBeVisible();
+  // day 1: one home has no street yet, but the coach is just asking for it
+  expect(await page.evaluate(() => (window as any).__kg.g.status().noDoor)).toBe(1);
+  await expect(sum).toHaveAttribute('data-warn', '');
+  await expect(sum).toHaveAccessibleName('Werkhof');
+  await page.locator('#tutorial [data-t=skip]').click();
+  await expect(page.locator('#tutorial')).toBeHidden();
+  await expect(sum).toHaveAttribute('data-warn', '1');
+  await expect(sum).toHaveAccessibleName('Werkhof, ein Ort ohne Anschluss');
+  // places, not hint lines: two homes without a street are one line in the panel and a 2 on the pill
+  const n = await page.evaluate(() => {
+    const app = (window as any).__kg, g = app.g, h = g.s.b.find((b: any) => b.t === 'house' && b.door >= 0);
+    app.setPaused(true);
+    h.door = -1;
+    const st = g.status();
+    return st.shopsNoDoor.length + st.worksNoDoor.length + st.noDoor + st.lost;
+  });
+  expect(n).toBe(2);
+  await expect(sum).toHaveAttribute('data-warn', '2');
+  await expect(sum).toHaveAccessibleName('Werkhof, 2 Orte ohne Anschluss');
+  // red stays for overflowing boards and Geduld: the count is wooden
+  const bg = await sum.evaluate((e) => getComputedStyle(e, '::before').backgroundColor);
+  expect(bg).toBe('rgb(138, 90, 60)');
+  // a Gemütlich village founded next does not inherit the count
+  await page.locator('#b-menu').click();
+  await page.locator('[data-a=new]').click();
+  await page.locator('.cards.modes label.card').nth(1).click();
+  await expect(page.locator('input[name=mode][value=cozy]')).toBeChecked();
+  await page.getByRole('button', { name: 'Dorf gründen' }).click();
+  await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page.locator('#c-money')).toBeVisible();
+  await expect(sum).toHaveAttribute('data-warn', '');
+  await expect(sum).toHaveAccessibleName(/^Stufe 1/);
+  expect(errors).toEqual([]);
+});
+
+for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }]) {
+  test(`on a ${size.width} × ${size.height} portrait phone the first coach step keeps the home without a street in view, above the coach card`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'portrait phones');
+    await page.setViewportSize(size);
+    const errors = await startYear(page, YEAR.replace('tut=0', 'tut=1'));
+    await expect(page.locator('#tutorial')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+    const r = await page.evaluate(() => {
+      const app = (window as any).__kg, cv = document.getElementById('cv')!.getBoundingClientRect();
+      const top = document.getElementById('tutorial')!.getBoundingClientRect().top, head = document.querySelector('header.top .stats')!.getBoundingClientRect().bottom;
+      const h = app.g.s.b.find((b: any) => b.t === 'house' && b.door < 0);
+      const [x, y0] = app.cam.toScreen(h.x * 32, h.y * 32), [, y1] = app.cam.toScreen(h.x * 32 + 32, h.y * 32 + 32);
+      return { top: Math.round(top), head: Math.round(head), y0: Math.round(cv.top + y0), y1: Math.round(cv.top + y1), x: Math.round(cv.left + x) };
+    });
+    expect(r.y1, JSON.stringify({ size, ...r })).toBeLessThanOrEqual(r.top);
+    expect(r.y0).toBeGreaterThanOrEqual(r.head);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('the Nebelmeer follows the colour scheme, so it does not glare around the dark panels', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  const errors = await startYear(page);
+  // the canvas corner lies in the fog
+  const corner = () => page.evaluate(() => {
+    const cv = document.getElementById('cv') as HTMLCanvasElement;
+    return Math.max(...cv.getContext('2d')!.getImageData(2, 2, 1, 1).data.slice(0, 3));
+  });
+  expect(await page.evaluate(() => (window as any).__kg.r.opts.dark)).toBe(true);
+  await expect.poll(corner).toBeLessThan(90);
+  // and it turns light again with the system setting
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(() => page.evaluate(() => (window as any).__kg.r.opts.dark)).toBe(false);
+  await expect.poll(corner).toBeGreaterThan(180);
+  expect(errors).toEqual([]);
+});
+
 test('the Dorfjahr shows no money anywhere', async ({ page }) => {
   const errors = await startYear(page);
   await advance(page, 200);
@@ -311,7 +387,8 @@ test.describe('in English', () => {
     const errors = await startYear(page);
     await expect(page.locator('#t-date')).toHaveText('Day 1 · Spring');
     await expect(page.locator('#d-label')).toHaveText('Depot');
-    await expect(page.locator('#c-year')).toHaveAttribute('aria-label', 'Village year: day 1 of 12, Spring. Open statistics');
+    await expect(page.locator('#c-year')).toHaveAttribute('aria-label', 'Village year: day 1 of 12, Spring. New quarter on day 2. Open statistics');
+    await expect(page.locator('#g-sum')).toHaveAccessibleName('Depot, one place not connected');
     expect(errors).toEqual([]);
   });
 });

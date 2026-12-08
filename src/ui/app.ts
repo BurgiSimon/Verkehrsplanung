@@ -59,6 +59,11 @@ const STAMP_HIT_MS = 300;
 const STAMP_MS = 600;
 /** Sim seconds the last step of the Dorfjahr tutorial stays before it goes by itself. */
 const TUT_YEAR_LAST = 15;
+/**
+ * While the coach of the Dorfjahr shows, the map may shrink by up to this share so that what it
+ * talks about (the homes without a street, the destinations) stays clear of its card.
+ */
+const COACH_FOCUS_COST = 0.6;
 /** At most this many highlights in the Dorfchronik. */
 const CHRON_LINES = 12;
 const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -243,6 +248,7 @@ export class App {
     setLang(settings.lang);
     this.r = new Renderer(this.cv, this.placeholderGame(), this.cam);
     this.applyMotion();
+    this.watchScheme();
     this.input = new Input(this, this.cv);
     this.buildChrome();
     this.initDialog();
@@ -564,13 +570,17 @@ export class App {
       this.tutBox = this.tallest(tut, box(tut), stage.height);
       if (folded) this.stage.classList.add('insp');
     }
-    // the town entrance and the start street should not end up under a panel
+    // the town entrance and the start street should not end up under a panel, nor, while the coach of
+    // the Dorfjahr talks about them, the homes that have no street yet (its first step asks for them)
+    // and the destinations with their slip boards: for those the map may shrink a little more, as a
+    // small phone's coach card takes much of the screen
     const spot = (x: number, y: number, m: number): Box => ({ x0: (x - m) * T, y0: (y - m) * T, x1: (x + 1 + m) * T, y1: (y + 1 + m) * T });
-    const gate = this.g?.gate();
-    const focus = S ? [spot(S.start[0], S.start[1], 1), ...(gate ? [spot(gate.x, gate.y, 0)] : [])] : [];
+    const gate = this.g?.gate(), coach = !!S && !!this.g?.year && !!this.tutBox && S.tutorial >= 0;
+    const told = coach ? S.b.filter((b) => (b.t === 'house' ? b.door < 0 && S.tutorial === 0 : b.q >= 0)).map((b) => spot(b.x, b.y, 0)) : [];
+    const focus = S ? [spot(S.start[0], S.start[1], 1), ...(gate ? [spot(gate.x, gate.y, 0)] : []), ...told] : [];
     // the header's notes, the dock and the Werkhof tag on it (a hidden tag measures empty and is left out)
     const hud = [...this.header.querySelectorAll<HTMLElement>('.brand, .stats, .ctrl'), $('tools'), $('d-tag')].map(box);
-    return { need: [box(docked ? goals : $('g-sum')), ...hud], nice: this.tutBox ? [this.tutBox] : [], focus };
+    return { need: [box(docked ? goals : $('g-sum')), ...hud], nice: this.tutBox ? [this.tutBox] : [], focus, focusCost: coach ? COACH_FOCUS_COST : undefined };
   }
 
   /**
@@ -602,6 +612,17 @@ export class App {
     const h = Math.max(this.tutTall.h, b.y1 - b.y0);
     // grow away from the screen edge the panel sits on
     return b.y0 > stageH - b.y1 ? { ...b, y0: b.y1 - h } : { ...b, y1: b.y0 + h };
+  }
+
+  /** The Nebelmeer follows the page's colour scheme (data-theme, else the system setting), also when it changes. */
+  private watchScheme(): void {
+    const mq = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+    const apply = () => {
+      const th = document.documentElement.dataset.theme;
+      this.r.opts.dark = th === 'dark' || (th !== 'light' && !!mq?.matches);
+    };
+    apply();
+    mq?.addEventListener?.('change', apply);
   }
 
   applyMotion(): void {
@@ -1154,7 +1175,10 @@ export class App {
     const season = tt('season.' + st.season), cy = $('c-year');
     $('t-date').textContent = tt('hud.day', { n: st.day, season });
     // from the second year on, the year comes first: the label ends with what a click does
-    const yearTxt = (st.yearN > 1 ? `${tt('hud.yearN', { n: st.yearN })} · ` : '') + tt('hud.year', { n: st.dayInYear, of: YEAR.days, season });
+    // and what comes next (the panel with it may be closed): the next destination, else the next quarter
+    const next = st.nextStake ? tt('goals.nextStake', { shop: tt('svc.' + st.nextStake.t), n: st.nextStake.day })
+      : st.nextQuarterDay !== null ? tt('goals.nextQuarter', { n: st.nextQuarterDay }) : '';
+    const yearTxt = (st.yearN > 1 ? `${tt('hud.yearN', { n: st.yearN })} · ` : '') + tt('hud.year', { n: st.dayInYear, of: YEAR.days, season, next: next && ` ${next}.` });
     if (cy.title !== yearTxt) { cy.title = yearTxt; cy.setAttribute('aria-label', yearTxt); }
     const ch = $('c-hearts'), heartsTxt = tt('hud.hearts', { count: st.hearts });
     $('t-hearts').textContent = num(st.hearts);
@@ -1180,18 +1204,20 @@ export class App {
       this.bandKeys[k] = key;
       el.className = `s${c.season}${c.done ? ' done' : ''}${c.now ? ' now' : ''}`;
       el.style.setProperty('--p', `${p}%`);
-      // marks only on the days to come: on a day gone by they tell nothing any more
-      el.innerHTML = c.done ? '' : (c.vote ? `<b class="mk vote" title="${esc(tt('band.vote'))}"></b>` : '')
-        + (c.stake && shop ? `<b class="mk stake" title="${esc(tt('band.stake', { shop }))}"></b>` : '')
-        + (c.quarter >= 0 ? `<b class="mk q" style="--qc:${QUARTER_COLORS[c.quarter]}" title="${esc(tt('band.quarter', { quarter: tt('q.' + c.quarter) }))}"></b>` : '');
+      // marks on the days to come; a day gone by keeps only a thin tick in the colour of the quarter it founded
+      const q = c.quarter >= 0 ? `<b class="mk q" style="--qc:${QUARTER_COLORS[c.quarter]}" title="${esc(tt(c.done ? 'band.founded' : 'band.quarter', { quarter: tt('q.' + c.quarter) }))}"></b>` : '';
+      el.innerHTML = c.done ? q : (c.vote ? `<b class="mk vote" title="${esc(tt('band.vote'))}"></b>` : '')
+        + (c.stake && shop ? `<b class="mk stake" title="${esc(tt('band.stake', { shop }))}"></b>` : '') + q;
     });
   }
 
   private goals(): void {
     if (this.g.year) { this.yearGoals(); return; }
     const g = this.g, S = g.s, a = tripsForLevel(S.level), b = tripsForLevel(S.level + 1), st = g.status();
-    const m = S.mission, def = m ? missionDef(m.id) : undefined;
-    $('g-sum').textContent = def ? tt('goals.sumMission', { name: tt('mission.' + def.id), count: Math.max(0, Math.ceil(missionDaysLeft(g))) }) : tt('goals.sum', { n: S.level, a: num(Math.max(0, S.trips - a)), b: num(b - a) });
+    const m = S.mission, def = m ? missionDef(m.id) : undefined, sum = $('g-sum');
+    sum.textContent = def ? tt('goals.sumMission', { name: tt('mission.' + def.id), count: Math.max(0, Math.ceil(missionDaysLeft(g))) }) : tt('goals.sum', { n: S.level, a: num(Math.max(0, S.trips - a)), b: num(b - a) });
+    // the Werkhof count of a Dorfjahr played before in this window does not carry over
+    if (sum.dataset.warn) { sum.dataset.warn = ''; sum.removeAttribute('aria-label'); }
     const li: [string, string][] = [];
     let top = '';
     if (def && m) {
@@ -1234,11 +1260,16 @@ export class App {
 
   /** Dorfjahr goals: what the Werkhof holds, what comes next, and places nobody can reach. */
   private yearGoals(): void {
-    const g = this.g, ys = g.yearStatus();
-    // the chips show day and hearts: the summary names what the panel holds, with a badge for places nobody can reach
-    const warn = doorWarnings(g.status());
-    $('g-sum').textContent = tt('dock.werkhof');
-    $('g-sum').dataset.warn = warn.length ? String(warn.length) : '';
+    const g = this.g, S = g.s, ys = g.yearStatus(), st = g.status();
+    // the chips show day and hearts: the summary names what the panel holds, with a count of the places
+    // nobody can reach yet (homes and destinations, not hint lines), said in words to screen readers;
+    // none while the coach shows (its first step asks for exactly those streets)
+    const warn = doorWarnings(st), sum = $('g-sum');
+    const n = S.tutorial >= 0 ? 0 : st.shopsNoDoor.length + st.worksNoDoor.length + st.noDoor + st.lost;
+    const label = n ? tt('goals.sumHints', { name: tt('dock.werkhof'), count: n }) : null;
+    sum.textContent = tt('dock.werkhof');
+    sum.dataset.warn = n ? String(n) : '';
+    if (sum.getAttribute('aria-label') !== label) { if (label) sum.setAttribute('aria-label', label); else sum.removeAttribute('aria-label'); }
     const stock = INV_KEYS.filter((k) => ys.inv[k] > 0)
       .map((k) => `<li>${t('goals.invRow', { item: cap(tt('inv.' + k)), free: num(ys.free[k]), total: num(ys.inv[k]) })}</li>`).join('');
     const li: [string, string][] = [['event', t('goals.nextVote', { n: ys.nextVoteDay })]];

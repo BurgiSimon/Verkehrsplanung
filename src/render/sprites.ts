@@ -6,7 +6,7 @@ import { hash } from '../core/rng';
 import type { Building, GameState, YearState } from '../core/types';
 import {
   ASPHALT, ASPHALT_MAIN, ASPHALT_MAIN_YEAR, ASPHALT_YEAR, BAR_BG, CREAM, HOOK, MARCH, MARCH_LINE, PLANK, POLE, QUARTER,
-  SIGN_BLUE, SWISS_RED, WINDSCREEN, mix, rgba, shade, type SeasonPalette,
+  SHUTTER, SIGN_BLUE, SWISS_RED, WINDSCREEN, mix, rgba, shade, type SeasonPalette,
 } from './palette';
 
 type Ctx = CanvasRenderingContext2D;
@@ -343,7 +343,7 @@ export function drawBuilding(g: Ctx, game: Game, b: Building, se: number): void 
     case 'work': drawWork(g, b, se); break;
     default: drawShop(g, b, se, c);
   }
-  if (year && isShop(b.t)) badge(g, b.q, b.x * T + 27.4, b.y * T + 27.4, 3.6);
+  if (year && isShop(b.t)) badge(g, b.q, b.x * T + SEAL.x, b.y * T + SEAL.y, SEAL.r);
 }
 
 /** Town entrance: the cantonal road leaving the map plus a blue place-name sign. */
@@ -897,31 +897,44 @@ function drawChalet(g: Ctx, b: Building, se: number): void {
 export interface Rect { x: number; y: number; w: number; h: number }
 /** Size of an order slip. */
 const SLIP_W = 0.19 * T, SLIP_H = 0.27 * T;
+/** The quarter seal in the front corner of a year destination (tile-local), on the building and on its board. */
+const SEAL = { x: 27.4, y: 27.4, r: 3.6 } as const;
 
 /**
- * Where the slip board of a destination sits, in tile-local units: the plank above the
- * building, `slots` hooks on it, a slip on each of the first min(pins, slots) hooks (the first
- * min(claims, pins) folded: someone is on the way), the overflow stacked to the right, and
- * the Geduld bar under the plank. Slips and overflow give the top centre of each slip.
+ * Where the slip board of a destination sits, in tile-local units: a notice board on the front of
+ * the building, under its awning and sign, so it never reaches into the tiles around (a road, the
+ * railway, a neighbour's roof). `slots` hooks on it, in one row of full-length slips up to four, in
+ * two rows of short ones above that; a slip on each of the first min(pins, slots) hooks (the first
+ * min(claims, pins) folded: someone is on the way); how many slips are over and where their red tag
+ * is pinned (the top right corner); the Geduld bar along the bottom and the quarter seal beside it.
+ * Hooks and slips give the top centre of each slip, `h` their length.
  */
 export function slipLayout(b: Pick<Building, 'slots' | 'pins' | 'claims'>): {
-  plank: Rect; bar: Rect; hooks: { x: number; y: number }[]; slips: { x: number; y: number; folded: boolean }[]; over: { x: number; y: number }[];
+  plank: Rect; bar: Rect; seal: { x: number; y: number; r: number }; tag: { x: number; y: number }; h: number;
+  hooks: { x: number; y: number }[]; slips: { x: number; y: number; folded: boolean }[]; over: number;
 } {
-  const w = 0.9 * T, h = 0.32 * T, px = (T - w) / 2, py = -14.6, n = Math.max(0, b.slots), on = Math.min(b.pins, n), folded = Math.min(b.claims, b.pins);
-  const hooks = Array.from({ length: n }, (_, k) => ({ x: px + (w * (k + 0.5)) / n, y: py + 1.6 }));
+  const w = 0.9 * T, h = 0.47 * T, px = (T - w) / 2, py = 0.455 * T, n = Math.max(0, b.slots), on = Math.min(b.pins, n), folded = Math.min(b.claims, b.pins);
+  const rows = n > 4 ? 2 : 1, per = Math.ceil(n / rows), sh = rows > 1 ? SLIP_H / 2 - 0.2 : SLIP_H, inner = w - 3.2;
+  const hooks = Array.from({ length: n }, (_, k) => {
+    const r = Math.floor(k / per), c = k % per;
+    return { x: px + 1.6 + (inner * (c + 0.5)) / per, y: py + 1.5 + r * (sh + 0.5) };
+  });
   return {
     plank: { x: px, y: py, w, h },
-    bar: { x: px, y: py + h + 0.8, w, h: 0.1 * T },
+    bar: { x: px + 1.5, y: py + h - 3.9, w: SEAL.x - SEAL.r - px - 2.6, h: 2.6 },
+    seal: SEAL,
+    tag: { x: px + w - 4, y: py - 0.6 },
+    h: sh,
     hooks,
     slips: hooks.slice(0, on).map((p, k) => ({ ...p, folded: k < folded })),
-    over: Array.from({ length: Math.max(0, b.pins - n) }, (_, k) => ({ x: px + w + 1.8 + k * 2.4, y: py + 1 + k * 1.5 })),
+    over: Math.max(0, b.pins - n),
   };
 }
 
-/** Geduld bar fill: 0.9 T at full impatience, in the quarter colour c that turns to Swiss red from 60 % on. */
-export function barFill(pat: number, c: string): { w: number; color: string } {
+/** Geduld bar fill: the full width w at full impatience, in the quarter colour c that turns to Swiss red from 60 % on. */
+export function barFill(pat: number, c: string, w = 0.9 * T): { w: number; color: string } {
   const p = Math.max(0, Math.min(1, pat)), u = (p - 0.6) / 0.4;
-  return { w: 0.9 * T * p, color: u <= 0 ? c : u >= 1 ? SWISS_RED : mix(c, SWISS_RED, u) };
+  return { w: w * p, color: u <= 0 ? c : u >= 1 ? SWISS_RED : mix(c, SWISS_RED, u) };
 }
 
 /** Tiles under the Nebelmeer (1): those outside the year bounds; none outside the Dorfjahr. */
@@ -965,22 +978,32 @@ export function drawMarchStone(g: Ctx, x: number, y: number, d: number): void {
   g.strokeStyle = rgba(MARCH_LINE, 0.55); g.lineWidth = 0.6; g.stroke();
 }
 
-/** Door of a destination (world units), for the shutters of a Ruhetag. */
-function doorOf(b: Building): Rect {
-  const x = b.x * T, y = b.y * T;
-  if (b.t === 'school') return { x: x + 9.2, y: y + 22, w: 4.4, h: 7 };
-  if (b.t === 'doctor') return { x: x + 19, y: y + 23.7, w: 6, h: 5.3 };
-  if (b.t === 'market') return { x: x + 13.5, y: y + 21, w: 5, h: 8 };
-  return { x: x + 19, y: y + 21, w: 6.5, h: 8 };
-}
-
-/** An order slip hanging from its top centre: cream paper with a band in the quarter colour and the emblem. */
-function slip(g: Ctx, x: number, y: number, h: number, qc: string, shape: QuarterShape, edge = ''): void {
-  rr(g, x - SLIP_W / 2, y, SLIP_W, h, 0.6);
+/**
+ * An order slip of length h hanging from its top centre: cream paper with a band in the quarter
+ * colour (a third of the slip, edged darker so light colours still read) and the emblem, rimmed the
+ * same way. A folded slip (someone is on the way) is turned up to a tab half as long (a short slip
+ * keeps its length), all in the quarter colour, with a cream tick.
+ */
+function slip(g: Ctx, x: number, y: number, qc: string, shape: QuarterShape, folded = false, h = SLIP_H): void {
+  const l = x - SLIP_W / 2, dark = shade(qc, -0.45);
+  if (folded) {
+    const f = h > SLIP_H * 0.6 ? h * 0.5 : h, u = Math.min(1, f / 4.3);
+    rr(g, l, y, SLIP_W, f, 0.7);
+    g.fillStyle = qc; g.fill();
+    g.strokeStyle = dark; g.lineWidth = 0.5; g.stroke();
+    g.strokeStyle = CREAM; g.lineWidth = 0.9 * u; g.lineCap = 'round'; g.lineJoin = 'round';
+    g.beginPath(); g.moveTo(x - 1.5 * u, y + f * 0.52); g.lineTo(x - 0.4 * u, y + f * 0.78); g.lineTo(x + 1.6 * u, y + f * 0.26); g.stroke();
+    return;
+  }
+  rr(g, l, y, SLIP_W, h, 0.6);
   g.fillStyle = CREAM; g.fill();
-  if (edge) { g.strokeStyle = edge; g.lineWidth = 0.7; g.stroke(); }
-  g.fillStyle = qc; g.fillRect(x - SLIP_W / 2 + 0.3, y + 0.3, SLIP_W - 0.6, 2);
-  if (h > SLIP_H * 0.6) drawEmblem(g, shape, x, y + h * 0.6, 2, qc);
+  g.strokeStyle = 'rgba(60,40,20,.35)'; g.lineWidth = 0.4; g.stroke();
+  const band = h * 0.35, r = Math.min(1.9, (h - band) * 0.36);
+  g.fillStyle = qc; g.fillRect(l + 0.35, y + 0.35, SLIP_W - 0.7, band - 0.35);
+  g.fillStyle = dark; g.fillRect(l + 0.35, y + band - 0.45, SLIP_W - 0.7, 0.45);
+  const ey = y + band + (h - band) * 0.5;
+  drawEmblem(g, shape, x, ey, r, dark);
+  drawEmblem(g, shape, x, ey, r * 0.82, qc);
 }
 
 /** The Geduld bar of a destination with its fill at the given opacity. */
@@ -994,62 +1017,67 @@ function gedBar(g: Ctx, r: Rect, fill: { w: number; color: string }, alpha: numb
 }
 
 /**
- * Per-frame board over a year destination: plank, hooks, slips, overflow, Geduld bar (pulsing
- * from 75 % unless motion is reduced) and shutters during the Ruhetag. `k` (≥ 1) enlarges the
- * board around the bottom of its bar, so it keeps a readable size on screen as the view zooms
- * out; a calm, empty board fades to a faint signboard. With `far` > 0 (world units per screen
- * pixel, zoomed far out) only a slip count (red when it overflows) and the Geduld bar show,
- * and nothing at all at a calm place.
+ * Per-frame notice board on the front of a year destination (see slipLayout): hooks, slips,
+ * overflow, the Geduld bar (pulsing from 75 % unless motion is reduced) and the quarter seal; during
+ * a Ruhetag a shutter is down over it. It stays on its own tile at every zoom. With `far` > 0
+ * (world units per screen pixel, zoomed far out) only a slip count (red when it overflows) and the
+ * Geduld bar show, sized in screen pixels, and nothing at all at a calm place.
  */
-export function drawBoard(g: Ctx, b: Building, now: number, t: number, rm: boolean, far: number, k = 1): void {
-  const x = b.x * T, y = b.y * T, { color: qc, shape } = quarterStyle(b.q), L = slipLayout(b), fill = barFill(b.pat, qc);
-  const pulse = b.pat >= 0.75 && !rm ? 0.85 + 0.15 * Math.sin(t * 1.5 * TAU) : 1;
-  const idle = b.pins === 0 && b.pat < 0.02 && now >= b.calm;
-  if (now < b.calm) {
-    const d = doorOf(b);
-    g.fillStyle = '#9b7b5a'; g.fillRect(d.x, d.y, d.w, d.h);
-    g.strokeStyle = 'rgba(60,40,20,.45)'; g.lineWidth = 0.5;
-    g.beginPath();
-    for (let yy = d.y + 1.3; yy < d.y + d.h; yy += 1.3) { g.moveTo(d.x, yy); g.lineTo(d.x + d.w, yy); }
-    g.stroke();
-  }
+export function drawBoard(g: Ctx, b: Building, now: number, t: number, rm: boolean, far: number): void {
+  const x = b.x * T, y = b.y * T, { color: qc, shape } = quarterStyle(b.q), L = slipLayout(b);
+  const pulse = b.pat >= 0.75 && !rm ? 0.85 + 0.15 * Math.sin(t * 1.5 * TAU) : 1, rest = now < b.calm;
   if (far) {
-    if (idle) return;
-    // sized in screen pixels (far = world units per pixel), so it stays readable
-    const w = Math.max(L.bar.w, 18 * far), bar = { x: x + T / 2 - w / 2, y: y - 4.5 * far, w, h: 3.5 * far };
-    if (b.pat > 0) gedBar(g, bar, { ...fill, w: (fill.w / L.bar.w) * w }, pulse);
+    if (b.pins === 0 && b.pat < 0.02 && !rest) return;
+    // sized in screen pixels (far = world units per pixel), so it stays readable: a pin over the building
+    const w = Math.max(L.plank.w, 18 * far), bar = { x: x + T / 2 - w / 2, y: y - 4.5 * far, w, h: 3.5 * far };
+    if (b.pat > 0) gedBar(g, bar, barFill(b.pat, qc, w), pulse);
     const r = 6.5 * far, cx = x + T / 2, cy = bar.y - r - far, over = b.pins > b.slots;
-    g.fillStyle = over ? SWISS_RED : CREAM; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
-    if (!over) { g.strokeStyle = qc; g.lineWidth = 1.6 * far; g.stroke(); }
-    g.fillStyle = over ? CREAM : '#3d3226'; g.font = `700 ${8.5 * far}px Fredoka, Nunito, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillStyle = over ? SWISS_RED : rest ? SHUTTER : CREAM; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
+    g.strokeStyle = over ? shade(SWISS_RED, -0.3) : shade(qc, -0.2); g.lineWidth = 1.6 * far; g.stroke();
+    g.fillStyle = over || rest ? CREAM : '#3d3226'; g.font = `700 ${8.5 * far}px Fredoka, Nunito, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(String(b.pins), cx, cy + 0.3 * far);
     g.textAlign = 'start'; g.textBaseline = 'alphabetic';
     return;
   }
-  const p = L.plank, ax = x + T / 2, ay = y + L.bar.y + L.bar.h;
-  g.save();
-  g.translate(ax, ay); g.scale(k, k); g.translate(-ax, -ay);
-  g.globalAlpha = idle ? 0.45 : 1;
-  g.fillStyle = 'rgba(40,30,20,.22)'; rr(g, x + p.x + 0.8, y + p.y + 1, p.w, p.h, 1.6); g.fill();
-  g.fillStyle = PLANK; rr(g, x + p.x, y + p.y, p.w, p.h, 1.6); g.fill();
-  g.strokeStyle = 'rgba(255,230,190,.25)'; g.lineWidth = 0.5;
-  g.beginPath(); g.moveTo(x + p.x + 1.5, y + p.y + p.h * 0.62); g.lineTo(x + p.x + p.w - 1.5, y + p.y + p.h * 0.62); g.stroke();
-  g.fillStyle = HOOK;
-  for (const h of L.hooks) { g.beginPath(); g.arc(x + h.x, y + h.y, 0.8, 0, TAU); g.fill(); }
-  for (const s of L.slips) {
-    g.globalAlpha = s.folded ? 0.6 : 1;
-    slip(g, x + s.x, y + s.y, s.folded ? SLIP_H / 2 : SLIP_H, qc, shape);
+  const p = L.plank, px = x + p.x, py = y + p.y;
+  g.fillStyle = 'rgba(40,30,20,.25)'; rr(g, px + 0.6, py + 0.9, p.w, p.h, 2); g.fill();
+  g.fillStyle = HOOK; rr(g, px, py, p.w, p.h, 2); g.fill();
+  g.fillStyle = PLANK; rr(g, px + 0.8, py + 0.8, p.w - 1.6, p.h - 1.6, 1.4); g.fill();
+  if (rest) {
+    // Ruhetag: the shutter is down
+    g.fillStyle = SHUTTER; rr(g, px + 0.8, py + 0.8, p.w - 1.6, p.h - 1.6, 1.4); g.fill();
+    g.strokeStyle = 'rgba(60,40,20,.4)'; g.lineWidth = 0.5;
+    g.beginPath();
+    for (let yy = py + 2.4; yy < py + p.h - 1; yy += 1.6) { g.moveTo(px + 1.2, yy); g.lineTo(px + p.w - 1.2, yy); }
+    g.stroke();
+    // and a little card with the moon on it: resting
+    const cx = px + p.w / 2, cy = py + p.h * 0.36;
+    g.fillStyle = 'rgba(40,30,20,.3)'; rr(g, cx - 3.6, cy - 2.4, 7.6, 5.6, 1); g.fill();
+    g.fillStyle = CREAM; rr(g, cx - 3.8, cy - 2.8, 7.6, 5.6, 1); g.fill();
+    g.fillStyle = HOOK; g.beginPath(); g.arc(cx, cy, 1.8, 0, TAU); g.fill();
+    g.fillStyle = CREAM; g.beginPath(); g.arc(cx + 0.9, cy - 0.6, 1.6, 0, TAU); g.fill();
+  } else {
+    g.fillStyle = HOOK;
+    for (const h of L.hooks) { g.beginPath(); g.arc(x + h.x, y + h.y - 0.3, 0.75, 0, TAU); g.fill(); }
+    for (const s of L.slips) slip(g, x + s.x, y + s.y, qc, shape, s.folded, L.h);
+    if (L.over) {
+      // more slips than hooks: a red tag with how many more, pinned on the top corner
+      g.save();
+      g.translate(x + L.tag.x, y + L.tag.y);
+      g.rotate(0.12);
+      const tw = L.over > 9 ? 11.4 : 9;
+      g.fillStyle = 'rgba(40,30,20,.3)'; rr(g, -tw / 2 + 0.5, -3.1, tw, 7, 1.8); g.fill();
+      rr(g, -tw / 2, -3.5, tw, 7, 1.8);
+      g.fillStyle = SWISS_RED; g.fill();
+      g.strokeStyle = CREAM; g.lineWidth = 0.8; g.stroke();
+      g.fillStyle = CREAM; g.font = '700 6.4px Fredoka, Nunito, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(`+${L.over}`, 0, 0.4);
+      g.textAlign = 'start'; g.textBaseline = 'alphabetic';
+      g.restore();
+    }
   }
-  g.globalAlpha = 1;
-  L.over.forEach((s, n) => {
-    g.save();
-    g.translate(x + s.x, y + s.y);
-    g.rotate(0.22 + n * 0.1);
-    slip(g, 0, 0, SLIP_H, qc, shape, SWISS_RED);
-    g.restore();
-  });
-  if (b.pat >= 0.02) gedBar(g, { ...L.bar, x: x + L.bar.x, y: y + L.bar.y }, fill, pulse);
-  g.restore();
+  gedBar(g, { ...L.bar, x: x + L.bar.x, y: y + L.bar.y }, barFill(b.pat, qc, L.bar.w), pulse);
+  badge(g, b.q, x + L.seal.x, y + L.seal.y, L.seal.r);
 }
 
 /** Baugespann on the tile where the next destination opens: four poles, the cream string of its outline and a slip with the quarter emblem. */
@@ -1071,7 +1099,7 @@ export function drawStake(g: Ctx, st: { x: number; y: number; q: number }, t: nu
   g.moveTo(top[2].x, top[2].y); g.lineTo(rb.x, rb.y); g.lineTo(top[3].x, top[3].y);
   g.moveTo(rf.x, rf.y); g.lineTo(rb.x, rb.y);
   g.stroke();
-  slip(g, top[1].x * 0.5 + P[1].x * 0.5 + 2.6, (top[1].y + P[1].y) / 2, SLIP_H, qc, shape);
+  slip(g, top[1].x * 0.5 + P[1].x * 0.5 + 2.6, (top[1].y + P[1].y) / 2, qc, shape);
 }
 
 /** A village car in its quarter colour: the body style of drawCar with a cream outline, a light roof and a dark windscreen at the front. */

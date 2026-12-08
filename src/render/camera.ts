@@ -4,9 +4,10 @@ export interface Insets { l: number; t: number; r: number; b: number }
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 /**
  * Panels the fitted map must avoid (`need`) or should avoid when that is cheap (`nice`), and
- * spots on the map (world px) that should not end up under a panel (`focus`).
+ * spots on the map (world px) that should not end up under a panel (`focus`); to keep them free,
+ * the map may shrink by up to `focusCost` (a share, by default half).
  */
-export interface Panels { need: Box[]; nice: Box[]; focus?: Box[] }
+export interface Panels { need: Box[]; nice: Box[]; focus?: Box[]; focusCost?: number }
 
 const NONE: Insets = { l: 0, t: 0, r: 0, b: 0 };
 const NO_PANELS: Panels = { need: [], nice: [] };
@@ -18,7 +19,7 @@ const GAP = 4;
 const HUG = 24;
 /** A `nice` panel is kept free only if the map shrinks by at most this share. */
 const NICE_COST = 0.1;
-/** To keep a `focus` spot out from under a panel, the map may shrink by up to this share. */
+/** To keep a `focus` spot out from under a panel, the map may shrink by up to this share (unless the panels say otherwise). */
 const FOCUS_COST = 0.5;
 /** Duration of the glide to a new fit after panels change (s). */
 const GLIDE = 0.35;
@@ -98,7 +99,8 @@ export function panelInsets(W: number, H: number, ww: number, wh: number, p: Pan
   // ...or, if that hides a focus spot, the best one that does not, unless it is far smaller
   if (best.hides) {
     let safe = null;
-    for (const c of all) if (c.fits && !c.hides && c.s >= best.s * (1 - FOCUS_COST) && (!safe || bigger(c, safe))) safe = c;
+    const cost = p.focusCost ?? FOCUS_COST;
+    for (const c of all) if (c.fits && !c.hides && c.s >= best.s * (1 - cost) && (!safe || bigger(c, safe))) safe = c;
     if (safe) best = safe;
   }
   // then keep as many nice panels free as stay cheap
@@ -118,7 +120,7 @@ export function panelInsets(W: number, H: number, ww: number, wh: number, p: Pan
 }
 
 const sameBox = (a: Box[] = [], b: Box[] = []) => a.length === b.length && a.every((x, k) => x.x0 === b[k].x0 && x.y0 === b[k].y0 && x.x1 === b[k].x1 && x.y1 === b[k].y1);
-const samePanels = (a: Panels, b: Panels) => sameBox(a.need, b.need) && sameBox(a.nice, b.nice) && sameBox(a.focus, b.focus);
+const samePanels = (a: Panels, b: Panels) => sameBox(a.need, b.need) && sameBox(a.nice, b.nice) && sameBox(a.focus, b.focus) && a.focusCost === b.focusCost;
 
 /** Screen-space camera: screen = world * s + offset. */
 export class Camera {
@@ -159,7 +161,7 @@ export class Camera {
     const cx = (this.W / 2 - this.ox) / this.s, cy = (this.H / 2 - this.oy) / this.s;
     this.W = W;
     this.H = H;
-    this.panels = { need: panels.need.slice(), nice: panels.nice.slice(), focus: panels.focus?.slice() };
+    this.panels = { need: panels.need.slice(), nice: panels.nice.slice(), focus: panels.focus?.slice(), focusCost: panels.focusCost };
     this.computeFit();
     if (first || !wasZoomed) {
       if (smooth && sameSize && !first) this.glide = { s: this.s, ox: this.ox, oy: this.oy, u: 0 };

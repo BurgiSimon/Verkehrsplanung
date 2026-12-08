@@ -261,7 +261,10 @@ test('every chip of the year HUD has a name, and the dock says what the Werkhof 
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   await startGame(page, '&mode=year&seed=4711&map=river&size=S&tut=0&votes=0&geduld=0');
-  await expect(page.locator('#c-year')).toHaveAttribute('aria-label', 'Dorfjahr: Tag 1 von 12, Frühling. Statistik öffnen');
+  // the chip also says what comes next, as the panel with it may be closed
+  await expect(page.locator('#c-year')).toHaveAttribute('aria-label', 'Dorfjahr: Tag 1 von 12, Frühling. Neues Quartier an Tag 2. Statistik öffnen');
+  // the Werkhof summary says in words how many places nobody can reach yet (its count badge is not read out)
+  await expect(page.locator('#g-sum')).toHaveAccessibleName('Werkhof, ein Ort ohne Anschluss');
   await expect(page.locator('#c-hearts')).toHaveAttribute('aria-label', '0 Herzen: erfüllte Bestellungen');
   const chips = page.locator('.stats .chip:visible');
   expect(await chips.count()).toBeGreaterThanOrEqual(3);

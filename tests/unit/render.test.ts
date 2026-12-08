@@ -3,8 +3,8 @@ import { DAY, QUARTER_COLORS, QUARTER_SHAPES, T } from '../../src/core/constants
 import { createGame, type Game } from '../../src/core/game';
 import { Camera } from '../../src/render/camera';
 import { BUDGET_MS, K_MAX, MAX_PX, SETTLE_MS, StaticLayer, chunkLevel, chunkScale } from '../../src/render/chunks';
-import { ASPHALT, ASPHALT_YEAR, CREAM, PLANK, SWISS_RED, mix } from '../../src/render/palette';
-import { Renderer } from '../../src/render/renderer';
+import { ASPHALT, ASPHALT_YEAR, CREAM, FOG, FOG_DARK, FOG_DARK_WINTER, FOG_WINTER, HOOK, PLANK, SHUTTER, SWISS_RED, fogColor, mix } from '../../src/render/palette';
+import { BOARD_FAR, Renderer } from '../../src/render/renderer';
 import { barFill, fogDrift, fogTiles, marchStones, quarterStyle, slipLayout, stakePoles } from '../../src/render/sprites';
 import { lay } from './helpers';
 
@@ -251,7 +251,7 @@ describe('renderer', () => {
   it('far out shows only the Geduld bar and a slip count at each destination, and nothing at a calm one', () => {
     const g = yearGame(), near = renderer(g), far = renderer(g, 300, 200);
     expect(far.cam.s).toBeLessThan(0.45);
-    expect(near.cam.s).toBeGreaterThan(0.7);
+    expect(near.cam.s).toBeGreaterThan(BOARD_FAR);
     for (const { r } of [near, far]) r.frame(1, 0.016);
     const texts = (log: Call[]) => log.filter((c) => c.fn === 'fillText').map((c) => c.args[0]);
     expect(far.log.some((c) => c.fill === PLANK)).toBe(false);
@@ -263,6 +263,104 @@ describe('renderer', () => {
     far.log.length = 0;
     far.r.frame(1.1, 0.016);
     expect(texts(far.log)).toEqual([]);
+  });
+
+  /** One frame of a year village at zoom s, centred on its first destination; the board's calls. */
+  function boardAt(g: Game, s: number) {
+    const { r, log, cam } = renderer(g), bk = g.s.b.find((b) => b.q >= 0 && b.slots > 0)!;
+    cam.s = s;
+    cam.ox = cam.W / 2 - (bk.x * T + T / 2) * s;
+    cam.oy = cam.H / 2 - (bk.y * T + T / 2) * s;
+    r.frame(1, 0.016);
+    const wood = log.filter((c) => (c.fill === PLANK || c.fill === HOOK || c.fill === SHUTTER) && ['moveTo', 'arcTo', 'arc', 'fillRect'].includes(c.fn));
+    return { bk, log, wood, texts: log.filter((c) => c.fn === 'fillText').map((c) => String(c.args[0])) };
+  }
+
+  it('turns the boards into count badges just below BOARD_FAR, and never enlarges them', () => {
+    const g = yearGame();
+    for (const b of g.s.b) b.calm = 0;
+    for (const s of [BOARD_FAR + 0.01, 1.27, 2.5]) {
+      const { wood, texts, log } = boardAt(g, s);
+      expect(wood.length, `s=${s}`).toBeGreaterThan(0);
+      // drawn at its own size: nothing is scaled up as the view zooms out
+      expect(log.some((c) => c.fn === 'scale')).toBe(false);
+      // the board has a red tag with how many slips are over, and no count badge
+      expect(texts).toContain('+2');
+      expect(texts).not.toContain('6');
+    }
+    const { wood, texts } = boardAt(g, BOARD_FAR - 0.01);
+    expect(wood).toEqual([]);
+    expect(texts).toContain('6');
+  });
+
+  it('keeps the board on its own tile at every zoom, and draws an empty one fully opaque', () => {
+    const g = yearGame();
+    for (const s of [BOARD_FAR + 0.01, 1.27, 4]) {
+      const { bk, wood } = boardAt(g, s);
+      const pts = wood.flatMap((c) => c.fn === 'arcTo' ? [c.args.slice(0, 2), c.args.slice(2, 4)] : [c.args.slice(0, 2)]) as number[][];
+      expect(pts.length).toBeGreaterThan(4);
+      for (const [x, y] of pts) {
+        expect(x, `x at s=${s}`).toBeGreaterThanOrEqual(bk.x * T);
+        expect(x).toBeLessThanOrEqual(bk.x * T + T);
+        expect(y, `y at s=${s}`).toBeGreaterThanOrEqual(bk.y * T);
+        expect(y).toBeLessThanOrEqual(bk.y * T + T);
+      }
+    }
+    // a calm, empty board: still there with its hooks, never see-through
+    for (const b of g.s.b) if (b.q >= 0) Object.assign(b, { pins: 0, claims: 0, pat: 0, calm: 0 });
+    const idle = boardAt(g, 1.27);
+    expect(idle.wood.length).toBeGreaterThan(4);
+    for (const c of idle.log) if (c.fill === PLANK || c.fill === HOOK) expect(c.alpha ?? 1).toBe(1);
+    expect(idle.wood.filter((c) => c.fn === 'arc' && c.fill === HOOK)).toHaveLength(idle.bk.slots);
+  });
+
+  it('hangs folded slips as opaque tabs in the quarter colour, and gives each waiting slip a quarter band', () => {
+    const g = yearGame();
+    for (const b of g.s.b) b.calm = 0;
+    // no Baugespann, whose cream string would count as a tick
+    g.s.yr!.stake = null;
+    const { bk, log } = boardAt(g, 1.27), qc = quarterStyle(bk.q).color;
+    expect([bk.pins, bk.claims, bk.slots]).toEqual([6, 2, 4]);
+    // two folded tabs: filled shapes in the quarter colour, never see-through, each with a cream tick
+    const tabs = log.filter((c) => c.fn === 'fill' && c.fill === qc);
+    expect(tabs.length).toBeGreaterThanOrEqual(2);
+    for (const c of tabs) expect(c.alpha ?? 1).toBe(1);
+    expect(log.filter((c) => c.fn === 'stroke' && c.stroke === CREAM && c.width !== 0.8)).toHaveLength(2);
+    // two waiting slips: cream paper with a band in the quarter colour, a third of the slip and more
+    const bands = log.filter((c) => c.fn === 'fillRect' && c.fill === qc);
+    expect(bands).toHaveLength(2);
+    for (const c of bands) expect(c.args[3] as number).toBeGreaterThan(0.3 * 0.27 * T - 0.4);
+  });
+
+  it('shows a Ruhetag as a shutter down over the board, at every zoom', () => {
+    const g = yearGame(), bk = g.s.b.find((b) => b.q >= 0 && b.slots > 0)!;
+    expect(bk.calm).toBeGreaterThan(g.s.time);
+    const near = boardAt(g, 1.27);
+    expect(near.wood.some((c) => c.fill === SHUTTER)).toBe(true);
+    // no slips and no hooks show through the shutter
+    expect(near.wood.filter((c) => c.fn === 'arc' && c.fill === HOOK).length).toBeLessThan(bk.slots);
+    // far out the count badge turns shutter brown (red wins while slips are over)
+    bk.pins = 2;
+    expect(boardAt(g, 0.5).log.some((c) => c.fn === 'arc' && c.fill === SHUTTER)).toBe(true);
+    bk.calm = 0;
+    expect(boardAt(g, 1.27).wood.some((c) => c.fill === SHUTTER)).toBe(false);
+  });
+
+  it('keeps the Nebelmeer dark in the dark colour scheme, so it does not glare around the dark panels', () => {
+    const fills = (dark: boolean, winter: boolean) => {
+      const g = yearGame();
+      if (winter) g.s.time += 9 * DAY;
+      const { r, log } = renderer(g);
+      r.opts.dark = dark;
+      r.frame(1, 0.016);
+      return { first: log.find((c) => c.fn === 'fillRect')?.fill, season: g.season() };
+    };
+    expect(fills(false, false).first).toBe(FOG);
+    expect(fills(true, false).first).toBe(FOG_DARK);
+    const w = fills(true, true);
+    expect(w.season).toBe(3);
+    expect(w.first).toBe(FOG_DARK_WINTER);
+    expect(fogColor(3, false)).toBe(FOG_WINTER);
   });
 
   function night(): Game {
@@ -359,29 +457,55 @@ describe('year mode drawing helpers', () => {
     QUARTER_COLORS.forEach((c, k) => expect(quarterStyle(k)).toEqual({ color: c, shape: QUARTER_SHAPES[k] }));
   });
 
-  it('lays out the slip board: hooks, slips (claimed ones folded) and the overflow', () => {
+  it('lays out the slip board: hooks, slips (claimed ones folded) and how many are over', () => {
     const L = slipLayout({ slots: 4, pins: 6, claims: 2 });
     expect(L.hooks).toHaveLength(4);
     expect(L.slips.map((s) => s.folded)).toEqual([true, true, false, false]);
     expect(L.slips.map(({ x, y }) => ({ x, y }))).toEqual(L.hooks);
-    expect(L.over).toHaveLength(2);
-    for (const o of L.over) expect(o.x).toBeGreaterThan(L.plank.x + L.plank.w);
-    // a plank 0.9 T × 0.32 T centred above the building, the bar right under it
+    expect(L.over).toBe(2);
+    // one row of full-length slips: a board 0.9 T wide, centred on the building
+    expect(new Set(L.hooks.map((h) => h.y)).size).toBe(1);
+    expect(L.h).toBeCloseTo(0.27 * T);
     expect(L.plank.w).toBeCloseTo(0.9 * T);
-    expect(L.plank.h).toBeCloseTo(0.32 * T);
     expect(L.plank.x + L.plank.w / 2).toBeCloseTo(T / 2);
-    expect(L.bar.y).toBeGreaterThan(L.plank.y + L.plank.h);
-    expect(L.bar.h).toBeCloseTo(0.1 * T);
-    expect(L.bar.y + L.bar.h).toBeLessThan(0);
-    // more claims than pins fold every slip; nothing overflows below the slots
+    // more claims than pins fold every slip; nothing is over below the slots
     const few = slipLayout({ slots: 4, pins: 1, claims: 3 });
     expect(few.slips).toEqual([{ ...few.hooks[0], folded: true }]);
-    expect(few.over).toEqual([]);
+    expect(few.over).toBe(0);
+  });
+
+  it('keeps the whole board on the front of its own building, clear of the tiles around', () => {
+    for (const slots of [2, 4, 6, 8]) {
+      const L = slipLayout({ slots, pins: slots + 4, claims: 1 }), p = L.plank;
+      const inTile = (x: number, y: number) => x >= 0 && x <= T && y >= 0 && y <= T;
+      expect(inTile(p.x, p.y) && inTile(p.x + p.w, p.y + p.h), `plank, ${slots} slots`).toBe(true);
+      // under the awning and the sign: the board takes the lower half of the building
+      expect(p.y).toBeGreaterThan(0.4 * T);
+      const inPlank = (x: number, y: number) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h;
+      expect(inPlank(L.bar.x, L.bar.y) && inPlank(L.bar.x + L.bar.w, L.bar.y + L.bar.h), 'bar').toBe(true);
+      for (const s of L.slips) {
+        expect(inPlank(s.x - 0.095 * T, s.y) && inPlank(s.x + 0.095 * T, s.y + L.h), `slip, ${slots} slots`).toBe(true);
+        // slips hang clear of the Geduld bar
+        expect(s.y + L.h).toBeLessThan(L.bar.y);
+      }
+      // the seal and the red tag of the overflow stay on the tile too
+      expect(inTile(L.seal.x - L.seal.r, L.seal.y - L.seal.r) && inTile(L.seal.x + L.seal.r, L.seal.y + L.seal.r)).toBe(true);
+      expect(L.seal.x - L.seal.r).toBeGreaterThan(L.bar.x + L.bar.w);
+      expect(inTile(L.tag.x - 5, L.tag.y - 4) && inTile(L.tag.x + 5, L.tag.y + 4)).toBe(true);
+    }
+    // more than four slots: two rows of short slips, so none hides another
+    const six = slipLayout({ slots: 6, pins: 6, claims: 0 });
+    expect(new Set(six.hooks.map((h) => h.y)).size).toBe(2);
+    expect(six.h).toBeLessThan(0.27 * T / 2);
+    const row = six.hooks.filter((h) => h.y === six.hooks[0].y).map((h) => h.x);
+    for (let k = 1; k < row.length; k++) expect(row[k] - row[k - 1]).toBeGreaterThan(0.19 * T);
+    expect(six.hooks[3].y).toBeGreaterThanOrEqual(six.hooks[0].y + six.h);
   });
 
   it('fills the Geduld bar in the quarter colour, turning Swiss red from 60 %', () => {
     const qc = QUARTER_COLORS[1];
     expect(barFill(0.3, qc)).toEqual({ w: 0.9 * T * 0.3, color: qc });
+    expect(barFill(0.5, qc, 20)).toEqual({ w: 10, color: qc });
     expect(barFill(0.6, qc).color).toBe(qc);
     expect(barFill(0.8, qc).color).toBe(mix(qc, SWISS_RED, (0.8 - 0.6) / 0.4));
     expect(barFill(1, qc)).toEqual({ w: 0.9 * T, color: SWISS_RED });

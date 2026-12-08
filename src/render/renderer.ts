@@ -9,7 +9,7 @@ import { phase } from '../core/traffic';
 import type { GameEvent, Train, Vehicle } from '../core/types';
 import type { Camera } from './camera';
 import { StaticLayer } from './chunks';
-import { FOG, FOG_WINTER, PAL, rgba } from './palette';
+import { PAL, fogColor, rgba } from './palette';
 import { drawBarrier, drawFestival, drawPerson, drawRoadworks, drawTrain, drawYearPerson } from './railway';
 import {
   NOSE, drawBoard, drawBus, drawCar, drawMarchStone, drawStake, drawTruck, drawYearBus, drawYearCar, fogDrift, fogTiles, icon, makeBeam,
@@ -31,12 +31,19 @@ export type Selection =
 /** Lines shown on the map while the line tool is active: the existing ones and the one being drawn. */
 export interface LineOverlay { show: boolean; draft: number[]; color: string; focus: number }
 
-export interface RenderOptions { reducedMotion: boolean; showGrid: boolean; showHeat: boolean }
+/** `dark`: the page shows its dark colour scheme (the Nebelmeer follows it; the village keeps its own day and night). */
+export interface RenderOptions { reducedMotion: boolean; showGrid: boolean; showHeat: boolean; dark: boolean }
 
 /** Longest edge of the cached fog puffs (device px); closer up they are shown enlarged, which suits fog. */
 const FOG_PX = 1536;
 /** Tiles of fog puffs beyond the map edges. */
 const FOG_MARGIN = 10;
+/**
+ * Below this zoom (screen pixels per world unit) the slip boards become count badges: a slip would
+ * be under 6 px wide and its quarter band a sliver. Desktop views of medium and large villages and
+ * every phone view get the badges; a small village on a desktop, or any village zoomed in, the boards.
+ */
+export const BOARD_FAR = 0.95;
 
 export class Renderer {
   readonly layer: StaticLayer;
@@ -50,7 +57,7 @@ export class Renderer {
   hover: HoverInfo | null = null;
   hoverCar: Vehicle | null = null;
   selection: Selection = null;
-  opts: RenderOptions = { reducedMotion: false, showGrid: false, showHeat: false };
+  opts: RenderOptions = { reducedMotion: false, showGrid: false, showHeat: false, dark: false };
   lines: LineOverlay = { show: false, draft: [], color: '#e2007a', focus: -1 };
   dpr = 1;
 
@@ -120,7 +127,7 @@ export class Renderer {
     const se = g.season(), P = PAL[se], dk = g.dark(), du = g.dusk(), rm = this.opts.reducedMotion, year = S.mode === 'year';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     // beyond the map: the meadow's edge, or in the Dorfjahr the Nebelmeer, so the fog has one tone everywhere
-    ctx.fillStyle = year ? (se === 3 ? FOG_WINTER : FOG) : P.edge;
+    ctx.fillStyle = year ? fogColor(se, this.opts.dark) : P.edge;
     ctx.fillRect(0, 0, cam.W, cam.H);
     const pending = this.layer.draw(ctx, cam, dpr);
     ctx.setTransform(cam.s * dpr, 0, 0, cam.s * dpr, cam.ox * dpr, cam.oy * dpr);
@@ -347,7 +354,7 @@ export class Renderer {
    * jump) and fade in beyond the rim, and the Marchsteine along the edge.
    */
   private drawFog(t: number, rm: boolean, inView: (x: number, y: number, m?: number) => boolean): void {
-    const ctx = this.ctx, S = this.g.s, bounds = S.yr!.bounds, se = this.g.season(), col = se === 3 ? FOG_WINTER : FOG;
+    const ctx = this.ctx, S = this.g.s, bounds = S.yr!.bounds, se = this.g.season(), col = fogColor(se, this.opts.dark);
     const F = T / 2, X0 = bounds[0] * T - F, Y0 = bounds[1] * T - F, X1 = (bounds[2] + 1) * T + F, Y1 = (bounds[3] + 1) * T + F;
     const [vx0, vy0, vx1, vy1] = this.cam.view();
     // everything in view but the bounds and the rim
@@ -376,7 +383,7 @@ export class Renderer {
     ctx.fill('evenodd');
     rim();
     // drifting puffs beyond the rim
-    const puffs = this.fogPuffs(se, col), E = FOG_MARGIN * T, w = S.cols * T + 2 * E, h = S.rows * T + 2 * E;
+    const puffs = this.fogPuffs(col), E = FOG_MARGIN * T, w = S.cols * T + 2 * E, h = S.rows * T + 2 * E;
     const d = fogDrift(t, rm), u = d / (4 * T);
     ctx.save();
     outside();
@@ -395,17 +402,18 @@ export class Renderer {
     for (const m of marchStones(bounds)) if (inView(m.x * T + T / 2, m.y * T + T / 2, T)) drawMarchStone(ctx, m.x, m.y, m.d);
   }
 
-  /** The fog puffs for the current bounds, season and zoom bucket, drawn once into an offscreen canvas. */
-  private fogPuffs(se: number, col: string): HTMLCanvasElement {
+  /** The fog puffs for the current bounds, fog colour (season and colour scheme) and zoom bucket, drawn once into an offscreen canvas. */
+  private fogPuffs(col: string): HTMLCanvasElement {
     const S = this.g.s, M = FOG_MARGIN, E = M * T, w = S.cols * T + 2 * E, h = S.rows * T + 2 * E;
     const k = Math.min(2 ** Math.round(Math.log2(Math.max(1 / 16, this.cam.s * this.dpr))), FOG_PX / Math.max(w, h));
-    const key = `${S.yr!.bounds.join(',')}|${se}|${k}`;
+    const key = `${S.yr!.bounds.join(',')}|${col}|${k}`;
     if (this.fog?.key === key) return this.fog.canvas;
     // a puff is a large, soft light: a few of them give the sea of fog its calm swell
     const light = document.createElement('canvas');
     light.width = light.height = 64;
     const lc = light.getContext('2d')!, rg = lc.createRadialGradient(32, 32, 0, 32, 32, 32);
-    rg.addColorStop(0, 'rgba(255,255,255,.6)');
+    // white swells on the light fog; on the dark one a slightly lighter mist, so no puff glows
+    rg.addColorStop(0, this.opts.dark ? 'rgba(255,255,255,.07)' : 'rgba(255,255,255,.6)');
     rg.addColorStop(1, rgba(col, 0));
     lc.fillStyle = rg;
     lc.fillRect(0, 0, 64, 64);
@@ -429,13 +437,13 @@ export class Renderer {
 
   /** Year mode, per frame and above the night: the Baugespann, then the slip boards with their Geduld bars and Ruhetag shutters. */
   private drawYear(t: number, rm: boolean, inView: (x: number, y: number, m?: number) => boolean): void {
-    // boards keep a readable size on screen: they grow as the view zooms out, and far out they become count badges
-    const ctx = this.ctx, S = this.g.s, s = this.cam.s, far = s < 0.7 ? 1 / s : 0, k = Math.min(2, Math.max(1, 1.4 / s));
+    // the boards sit on the front of their buildings; zoomed out so far that their slips would be specks, they become count badges
+    const ctx = this.ctx, S = this.g.s, s = this.cam.s, far = s < BOARD_FAR ? 1 / s : 0;
     const st = S.yr!.stake, [x0, y0, x1, y1] = S.yr!.bounds;
     // nothing shows through the fog
     const seen = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inView(x * T + T / 2, y * T, 50);
     if (st && seen(st.x, st.y)) drawStake(ctx, st, t, rm);
-    for (const b of S.b) if (b.q >= 0 && b.slots > 0 && isShop(b.t) && seen(b.x, b.y)) drawBoard(ctx, b, S.time, t, rm, far, k);
+    for (const b of S.b) if (b.q >= 0 && b.slots > 0 && isShop(b.t) && seen(b.x, b.y)) drawBoard(ctx, b, S.time, t, rm, far);
   }
 
   /** Where a car waiting to leave its driveway stands: x, y and heading. */

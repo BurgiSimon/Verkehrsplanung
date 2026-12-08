@@ -90,6 +90,21 @@ describe('camera fit around panels', () => {
     expect(fit).toEqual(panelInsets(568, 220, ...LANDSCAPE, { need: [goals], nice: [] }).fit);
   });
 
+  it('lets the panels allow a larger shrink for the spots a coach card talks about', () => {
+    // a small portrait phone: header, dock and a tall coach card over the lower half
+    const head = box(0, 0, 360, 100), dock = box(0, 580, 360, 640), card = box(8, 330, 352, 565), home = box(7 * 32, 20 * 32, 8 * 32, 21 * 32);
+    const p = { need: [head, dock], nice: [card], focus: [home] };
+    const big = fitScale(360, 640, ...PORTRAIT, panelInsets(360, 640, ...PORTRAIT, { need: [head, dock], nice: [] }).fit);
+    // by default the map would have to shrink by more than half: it stays big, and the card hides the spot
+    expect(fitScale(360, 640, ...PORTRAIT, panelInsets(360, 640, ...PORTRAIT, p).fit)).toBeCloseTo(big, 6);
+    const c = new Camera();
+    c.setViewport(360, 640, { ...p, focusCost: 0.6 });
+    c.setWorld(...PORTRAIT);
+    expect(c.fitS).toBeLessThan(big * 0.5);
+    expect(c.fitS).toBeGreaterThanOrEqual(big * 0.4);
+    expect(c.toScreen(0, home.y1)[1]).toBeLessThanOrEqual(card.y0);
+  });
+
   it('docks beside the open goals panel on a desktop', () => {
     const { fit } = panelInsets(1280, 658, ...LANDSCAPE, { need: [box(12, 12, 284, 247)], nice: [] });
     expect(fit).toEqual({ l: 288, t: 0, r: 0, b: 0 });
