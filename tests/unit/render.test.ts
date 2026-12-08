@@ -248,14 +248,21 @@ describe('renderer', () => {
     expect(look(1.1)).toEqual(look(1.37));
   });
 
-  it('far out shows only the Geduld bar and a slip count at each destination', () => {
+  it('far out shows only the Geduld bar and a slip count at each destination, and nothing at a calm one', () => {
     const g = yearGame(), near = renderer(g), far = renderer(g, 300, 200);
     expect(far.cam.s).toBeLessThan(0.45);
+    expect(near.cam.s).toBeGreaterThan(0.7);
     for (const { r } of [near, far]) r.frame(1, 0.016);
     const texts = (log: Call[]) => log.filter((c) => c.fn === 'fillText').map((c) => c.args[0]);
     expect(far.log.some((c) => c.fill === PLANK)).toBe(false);
     expect(texts(far.log)).toContain('6');
+    // an overflowing board: a red badge
+    expect(far.log.some((c) => c.fill === SWISS_RED)).toBe(true);
     expect(near.log.some((c) => c.fill === PLANK)).toBe(true);
+    for (const b of g.s.b) if (b.q >= 0) Object.assign(b, { pins: 0, pat: 0, calm: 0 });
+    far.log.length = 0;
+    far.r.frame(1.1, 0.016);
+    expect(texts(far.log)).toEqual([]);
   });
 
   function night(): Game {
@@ -364,6 +371,7 @@ describe('year mode drawing helpers', () => {
     expect(L.plank.h).toBeCloseTo(0.32 * T);
     expect(L.plank.x + L.plank.w / 2).toBeCloseTo(T / 2);
     expect(L.bar.y).toBeGreaterThan(L.plank.y + L.plank.h);
+    expect(L.bar.h).toBeCloseTo(0.1 * T);
     expect(L.bar.y + L.bar.h).toBeLessThan(0);
     // more claims than pins fold every slip; nothing overflows below the slots
     const few = slipLayout({ slots: 4, pins: 1, claims: 3 });

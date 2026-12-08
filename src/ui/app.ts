@@ -27,7 +27,7 @@ import {
 } from '../storage';
 import { chronicleHighlights } from './chronicle';
 import { parseE2E } from './e2e';
-import { ICON, badge, face } from './icons';
+import { ICON, badge, face, quarterEmblem } from './icons';
 import { afterColon, cap, esc, getLang, list, money, num, pct, setLang, t, tt, type Lang } from './i18n';
 import { Input, TOOL_KEYS } from './input';
 import { ToastQueue, type ToastPrio } from './toasts';
@@ -54,7 +54,7 @@ const PIECE_ICON: Record<InvKey, keyof typeof ICON> = {
   road: 'road', main: 'main', bridge: 'bridgePiece', tunnel: 'tunnelPiece', kreisel: 'kreisel', ampel: 'ampel', park: 'park',
   bus: 'bus', rail: 'rail', station: 'station', train: 'train', ausbau: 'ausbau',
 };
-/** The ballot stamp lands after this long, and the slip goes to the Werkhof after STAMP_MS (both 0 with reduced motion). */
+/** The ballot stamp lands after this long (at once with reduced motion), and the slip goes to the Werkhof after STAMP_MS, so the stamp is seen. */
 const STAMP_HIT_MS = 300;
 const STAMP_MS = 600;
 /** Sim seconds the last step of the Dorfjahr tutorial stays before it goes by itself. */
@@ -83,8 +83,8 @@ function doorWarnings(st: ReturnType<Game['status']>): [string, string][] {
 /** Phone layouts (same as the CSS): bottom-sheet inspector in portrait, side panel in landscape. */
 const PHONE_MQ = '(max-width:600px), (max-height:500px) and (orientation:landscape)';
 const phone = () => typeof matchMedia === 'function' && matchMedia(PHONE_MQ).matches;
-/** Short landscape phones (same as the CSS): room for one toast at a time. */
-const oneToast = () => typeof matchMedia === 'function' && matchMedia('(max-height:500px) and (orientation:landscape)').matches;
+/** Short landscape phones (same as the CSS): room for one toast at a time, and for the goals summary but not the open panel. */
+const lowLand = () => typeof matchMedia === 'function' && matchMedia('(max-height:500px) and (orientation:landscape)').matches;
 /** Touch-only devices get touch hints instead of mouse and keyboard hints. */
 const touchUI = () => typeof matchMedia === 'function' && matchMedia('(hover:none) and (pointer:coarse)').matches;
 /** Texts with a touch variant: no mouse, keys or clicks in them. */
@@ -314,7 +314,8 @@ export class App {
       this.setGame(g, false);
       this.hasProgress = false;
     }
-    $<HTMLDetailsElement>('goals').open = this.cam.W >= 900 && this.cam.W > this.cam.H;
+    // wide screens start with the goals panel open; the Dorfjahr's dock already shows the Werkhof, so its panel starts closed
+    $<HTMLDetailsElement>('goals').open = !this.g.year && this.cam.W >= 900 && this.cam.W > this.cam.H && !lowLand();
     this.resize();
     this.cam.fit();
     // a first save shows right away whether this browser keeps the village; the start menu reports it
@@ -330,7 +331,11 @@ export class App {
     requestAnimationFrame((ts) => { this.lastTs = ts; this.lastSaveTs = ts; this.loop(ts); });
   }
 
-  portrait(): boolean { return this.cam.W < this.cam.H * 0.9; }
+  /** A new map stands upright when the room the floating header and dock leave is taller than wide (as 2.0 measured its stage). */
+  portrait(): boolean {
+    const st = getComputedStyle($('app')), hud = (k: string) => parseFloat(st.getPropertyValue(k)) || 0;
+    return this.cam.W < (this.cam.H - hud('--hud-t') - hud('--hud-b')) * 0.9;
+  }
 
   setGame(g: Game, warm: boolean): void {
     this.unsub?.();
@@ -498,7 +503,7 @@ export class App {
   /** Fits canvas and camera to the stage. With `smooth`, a change of panels only glides the view. */
   resize(smooth = true): void {
     // turned to a short landscape screen: the toasts make do with one slot
-    if (this.toastQ.single !== oneToast()) this.renderToasts();
+    if (this.toastQ.single !== lowLand()) this.renderToasts();
     const r = this.stage.getBoundingClientRect();
     this.hudRoom(r);
     const sized = this.r.resize(r.width, r.height, this.dpr());
@@ -514,15 +519,17 @@ export class App {
   }
 
   /**
-   * The room the floating header and tool dock take at the top and the bottom of the stage, for the
-   * panels on the map (--hud-t, --hud-b in the CSS). Only panels deeper in the page move, so an
-   * observer may call this.
+   * The room the floating header and tool dock take at the top and the bottom of the stage, and the
+   * width of the controls, for the panels on the map (--hud-t, --hud-b, --ctrl-w in the CSS). Only
+   * panels deeper in the page move, so an observer may call this.
    */
   private hudRoom(stage: DOMRect): void {
-    const app = $('app'), top = `${Math.ceil(this.header.getBoundingClientRect().bottom - stage.top)}px`;
-    const bottom = `${Math.ceil(stage.bottom - this.dockTop())}px`;
-    if (app.style.getPropertyValue('--hud-t') !== top) app.style.setProperty('--hud-t', top);
-    if (app.style.getPropertyValue('--hud-b') !== bottom) app.style.setProperty('--hud-b', bottom);
+    const app = $('app'), vars: [string, number][] = [
+      ['--hud-t', this.header.getBoundingClientRect().bottom - stage.top],
+      ['--hud-b', stage.bottom - this.dockTop()],
+      ['--ctrl-w', this.header.querySelector('.ctrl')!.getBoundingClientRect().width],
+    ];
+    for (const [k, v] of vars) if (app.style.getPropertyValue(k) !== `${Math.ceil(v)}px`) app.style.setProperty(k, `${Math.ceil(v)}px`);
   }
 
   /** Top edge of the tool dock, or of the Werkhof tag that sits on it in the Dorfjahr. */
@@ -545,7 +552,7 @@ export class App {
     };
     const goals = $<HTMLDetailsElement>('goals');
     // wide screens dock the open goals panel; elsewhere only its summary row stays on the map
-    const docked = stage.width >= 900 && stage.width > stage.height && goals.open;
+    const docked = stage.width >= 900 && stage.width > stage.height && goals.open && !lowLand();
     const tut = $('tutorial'), S = this.g?.s;
     const folded = this.stage.classList.contains('insp') && phone();
     if (!S || S.tutorial < 0 || S.sandbox) this.tutBox = null;
@@ -753,14 +760,14 @@ export class App {
   toast(msg: string, ms = 3400, prio: ToastPrio = 'normal'): void {
     // nothing new behind the error screen (the toasts are a live region)
     if (fatalShown) return;
-    this.toastQ.single = oneToast();
+    this.toastQ.single = lowLand();
     this.toastQ.push(msg, ms, performance.now(), prio);
     this.renderToasts();
   }
 
   private renderToasts(): void {
     const q = this.toastQ, now = performance.now();
-    q.single = oneToast();
+    q.single = lowLand();
     q.update(now);
     const live = new Set(q.visible.map((x) => x.id));
     for (const [id, el] of this.toastEls) {
@@ -964,6 +971,8 @@ export class App {
     $('yr-band').innerHTML = year ? '<i></i>'.repeat(YEAR.days) : '';
     this.bandKeys = [];
     this.dockKey = '';
+    // a new game's Werkhof is no gift: the counts only pop when pieces arrive in this game
+    for (const c of document.querySelectorAll<HTMLElement>('.tool>.cnt')) delete c.dataset.inv;
     this.toolTips();
   }
 
@@ -1003,6 +1012,13 @@ export class App {
       cnt.hidden = !piece;
       if (piece && cnt.textContent !== String(n)) cnt.textContent = String(n);
       cnt.classList.toggle('zero', !!piece && n <= 0);
+      // pieces granted (by the town meeting, the day's road pieces or a crossing): the count gives a little hop
+      const total = piece && S.yr ? S.yr.inv[piece] : 0, was = cnt.dataset.inv;
+      if (was !== undefined && total > Number(was) && !this.settings.reducedMotion) {
+        cnt.classList.remove('up'); void cnt.offsetWidth; cnt.classList.add('up');
+        cnt.addEventListener('animationend', () => cnt.classList.remove('up'), { once: true });
+      }
+      cnt.dataset.inv = String(total);
       setAttr(b, 'aria-label', piece ? tt('tool.count', { tool: tt('tool.' + k), n: num(n) }) : tt('tool.' + k));
       const cost = toolCost(k);
       const poor = ok && !S.sandbox && !year && cost > S.money;
@@ -1028,7 +1044,9 @@ export class App {
       const el = $(id), total = S.yr && year ? S.yr.inv[k] : 0;
       el.hidden = total <= 0;
       if (total <= 0) continue;
-      const n = g.free(k), label = tt('goals.invRow', { item: cap(tt('inv.' + k)), free: num(n), total: num(total) });
+      const n = g.free(k);
+      el.classList.toggle('zero', n <= 0);
+      const label = tt('goals.invRow', { item: cap(tt('inv.' + k)), free: num(n), total: num(total) });
       el.querySelector('b')!.textContent = num(n);
       setAttr(el, 'aria-label', label);
       el.title = label;
@@ -1063,16 +1081,23 @@ export class App {
 
   setSpeed(s: number): void {
     this.speed = s;
-    const b = $('b-speed');
-    b.textContent = `${s}×`;
-    b.setAttribute('aria-label', `${tt('btn.speed')} ${s}×`);
+    this.paintSpeed();
   }
 
-  /** Marks the speed button while the night runs faster; its accessible name keeps the chosen speed. */
   private showNight(on: boolean): void {
     this.fastNight = on;
-    const b = $('b-speed');
+    this.paintSpeed();
+  }
+
+  /**
+   * The speed button shows the speed the clock runs at: while the night runs faster, that speed with a
+   * moon. Its accessible name keeps the chosen speed; the title tells about the night.
+   */
+  private paintSpeed(): void {
+    const b = $('b-speed'), s = this.speed, on = !!this.fastNight;
+    b.innerHTML = on ? `<i class="nm">${ICON.moon}</i>${Math.min(NIGHT_FAST.cap, s * NIGHT_FAST.mul)}×` : `${s}×`;
     b.classList.toggle('night', on);
+    b.setAttribute('aria-label', `${tt('btn.speed')} ${s}×`);
     b.title = tt(on ? 'btn.nightFast' : 'btn.speed');
   }
 
@@ -1155,7 +1180,8 @@ export class App {
       this.bandKeys[k] = key;
       el.className = `s${c.season}${c.done ? ' done' : ''}${c.now ? ' now' : ''}`;
       el.style.setProperty('--p', `${p}%`);
-      el.innerHTML = (c.vote ? `<b class="mk vote" title="${esc(tt('band.vote'))}"></b>` : '')
+      // marks only on the days to come: on a day gone by they tell nothing any more
+      el.innerHTML = c.done ? '' : (c.vote ? `<b class="mk vote" title="${esc(tt('band.vote'))}"></b>` : '')
         + (c.stake && shop ? `<b class="mk stake" title="${esc(tt('band.stake', { shop }))}"></b>` : '')
         + (c.quarter >= 0 ? `<b class="mk q" style="--qc:${QUARTER_COLORS[c.quarter]}" title="${esc(tt('band.quarter', { quarter: tt('q.' + c.quarter) }))}"></b>` : '');
     });
@@ -1209,14 +1235,17 @@ export class App {
   /** Dorfjahr goals: what the Werkhof holds, what comes next, and places nobody can reach. */
   private yearGoals(): void {
     const g = this.g, ys = g.yearStatus();
-    $('g-sum').textContent = tt('goals.year', { n: ys.day, count: ys.hearts });
+    // the chips show day and hearts: the summary names what the panel holds, with a badge for places nobody can reach
+    const warn = doorWarnings(g.status());
+    $('g-sum').textContent = tt('dock.werkhof');
+    $('g-sum').dataset.warn = warn.length ? String(warn.length) : '';
     const stock = INV_KEYS.filter((k) => ys.inv[k] > 0)
       .map((k) => `<li>${t('goals.invRow', { item: cap(tt('inv.' + k)), free: num(ys.free[k]), total: num(ys.inv[k]) })}</li>`).join('');
     const li: [string, string][] = [['event', t('goals.nextVote', { n: ys.nextVoteDay })]];
     if (ys.nextStake) li.push(['event', t('goals.nextStake', { shop: tt('svc.' + ys.nextStake.t), n: ys.nextStake.day })]);
     if (ys.nextQuarterDay !== null) li.push(['event', t('goals.nextQuarter', { n: ys.nextQuarterDay })]);
-    li.push(...doorWarnings(g.status()));
-    const html = `<h3>${t('goals.inv')}</h3><ul>${stock}</ul><ul>${li.map(([c, x]) => `<li class="${c}">${x}</li>`).join('')}</ul>`;
+    li.push(...warn);
+    const html = `<ul>${stock}</ul><ul>${li.map(([c, x]) => `<li class="${c}">${x}</li>`).join('')}</ul>`;
     const body = $('g-body');
     if (body.innerHTML !== html) body.innerHTML = html;
   }
@@ -1532,26 +1561,34 @@ export class App {
   private revealSelection(): void {
     const sel = this.inspected, el = $('inspector'), S = this.g.s;
     if (!sel || el.hidden) return;
-    let wx: number, wy: number;
-    if (sel.kind === 'lines') return;
-    if (sel.kind === 'car') { wx = sel.car.x; wy = sel.car.y; } else if (sel.kind === 'train') { wx = sel.tr.x; wy = sel.tr.y; } else {
+    // the spots to keep clear of the panel: the selection, or for the line editor every stop the player may tap
+    let spots: number[][];
+    if (sel.kind === 'lines') {
+      spots = [];
+      for (let i = 0; i < S.stop.length; i++) if (S.stop[i]) spots.push(this.cam.toScreen((i % S.cols) * T + T / 2, Math.floor(i / S.cols) * T + T / 2));
+      if (!spots.length) return;
+    } else if (sel.kind === 'car') spots = [this.cam.toScreen(sel.car.x, sel.car.y)];
+    else if (sel.kind === 'train') spots = [this.cam.toScreen(sel.tr.x, sel.tr.y)];
+    else {
       const b = sel.kind === 'building' ? S.b[sel.id] : null;
       const i = sel.kind === 'tile' ? sel.i : b ? b.y * S.cols + b.x : -1;
       if (i < 0) return;
-      wx = (i % S.cols) * T + T / 2;
-      wy = Math.floor(i / S.cols) * T + T / 2;
+      spots = [this.cam.toScreen((i % S.cols) * T + T / 2, Math.floor(i / S.cols) * T + T / 2)];
     }
     this.placeInspector();
-    const [sx, sy] = this.cam.toScreen(wx, wy);
+    const xs = spots.map((p) => p[0]), ys = spots.map((p) => p[1]);
+    const [x0, y0, x1, y1] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
     const st = this.stage.getBoundingClientRect(), r = el.getBoundingClientRect();
-    const half = (T * this.cam.s) / 2 + 10;
+    const half = (T * this.cam.s) / 2 + 10, one = spots.length === 1;
     if (r.width > st.width * 0.6) {
-      // bottom sheet: keep the selection above it, clear of the tutorial pill
-      const top = r.top - st.top, limit = top - half - 56;
-      if (sy > limit) this.cam.glideBy(0, Math.min(0, Math.max(top / 2, limit) - sy));
+      // bottom sheet: keep the selection above it, clear of the tutorial pill (several stops: just clear of the sheet, never past the header)
+      const top = r.top - st.top, limit = top - half - (one ? 56 : 8);
+      const floor = one ? top / 2 : (parseFloat(getComputedStyle($('app')).getPropertyValue('--hud-t')) || 0) + half;
+      if (y1 > limit) this.cam.glideBy(0, Math.min(0, Math.max(one ? floor - y1 : floor - y0, limit - y1)));
     } else {
-      const left = r.left - st.left, limit = left - half - 12;
-      if (sx > limit) this.cam.glideBy(Math.min(0, Math.max(left / 2, limit) - sx), 0);
+      // side panel: only when the selection is level with it; several stops keep their left edge on screen
+      const left = r.left - st.left, limit = left - half - 12, pTop = r.top - st.top, pBot = r.bottom - st.top;
+      if (x1 > limit && y1 + half > pTop && y0 - half < pBot) this.cam.glideBy(Math.min(0, Math.max(one ? left / 2 - x1 : half - x0, limit - x1)), 0);
     }
   }
 
@@ -1573,7 +1610,7 @@ export class App {
     const price = (n: number, piece: InvKey) => (g.year ? t('tip.left', { n: num(g.free(piece)) }) : S.sandbox ? t('cost.free') : t('cost', { n: money(n) }));
     const chip = (name: string, col: string) => `<span class="lchip" style="--c:${col}">${esc(name)}</span>`;
     // Dorfjahr: the quarter a home or place belongs to, with its colour
-    const quarter = (q: number) => `<span class="qchip" style="--qc:${QUARTER_COLORS[q]}">${t('insp.quarter', { quarter: tt('q.' + q) })}</span>`;
+    const quarter = (q: number) => `<span class="qchip" style="--qc:${QUARTER_COLORS[q]}">${quarterEmblem(q)}${t('insp.quarter', { quarter: tt('q.' + q) })}</span>`;
     // upgrades cost money; the Dorfjahr has none (its own extensions come with the Werkhof)
     const upgrade = (b: Building) => g.year ? '' : b.lvl >= 2 ? `<p class="small">${t('insp.maxLevel')}</p>`
       : `<p>${act('upgrade', t('insp.upgrade', { price: price(UPGRADE_COST[b.lvl + 1], 'ausbau') }))}</p>`;
@@ -2169,7 +2206,8 @@ export class App {
   }
 
   openStats(): void {
-    const g = this.g, S = g.s;
+    // the Dorfjahr counts hearts and Ruhetage; it has no mood to keep, no day trippers and no commuters
+    const g = this.g, S = g.s, year = g.year, daysKey = year ? 'stats.daysYear' : 'stats.days';
     const days = [...S.stats.days.slice(-13), { ...g.todayStats(), today: true }] as ({ day: number; trips: number; time: number } & { today?: boolean })[];
     const max = Math.max(1, ...days.map((d) => d.trips));
     let roads = 0, kreisel = 0, lights = 0, bridges = 0;
@@ -2186,7 +2224,7 @@ export class App {
     const avg = tripsR ? tt('stats.sec', { n: num(Math.round(timeR / tripsR)) }) : '–';
     const kpi = (v: string | number, k: string) => `<div class="kpi"><b>${esc(String(v))}</b><span>${t(k)}</span></div>`;
     const chart = days.length > 1 || days[0].trips > 0
-      ? `<div class="chart" style="--n:${days.length}" role="img" aria-label="${esc(`${tt('stats.days')}. ${days.map((d) => `${d.today ? tt('stats.today') : tt('stats.dayN', { n: d.day })}: ${d.trips}`).join(', ')}`)}">${days.map((d) => `<div><em>${d.trips}</em><i class="${d.today ? 'today' : ''}" style="height:${(d.trips / max) * 100}%"></i></div>`).join('')}</div>
+      ? `<div class="chart" style="--n:${days.length}" role="img" aria-label="${esc(`${tt(daysKey)}. ${days.map((d) => `${d.today ? tt('stats.today') : tt('stats.dayN', { n: d.day })}: ${d.trips}`).join(', ')}`)}">${days.map((d) => `<div><em>${d.trips}</em><i class="${d.today ? 'today' : ''}" style="height:${(d.trips / max) * 100}%"></i></div>`).join('')}</div>
          <div class="chart-x" style="--n:${days.length}">${days.map((d) => `<span>${d.today ? t('stats.today') : d.day}</span>`).join('')}</div>`
       : `<p class="small">${t('stats.empty')}</p>`;
     // how people got around in the last days: the modal split
@@ -2203,13 +2241,13 @@ export class App {
     const transit = S.lines.length || S.stats.busRides || S.stats.trainRides || S.stats.stations;
     this.openDialog(`
       <h2>${t('stats.title')}</h2>
-      <div class="kpis">${kpi(num(S.trips), 'stats.trips')}${kpi(avg, 'stats.avg')}${kpi(num(st.population), 'stats.people')}${kpi(pct(S.mood), 'stats.mood')}</div>
-      ${h3('stats.days')}
+      <div class="kpis">${kpi(num(S.trips), year ? 'stats.hearts' : 'stats.trips')}${kpi(avg, 'stats.avg')}${kpi(num(st.population), 'stats.people')}${year ? kpi(num(S.yr?.rests ?? 0), 'stats.rests') : kpi(pct(S.mood), 'stats.mood')}</div>
+      ${h3(daysKey)}
       ${chart}
       ${h3('stats.split')}
       ${split}
-      ${transit ? `<div class="kpis">${kpi(num(S.lines.length), 'stats.lines')}${kpi(num(S.stats.busRides), 'stats.busRides')}${kpi(num(S.stats.trainRides), 'stats.trainRides')}${kpi(num(S.stats.visitors), 'stats.visitors')}</div>` : ''}
-      <div class="kpis">${kpi(num(g.houses().length), 'stats.families')}${kpi(num(S.stats.walks), 'stats.walks')}${kpi(num(S.stats.commutes), 'stats.commutes')}${kpi(num(S.stats.parks), 'stats.parks')}</div>
+      ${transit ? `<div class="kpis">${kpi(num(S.lines.length), 'stats.lines')}${kpi(num(S.stats.busRides), 'stats.busRides')}${kpi(num(S.stats.trainRides), 'stats.trainRides')}${year ? '' : kpi(num(S.stats.visitors), 'stats.visitors')}</div>` : ''}
+      <div class="kpis">${kpi(num(g.houses().length), 'stats.families')}${kpi(num(S.stats.walks), 'stats.walks')}${year ? '' : kpi(num(S.stats.commutes), 'stats.commutes')}${kpi(num(S.stats.parks), 'stats.parks')}</div>
       <div class="kpis k5">${kpi(num(roads), 'stats.roads')}${kpi(num(kreisel), 'stats.kreisel')}${kpi(num(lights), 'stats.lights')}${kpi(num(bridges), 'stats.bridges')}${kpi(num(S.stats.deliveries), 'stats.deliveries')}</div>
       <p class="small">${esc(S.town)} · ${t('map.' + S.mapType)} · ${t('size.' + S.size)} · ${t('stats.seed', { seed: S.seed })}</p>
       <div class="btns"><button class="btn primary" type="button" data-a="back">${t('btn.back')}</button></div>`, (root) => {
@@ -2279,12 +2317,11 @@ export class App {
 
   /** The town meeting: two ballot slips; the chosen one is stamped, then its pieces go to the Werkhof. */
   private openBallot(v: VoteState): void {
-    const S = this.g.s, calm = this.settings.reducedMotion;
+    const calm = this.settings.reducedMotion;
     const slip = (k: 'a' | 'b') => {
       const it = v[k], id = 'vb-' + k;
       const what = it.item === 'train' ? t('vote.train') : `${cap(t('inv.' + it.item))} ×${num(it.n)}`;
       return `<button class="ballot" type="button" data-v="${k}" aria-labelledby="${id}-k ${id}-i" aria-describedby="${id}-d"${k === 'a' ? ' data-focus' : ''}><span class="paper">
-        <span class="bh">${t('vote.title')} ${esc(S.town)}</span>
         <span class="bk" id="${id}-k">${t('vote.slip', { k: k.toUpperCase() })}</span>
         <span class="bi">${ICON[PIECE_ICON[it.item]]}</span>
         <b class="bn" id="${id}-i">${what}</b>
@@ -2305,9 +2342,9 @@ export class App {
           root.classList.add('cast');
           b.classList.add('stamped');
           for (const o of root.querySelectorAll('.ballot')) o.setAttribute('aria-disabled', 'true');
-          // the stamp lands with its sound; the meeting's own stamp sound is then left out
+          // the stamp lands with its sound (still, with reduced motion); the meeting's own stamp sound is then left out
           const done = () => {
-            this.hush = calm ? null : 'stamp';
+            this.hush = 'stamp';
             const ok = this.g.vote(pick);
             this.hush = null;
             if (root.isConnected) this.closeDialog();
@@ -2316,8 +2353,7 @@ export class App {
             this.hasProgress = true;
             this.save();
           };
-          if (calm) { done(); return; }
-          setTimeout(() => this.audio.sfx('stamp'), STAMP_HIT_MS);
+          setTimeout(() => this.audio.sfx('stamp'), calm ? 0 : STAMP_HIT_MS);
           setTimeout(done, STAMP_MS);
         });
       }
@@ -2334,7 +2370,8 @@ export class App {
         : h.k === 'dest' ? t('chron.dest', { d, shop: afterColon(tt('the.' + h.t, { count: 1 })) })
           : h.k === 'rest' ? t('chron.rest', { d, at: tt('at.' + h.t) })
             : t('chron.pick', { d, item: h.item === 'train' ? tt('chron.kit') : tt('inv.' + h.item) });
-      return `<li class="${h.k}">${html}</li>`;
+      // a new quarter and its first place wear the quarter's colour
+      return `<li class="${h.k}"${h.k === 'quarter' || h.k === 'dest' ? ` style="--qc:${QUARTER_COLORS[h.q]}"` : ''}>${html}</li>`;
     });
     // an earlier year on this map that did better (this one was noted as the year ended)
     const best = early ? 0 : readRecords()[this.recordKey()] ?? 0;
@@ -2353,7 +2390,7 @@ export class App {
       </div>
       <ul class="cseasons">${seasons.map((n, s) => `<li class="s${s}"><span class="sr">${t('chron.season', { season: tt('season.' + s), count: n })}</span><span aria-hidden="true">${t('season.' + s)}</span><b aria-hidden="true">${ICON.heart}${num(n)}</b></li>`).join('')}</ul>
       ${told.length ? `<h3 class="ctitle">${t('chron.days')}</h3><ol class="ctime">${told.join('')}</ol>` : ''}
-      <div class="btns"><button class="btn primary" type="button" data-primary data-focus data-a="go">${t(early ? 'chron.soft' : 'chron.continue')}</button><button class="btn" type="button" data-a="new">${t('chron.new')}</button></div>`, (root) => {
+      <div class="btns cfoot"><button class="btn primary" type="button" data-primary data-focus data-a="go">${t(early ? 'chron.soft' : 'chron.continue')}</button><button class="btn" type="button" data-a="new">${t('chron.new')}</button></div>`, (root) => {
       root.querySelector('[data-a=go]')!.addEventListener('click', () => {
         g.continueYear(early);
         this.hasProgress = true;

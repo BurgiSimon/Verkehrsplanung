@@ -1,3 +1,5 @@
+import { QUARTER_COLORS, QUARTER_SHAPES } from '../core/constants';
+
 const sv = (body: string, vb = 26) => `<svg viewBox="0 0 ${vb} ${vb}" aria-hidden="true" focusable="false">${body}</svg>`;
 const st = 'stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"';
 
@@ -94,4 +96,21 @@ export function badge(id: string, unlocked: boolean): string {
   const [glyph, col] = BADGE_DEF[id] ?? ['star', '#888'];
   const fill = unlocked ? col : '#b9c2b8';
   return `<svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="${fill}"/><circle cx="20" cy="20" r="15.5" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width="1.2"/>${BADGE_GLYPH[glyph]}</svg>`;
+}
+
+/** The emblem of quarter q (dot, wave, triangle, square, flower, diamond) in its colour, as a small inline icon. */
+export function quarterEmblem(q: number): string {
+  const c = QUARTER_COLORS[q], rim = 'stroke="rgba(0,0,0,.4)" stroke-width="1"';
+  const body: Record<(typeof QUARTER_SHAPES)[number], string> = {
+    dot: `<circle cx="7" cy="7" r="5.4" fill="${c}" ${rim}/>`,
+    wave: [3.8, 9.6].map((y) => `<path d="M1.6 ${y}q1.35-2 2.7 0t2.7 0 2.7 0 2.7 0" fill="none" stroke-linecap="round" stroke="rgba(0,0,0,.4)" stroke-width="3.2"/><path d="M1.6 ${y}q1.35-2 2.7 0t2.7 0 2.7 0 2.7 0" fill="none" stroke-linecap="round" stroke="${c}" stroke-width="2"/>`).join(''),
+    tri: `<path d="M7 1.4 12.8 11.8H1.2z" fill="${c}" ${rim} stroke-linejoin="round"/>`,
+    square: `<rect x="2" y="2" width="10" height="10" rx="1.2" fill="${c}" ${rim}/>`,
+    flower: [0, 1, 2, 3, 4].map((k) => {
+      const a = -Math.PI / 2 + (k * 2 * Math.PI) / 5;
+      return `<circle cx="${(7 + Math.cos(a) * 3.3).toFixed(2)}" cy="${(7 + Math.sin(a) * 3.3).toFixed(2)}" r="2.5" fill="${c}" ${rim}/>`;
+    }).join(''),
+    diamond: `<path d="M7 .8 12.6 7 7 13.2 1.4 7z" fill="${c}" ${rim} stroke-linejoin="round"/>`,
+  };
+  return `<svg class="qe" viewBox="0 0 14 14" aria-hidden="true" focusable="false">${body[QUARTER_SHAPES[q]]}</svg>`;
 }

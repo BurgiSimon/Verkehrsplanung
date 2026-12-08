@@ -451,10 +451,17 @@ export class Input {
     if (!s) { tip.style.display = 'none'; return; }
     tip.textContent = s;
     tip.style.display = 'block';
-    const r = this.cv.getBoundingClientRect();
-    const x = e.clientX - r.left + 16, y = e.clientY - r.top + 18;
-    tip.style.left = `${Math.max(4, Math.min(x, r.width - tip.offsetWidth - 8))}px`;
-    tip.style.top = `${Math.min(y, r.height - tip.offsetHeight - 8)}px`;
+    // beside the pointer, above the tool dock, and not over the zoom buttons
+    const r = this.cv.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    const hudB = parseFloat(getComputedStyle(document.getElementById('app')!).getPropertyValue('--hud-b')) || 0;
+    let x = Math.max(4, Math.min(e.clientX - r.left + 16, r.width - w - 8)), y = Math.max(4, Math.min(e.clientY - r.top + 18, r.height - hudB - h - 8));
+    const z = document.getElementById('zoom')!.getBoundingClientRect();
+    if (z.width && x + r.left < z.right && x + r.left + w > z.left && y + r.top < z.bottom && y + r.top + h > z.top) {
+      if (e.clientX - w - 12 >= r.left + 4) x = e.clientX - r.left - w - 12;
+      else y = Math.max(4, e.clientY - r.top - h - 12);
+    }
+    tip.style.left = `${x}px`;
+    tip.style.top = `${y}px`;
   }
 
   private hideTip(): void { document.getElementById('tip')!.style.display = 'none'; }

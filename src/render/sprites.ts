@@ -6,7 +6,7 @@ import { hash } from '../core/rng';
 import type { Building, GameState, YearState } from '../core/types';
 import {
   ASPHALT, ASPHALT_MAIN, ASPHALT_MAIN_YEAR, ASPHALT_YEAR, BAR_BG, CREAM, HOOK, MARCH, MARCH_LINE, PLANK, POLE, QUARTER,
-  SIGN_BLUE, SWISS_RED, WINDSCREEN, mix, shade, type SeasonPalette,
+  SIGN_BLUE, SWISS_RED, WINDSCREEN, mix, rgba, shade, type SeasonPalette,
 } from './palette';
 
 type Ctx = CanvasRenderingContext2D;
@@ -859,7 +859,8 @@ function drawChalet(g: Ctx, b: Building, se: number): void {
   if (b.lvl === 1) {
     // a side wing under a lean-to roof
     g.fillStyle = wall; rr(g, x + 24.5, y + 19, 5.5, 9.5, 0.8); g.fill();
-    g.fillStyle = shade(qc, -0.3); g.beginPath(); g.moveTo(x + 23.5, y + 17); g.lineTo(x + 31, y + 19.2); g.lineTo(x + 31, y + 20.6); g.lineTo(x + 23.5, y + 18.8); g.fill();
+    g.fillStyle = shade(qc, -0.3); g.beginPath(); g.moveTo(x + 23.5, y + 17); g.lineTo(x + 31, y + 19.2); g.lineTo(x + 31, y + 20.6); g.lineTo(x + 23.5, y + 18.8); g.closePath(); g.fill();
+    g.strokeStyle = shade(qc, -0.5); g.lineWidth = 0.6; g.stroke();
   }
   g.fillStyle = wall; rr(g, a, top, c - a, bot - top, 1.2); g.fill();
   if (wood) {
@@ -882,8 +883,11 @@ function drawChalet(g: Ctx, b: Building, se: number): void {
   drawEmblem(g, shape, mid, top - (top - apex) * 0.36, 0.11 * T, qc);
   const sl = (top - apex - 1.5) / (mid - a + 1), ey = apex + sl * (mid - a + 3.5);
   g.lineJoin = 'miter'; g.lineCap = 'butt';
-  g.strokeStyle = shade(qc, -0.15); g.lineWidth = 3.6;
+  // a dark eave contour under the roof keeps every quarter colour crisp on every season's ground
+  g.strokeStyle = shade(qc, -0.5); g.lineWidth = 5.4;
   g.beginPath(); g.moveTo(a - 3.5, ey); g.lineTo(mid, apex); g.lineTo(c + 3.5, ey); g.stroke();
+  g.strokeStyle = shade(qc, -0.15); g.lineWidth = 3.6;
+  g.stroke();
   g.strokeStyle = se === 3 ? '#fbfdff' : 'rgba(255,255,255,.35)'; g.lineWidth = se === 3 ? 1.6 : 0.7;
   g.beginPath(); g.moveTo(a - 3.2, ey - 1.3); g.lineTo(mid, apex - 1.3); g.lineTo(c + 3.2, ey - 1.3); g.stroke();
   g.lineJoin = 'round';
@@ -892,7 +896,7 @@ function drawChalet(g: Ctx, b: Building, se: number): void {
 /** An axis-aligned rectangle (tile-local or world units). */
 export interface Rect { x: number; y: number; w: number; h: number }
 /** Size of an order slip. */
-const SLIP_W = 0.16 * T, SLIP_H = 0.22 * T;
+const SLIP_W = 0.19 * T, SLIP_H = 0.27 * T;
 
 /**
  * Where the slip board of a destination sits, in tile-local units: the plank above the
@@ -907,7 +911,7 @@ export function slipLayout(b: Pick<Building, 'slots' | 'pins' | 'claims'>): {
   const hooks = Array.from({ length: n }, (_, k) => ({ x: px + (w * (k + 0.5)) / n, y: py + 1.6 }));
   return {
     plank: { x: px, y: py, w, h },
-    bar: { x: px, y: py + h + 0.8, w, h: 0.07 * T },
+    bar: { x: px, y: py + h + 0.8, w, h: 0.1 * T },
     hooks,
     slips: hooks.slice(0, on).map((p, k) => ({ ...p, folded: k < folded })),
     over: Array.from({ length: Math.max(0, b.pins - n) }, (_, k) => ({ x: px + w + 1.8 + k * 2.4, y: py + 1 + k * 1.5 })),
@@ -956,12 +960,9 @@ export function marchStones([x0, y0, x1, y1]: YearState['bounds']): { x: number;
 export function drawMarchStone(g: Ctx, x: number, y: number, d: number): void {
   const px = d === 1 ? (x + 1) * T : d === 3 ? x * T : x * T + T / 2;
   const py = (d === 2 ? (y + 1) * T : d === 0 ? y * T : y * T + T / 2) + 4;
-  g.fillStyle = 'rgba(40,45,40,.2)'; g.beginPath(); g.ellipse(px + 1, py, 3.4, 1.2, 0, 0, TAU); g.fill();
-  rr(g, px - 2.5, py - 8, 5, 8, 2);
+  rr(g, px - 2, py - 6.5, 4, 6.5, 1.8);
   g.fillStyle = MARCH; g.fill();
-  g.strokeStyle = MARCH_LINE; g.lineWidth = 0.7; g.stroke();
-  g.lineWidth = 0.6;
-  g.beginPath(); g.moveTo(px - 1.3, py - 5.4); g.lineTo(px + 1.3, py - 5.4); g.stroke();
+  g.strokeStyle = rgba(MARCH_LINE, 0.55); g.lineWidth = 0.6; g.stroke();
 }
 
 /** Door of a destination (world units), for the shutters of a Ruhetag. */
@@ -978,14 +979,14 @@ function slip(g: Ctx, x: number, y: number, h: number, qc: string, shape: Quarte
   rr(g, x - SLIP_W / 2, y, SLIP_W, h, 0.6);
   g.fillStyle = CREAM; g.fill();
   if (edge) { g.strokeStyle = edge; g.lineWidth = 0.7; g.stroke(); }
-  g.fillStyle = qc; g.fillRect(x - SLIP_W / 2 + 0.3, y + 0.3, SLIP_W - 0.6, 1.5);
-  if (h > SLIP_H * 0.6) drawEmblem(g, shape, x, y + h * 0.6, 1.4, qc);
+  g.fillStyle = qc; g.fillRect(x - SLIP_W / 2 + 0.3, y + 0.3, SLIP_W - 0.6, 2);
+  if (h > SLIP_H * 0.6) drawEmblem(g, shape, x, y + h * 0.6, 2, qc);
 }
 
 /** The Geduld bar of a destination with its fill at the given opacity. */
 function gedBar(g: Ctx, r: Rect, fill: { w: number; color: string }, alpha: number): void {
   g.fillStyle = BAR_BG; rr(g, r.x, r.y, r.w, r.h, r.h / 2); g.fill();
-  g.strokeStyle = 'rgba(60,40,20,.35)'; g.lineWidth = 0.4; g.stroke();
+  g.strokeStyle = 'rgba(60,40,20,.45)'; g.lineWidth = 0.6; g.stroke();
   if (fill.w <= 0) return;
   g.globalAlpha = alpha;
   g.fillStyle = fill.color; rr(g, r.x, r.y, Math.max(r.h, fill.w), r.h, r.h / 2); g.fill();
@@ -994,12 +995,16 @@ function gedBar(g: Ctx, r: Rect, fill: { w: number; color: string }, alpha: numb
 
 /**
  * Per-frame board over a year destination: plank, hooks, slips, overflow, Geduld bar (pulsing
- * from 75 % unless motion is reduced) and shutters during the Ruhetag. With `far` > 0 (world
- * units per screen pixel, zoomed far out) only the bar and a dot with the slip count are drawn.
+ * from 75 % unless motion is reduced) and shutters during the Ruhetag. `k` (≥ 1) enlarges the
+ * board around the bottom of its bar, so it keeps a readable size on screen as the view zooms
+ * out; a calm, empty board fades to a faint signboard. With `far` > 0 (world units per screen
+ * pixel, zoomed far out) only a slip count (red when it overflows) and the Geduld bar show,
+ * and nothing at all at a calm place.
  */
-export function drawBoard(g: Ctx, b: Building, now: number, t: number, rm: boolean, far: number): void {
+export function drawBoard(g: Ctx, b: Building, now: number, t: number, rm: boolean, far: number, k = 1): void {
   const x = b.x * T, y = b.y * T, { color: qc, shape } = quarterStyle(b.q), L = slipLayout(b), fill = barFill(b.pat, qc);
   const pulse = b.pat >= 0.75 && !rm ? 0.85 + 0.15 * Math.sin(t * 1.5 * TAU) : 1;
+  const idle = b.pins === 0 && b.pat < 0.02 && now >= b.calm;
   if (now < b.calm) {
     const d = doorOf(b);
     g.fillStyle = '#9b7b5a'; g.fillRect(d.x, d.y, d.w, d.h);
@@ -1009,18 +1014,22 @@ export function drawBoard(g: Ctx, b: Building, now: number, t: number, rm: boole
     g.stroke();
   }
   if (far) {
+    if (idle) return;
     // sized in screen pixels (far = world units per pixel), so it stays readable
-    const w = Math.max(L.bar.w, 18 * far), bar = { x: x + T / 2 - w / 2, y: y - 4 * far, w, h: 3 * far };
-    gedBar(g, bar, { ...fill, w: (fill.w / L.bar.w) * w }, pulse);
-    const r = 5.5 * far, cx = x + T / 2, cy = bar.y - r - far;
-    g.fillStyle = CREAM; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
-    g.strokeStyle = b.pins > b.slots ? SWISS_RED : qc; g.lineWidth = 1.2 * far; g.stroke();
-    g.fillStyle = '#3d3226'; g.font = `700 ${7 * far}px Fredoka, Nunito, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const w = Math.max(L.bar.w, 18 * far), bar = { x: x + T / 2 - w / 2, y: y - 4.5 * far, w, h: 3.5 * far };
+    if (b.pat > 0) gedBar(g, bar, { ...fill, w: (fill.w / L.bar.w) * w }, pulse);
+    const r = 6.5 * far, cx = x + T / 2, cy = bar.y - r - far, over = b.pins > b.slots;
+    g.fillStyle = over ? SWISS_RED : CREAM; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
+    if (!over) { g.strokeStyle = qc; g.lineWidth = 1.6 * far; g.stroke(); }
+    g.fillStyle = over ? CREAM : '#3d3226'; g.font = `700 ${8.5 * far}px Fredoka, Nunito, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
     g.fillText(String(b.pins), cx, cy + 0.3 * far);
     g.textAlign = 'start'; g.textBaseline = 'alphabetic';
     return;
   }
-  const p = L.plank;
+  const p = L.plank, ax = x + T / 2, ay = y + L.bar.y + L.bar.h;
+  g.save();
+  g.translate(ax, ay); g.scale(k, k); g.translate(-ax, -ay);
+  g.globalAlpha = idle ? 0.45 : 1;
   g.fillStyle = 'rgba(40,30,20,.22)'; rr(g, x + p.x + 0.8, y + p.y + 1, p.w, p.h, 1.6); g.fill();
   g.fillStyle = PLANK; rr(g, x + p.x, y + p.y, p.w, p.h, 1.6); g.fill();
   g.strokeStyle = 'rgba(255,230,190,.25)'; g.lineWidth = 0.5;
@@ -1032,14 +1041,15 @@ export function drawBoard(g: Ctx, b: Building, now: number, t: number, rm: boole
     slip(g, x + s.x, y + s.y, s.folded ? SLIP_H / 2 : SLIP_H, qc, shape);
   }
   g.globalAlpha = 1;
-  L.over.forEach((s, k) => {
+  L.over.forEach((s, n) => {
     g.save();
     g.translate(x + s.x, y + s.y);
-    g.rotate(0.22 + k * 0.1);
+    g.rotate(0.22 + n * 0.1);
     slip(g, 0, 0, SLIP_H, qc, shape, SWISS_RED);
     g.restore();
   });
-  gedBar(g, { ...L.bar, x: x + L.bar.x, y: y + L.bar.y }, fill, pulse);
+  if (b.pat >= 0.02) gedBar(g, { ...L.bar, x: x + L.bar.x, y: y + L.bar.y }, fill, pulse);
+  g.restore();
 }
 
 /** Baugespann on the tile where the next destination opens: four poles, the cream string of its outline and a slip with the quarter emblem. */

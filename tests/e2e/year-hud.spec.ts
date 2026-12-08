@@ -273,6 +273,27 @@ test('the year chips fit beside the controls on landscape phones and tablets', a
   expect(errors).toEqual([]);
 });
 
+// the classic game opens its goals on wide screens, the Dorfjahr never: neither on a screen this low
+for (const [name, params] of [['cozy', ''], ['Dorfjahr', YEAR.replace('tut=0', 'tut=1')]]) {
+  test(`on a large landscape phone the ${name} goals stay a summary row, clear of the coach and the toasts`, async ({ page, isMobile }) => {
+    test.skip(isMobile, 'viewport sizes');
+    await page.setViewportSize({ width: 932, height: 430 });
+    const errors = await startYear(page, params);
+    await expect(page.locator('#tutorial')).toBeVisible();
+    expect(await page.locator('#goals').evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
+    await page.evaluate(() => (window as any).__kg.toast('Angenommen: Busse ×2 für den Werkhof.', 3000, 'now'));
+    const shown = page.locator('#toast .toast.show');
+    await expect(shown).toBeVisible();
+    await shown.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+    const goals = (await page.locator('#goals').boundingBox())!;
+    for (const other of [(await page.locator('#tutorial').boundingBox())!, (await shown.boundingBox())!]) {
+      const hit = goals.x < other.x + other.width && other.x < goals.x + goals.width && goals.y < other.y + other.height && other.y < goals.y + goals.height;
+      expect(hit, `goals over ${JSON.stringify(other)}`).toBe(false);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
 test('a cozy village keeps the classic HUD', async ({ page }) => {
   const errors = await startYear(page, '');
   await expect(page.locator('#t-level')).toHaveText('Stufe 1');

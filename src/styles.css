@@ -4,9 +4,9 @@
    COLOUR  meadow green world, Swiss red for action, lake blue for focus, white panels (deep green at night)
    TYPE    Fredoka for names and numbers, Nunito for text
    LAYOUT  the town fills the window; paper chips float at the top, a wooden tool dock at the bottom, panels over the map */
-:root{color-scheme:light dark;--paper:#fffaf0;--paper-line:#d8c7a3;--paper-shadow:0 2px 0 rgba(90,70,40,.18);--tile:#fff6e6;--wood-a:#b98a5a;--wood-b:#a27447;--wood-ink:#4a3320;--leaf-ink:#2f6e22;--red-title:#d52b1e;--bg:#e9f0e1;--panel:#ffffff;--ink:#1c291f;--soft:#566659;--line:#d6e0cc;--chip:#f2f6ec;--red:#d52b1e;--red-ink:#b8241a;--lake:#2f7fc1;--leaf:#4f9a3c;--warn:#e3963a;--shadow:0 1px 0 rgba(0,0,0,.04),0 6px 18px rgba(20,40,20,.12)}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#262219;--paper-line:#4a4234;--paper-shadow:0 2px 0 rgba(0,0,0,.4);--tile:#2c271e;--wood-a:#7a5a3a;--wood-b:#634830;--wood-ink:#f3e6cf;--leaf-ink:#8fd27a;--red-title:#f2655a;--bg:#0f1711;--panel:#17221a;--ink:#eef4ea;--soft:#a6b8a8;--line:#2b3a2f;--chip:#1f2c22;--red-ink:#ff8a80}}
-:root[data-theme=dark]{color-scheme:dark;--paper:#262219;--paper-line:#4a4234;--paper-shadow:0 2px 0 rgba(0,0,0,.4);--tile:#2c271e;--wood-a:#7a5a3a;--wood-b:#634830;--wood-ink:#f3e6cf;--leaf-ink:#8fd27a;--red-title:#f2655a;--bg:#0f1711;--panel:#17221a;--ink:#eef4ea;--soft:#a6b8a8;--line:#2b3a2f;--chip:#1f2c22;--red-ink:#ff8a80}
+:root{color-scheme:light dark;--paper:#fffaf0;--paper-line:#d8c7a3;--paper-shadow:0 2px 0 rgba(90,70,40,.18);--tile:#fff6e6;--wood-a:#b98a5a;--wood-b:#a27447;--wood-ink:#4a3320;--leaf-ink:#2f6e22;--red-title:#d52b1e;--bg:#efe9dc;--panel:#fffcf5;--ink:#1c291f;--soft:#566659;--line:#e4d8bf;--chip:#f6efe0;--panel-line:#d8c7a3;--panel-shadow:0 2px 0 rgba(90,70,40,.18),0 8px 22px rgba(60,40,20,.12);--red:#d52b1e;--red-ink:#b8241a;--lake:#2f7fc1;--leaf:#4f9a3c;--warn:#e3963a;--shadow:0 1px 0 rgba(0,0,0,.04),0 6px 18px rgba(20,40,20,.12)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--paper:#262219;--paper-line:#4a4234;--paper-shadow:0 2px 0 rgba(0,0,0,.4);--tile:#2c271e;--wood-a:#7a5a3a;--wood-b:#634830;--wood-ink:#f3e6cf;--leaf-ink:#8fd27a;--red-title:#f2655a;--bg:#0f1711;--panel:#17221a;--ink:#eef4ea;--soft:#a6b8a8;--line:#2b3a2f;--chip:#1f2c22;--red-ink:#ff8a80;--panel-line:#2b3a2f;--panel-shadow:0 1px 0 rgba(0,0,0,.04),0 6px 18px rgba(20,40,20,.12)}}
+:root[data-theme=dark]{color-scheme:dark;--paper:#262219;--paper-line:#4a4234;--paper-shadow:0 2px 0 rgba(0,0,0,.4);--tile:#2c271e;--wood-a:#7a5a3a;--wood-b:#634830;--wood-ink:#f3e6cf;--leaf-ink:#8fd27a;--red-title:#f2655a;--bg:#0f1711;--panel:#17221a;--ink:#eef4ea;--soft:#a6b8a8;--line:#2b3a2f;--chip:#1f2c22;--red-ink:#ff8a80;--panel-line:#2b3a2f;--panel-shadow:0 1px 0 rgba(0,0,0,.04),0 6px 18px rgba(20,40,20,.12)}
 :root[data-theme=light]{color-scheme:light}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -18,6 +18,9 @@ button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,#cv:focus-visible{outline:3px solid var(--lake);outline-offset:2px}
 #cv:focus-visible{outline:2px solid rgba(47,127,193,.55);outline-offset:-2px}
+/* on the map, the wooden dock and the paper notes: a cream ring with a dark edge, clear on every ground (dialogs keep the blue ring) */
+nav#tools button:focus-visible,.zoom .ib:focus-visible,header.top button:focus-visible,#goals summary:focus-visible{outline:3px solid #fffaf0;outline-offset:2px;box-shadow:0 0 0 2px #fffaf0,0 0 0 8px #17324f}
+.tool:focus-visible>span.cnt{top:3px;right:3px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 /* the map fills the window; the header and the tool dock float over it. --hud-t / --hud-b: the room they take
    at the top and the bottom (measured by the app), so panels on the map keep clear of them */
@@ -34,7 +37,7 @@ h1{font:700 25px/1.05 Fredoka,Nunito,sans-serif;margin:0;letter-spacing:-.02em;c
 /* the chips take the room between brand and controls and wrap inside it, so the controls stay at the top right */
 .stats{display:flex;flex-wrap:wrap;gap:6px;order:2;flex:1 1 0;padding:2px 0}
 .ctrl{display:flex;order:3;margin-left:auto;border-radius:12px}
-.chip{display:flex;align-items:center;gap:7px;height:40px;padding:0 12px;border-radius:10px;font-size:14px;white-space:nowrap}
+.chip{display:flex;align-items:center;gap:7px;height:40px;padding:0 12px;border-radius:12px;font-size:14px;white-space:nowrap}
 button.chip:hover{border-color:var(--soft)}
 /* an invisible frame makes the 40 px chips 44 px touch targets */
 button.chip{position:relative}
@@ -57,12 +60,15 @@ button.chip::before{content:'';position:absolute;inset:-2px 0}
 #stage{position:absolute;inset:0;overflow:hidden;touch-action:none;background:#74ad55;--pl:max(8px,env(safe-area-inset-left));--pr:max(8px,env(safe-area-inset-right))}
 #cv{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
 #cv.pan{cursor:grabbing}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
-#goals{position:absolute;left:var(--pl);top:calc(var(--hud-t) + 8px);width:min(272px,calc(100% - var(--pl) - var(--pr)));max-height:calc(100% - var(--hud-t) - var(--hud-b) - 16px);overflow:auto;overscroll-behavior:contain;touch-action:pan-y;background:var(--panel);border:1px solid var(--line);border-radius:14px;font-size:14px;line-height:1.4;z-index:2;box-shadow:var(--shadow)}
+.panel{background:var(--panel);border:1px solid var(--panel-line);border-radius:14px;box-shadow:var(--panel-shadow)}
+#goals{position:absolute;left:var(--pl);top:calc(var(--hud-t) + 8px);width:min(272px,calc(100% - var(--pl) - var(--pr)));max-height:calc(100% - var(--hud-t) - var(--hud-b) - 16px);overflow:auto;overscroll-behavior:contain;touch-action:pan-y;background:var(--panel);border:1px solid var(--panel-line);border-radius:14px;font-size:14px;line-height:1.4;z-index:2;box-shadow:var(--panel-shadow)}
 #goals[open]{z-index:4}
 #goals summary{list-style:none;cursor:pointer;padding:8px 14px;font:600 16px/1.2 Fredoka,Nunito,sans-serif;display:flex;justify-content:space-between;gap:8px;align-items:center;min-height:44px}
 #goals summary::-webkit-details-marker{display:none}
-#goals summary::after{content:'';width:8px;height:8px;border-right:2px solid var(--soft);border-bottom:2px solid var(--soft);transform:rotate(45deg) translateY(-3px);flex:none}
+#goals summary::after{content:'';order:3;width:8px;height:8px;border-right:2px solid var(--soft);border-bottom:2px solid var(--soft);transform:rotate(45deg) translateY(-3px);flex:none}
+/* Dorfjahr: the closed panel is a small pill; a red count says how many places nobody can reach yet */
+#g-sum[data-warn]:not([data-warn=""])::before{content:attr(data-warn);content:attr(data-warn) / '';order:2;margin-left:auto;min-width:20px;height:20px;padding:0 6px;border-radius:10px;background:var(--red);color:#fff;font:700 12px/20px Fredoka,Nunito,sans-serif;text-align:center}
+#app[data-mode=year] #goals:not([open]){width:auto}
 #goals[open] summary::after{transform:rotate(225deg) translateY(-2px)}
 #g-body{padding:0 14px 12px}
 #g-body .meter{width:100%;height:10px;border-radius:5px}
@@ -111,7 +117,7 @@ button.chip::before{content:'';position:absolute;inset:-2px 0}
 .btn.primary{background:var(--red);border-color:var(--red);color:#fff}
 .btn:hover{border-color:var(--soft)}
 .btn.primary:hover{filter:brightness(1.06)}
-#tutorial{position:absolute;left:50%;bottom:calc(var(--hud-b) + 8px);transform:translateX(-50%);width:min(460px,calc(100% - var(--pl) - var(--pr)));padding:14px 16px;z-index:3;display:grid;gap:10px;border-color:var(--red)}
+#tutorial{position:absolute;left:50%;bottom:calc(var(--hud-b) + 8px);transform:translateX(-50%);width:min(460px,calc(100% - var(--pl) - var(--pr)));padding:14px 16px;z-index:3;display:grid;gap:10px;border-top-color:var(--wood-a);box-shadow:inset 0 3px 0 var(--wood-a),var(--panel-shadow)}
 #tutorial p{margin:0;font-size:16px}
 /* the step count wraps first (evenly, no lone number); if the buttons still do not fit, they move to their own row */
 #tutorial .tb{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;font-size:13px;color:var(--soft)}
@@ -124,11 +130,11 @@ button.chip::before{content:'';position:absolute;inset:-2px 0}
 .tut-pill svg,.tut-min svg{width:20px;height:20px;flex:none}
 .tut-min{flex:none;width:44px;height:44px;place-items:center;padding:0;border:1px solid var(--line);border-radius:12px;background:var(--chip)}
 #toast{position:absolute;left:50%;top:calc(var(--hud-t) + 10px);transform:translateX(-50%);display:grid;justify-items:center;gap:6px;width:max-content;max-width:min(560px,calc(100% - 32px));pointer-events:none;z-index:4}
-.toast{background:var(--ink);color:var(--panel);padding:10px 16px;border-radius:12px;font-weight:700;font-size:15px;text-align:center;box-shadow:var(--shadow);opacity:0;transform:translateY(-8px);transition:opacity .25s,transform .25s}
+.toast{background:var(--paper);color:var(--ink);padding:10px 16px;border-radius:12px;font-weight:700;font-size:15px;text-align:center;box-shadow:inset 0 0 0 1px var(--paper-line),var(--paper-shadow),0 8px 18px rgba(60,40,20,.16);opacity:0;transform:translateY(-8px);transition:opacity .25s,transform .25s}
 .toast.show{opacity:1;transform:none}
 dialog #toast{position:fixed;top:auto;bottom:calc(12px + env(safe-area-inset-bottom))}
 dialog .toast{transform:translateY(8px)}
-#tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px;white-space:nowrap;display:none;z-index:4;box-shadow:var(--shadow)}
+#tip{position:absolute;pointer-events:none;background:var(--panel);border:1px solid var(--panel-line);border-radius:10px;padding:6px 10px;font-size:13px;white-space:nowrap;display:none;z-index:4;box-shadow:var(--panel-shadow)}
 /* the tool dock: a wooden plank with cream tiles, floating at the bottom centre. The row scrolls sideways if it must;
    its padding keeps the count badges and the tile shadows inside the scroll box */
 nav#tools{--dl:max(8px,env(safe-area-inset-left));--dr:max(8px,env(safe-area-inset-right));position:absolute;z-index:3;left:var(--dl);right:var(--dr);bottom:max(10px,env(safe-area-inset-bottom));width:fit-content;max-width:calc(100% - var(--dl) - var(--dr));margin:0 auto;padding:2px 4px;border-radius:14px;background:repeating-linear-gradient(0deg,rgba(70,40,15,.08) 0 1px,transparent 1px 7px,rgba(255,235,200,.08) 7px 8px,transparent 8px 13px),linear-gradient(var(--wood-a),var(--wood-b));box-shadow:0 3px 0 rgba(60,35,15,.45),0 10px 24px rgba(40,25,10,.25)}
@@ -159,25 +165,32 @@ nav#tools{--dl:max(8px,env(safe-area-inset-left));--dr:max(8px,env(safe-area-ins
 .inv svg{width:18px;height:18px}
 .tool>span.cnt{display:block;position:absolute;top:-4px;right:-4px;min-width:21px;height:21px;padding:0 5px;border-radius:11px;background:var(--ink);color:var(--paper);font:700 12px/21px Fredoka,Nunito,sans-serif;text-align:center;font-variant-numeric:tabular-nums}
 .tool.on>span.cnt{background:var(--paper);color:var(--red-ink)}
-/* none left: a red badge in both themes, ringed in paper so it stands out on the red tile of the chosen tool too */
-.tool>span.cnt.zero{background:#b8241a;color:#fff;box-shadow:0 0 0 2px var(--paper)}
-.tool.on>span.cnt.zero{background:#fff;color:#b8241a;box-shadow:0 0 0 2px #b8241a}
+/* none left: the tile greys out like an empty slot in a tray (red stays for Ruhetage and overflowing boards) */
+.tool>span.cnt.zero{background:var(--tile);color:var(--soft);box-shadow:inset 0 0 0 1.5px var(--paper-line)}
+.tool.on>span.cnt.zero{background:var(--paper);color:var(--red-ink);box-shadow:none}
+.tool:not(.on):has(>.cnt.zero)>svg{opacity:.4}
+.tool:not(.on):has(>.cnt.zero)>span:not(.cnt){color:var(--soft)}
+.inv.zero{opacity:.4}
+/* pieces arrived: the count hops */
+.tool>span.cnt.up{animation:cntUp .5s cubic-bezier(.3,1.6,.5,1)}
+@keyframes cntUp{0%{scale:1}35%{scale:1.5}100%{scale:1}}
 #app[data-mode=year] .tool[data-tool] small{display:none}
 /* Dorfjahr: the date chip names the day, so the clock chip shows only the time */
 #app[data-mode=year] #t-day{display:none}
 .chip.year{gap:10px}
 .chip.hearts svg{color:var(--red)}
 .chip.rest.hard b{color:var(--red-ink)}
-/* the Jahresband: twelve days, coloured by season; dots mark the town meeting, the next destination and a new quarter */
+/* the Jahresband: twelve days in their season's tint, only today in full colour; dots mark the town meeting,
+   the next destination and a new quarter on the days to come */
 .band{display:flex;gap:2px;height:20px}
-.band i{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;width:9px;border-radius:3px;background:color-mix(in srgb,var(--sc) 30%,var(--paper));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--sc) 75%,transparent)}
+.band i{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;width:10px;border-radius:3px;background:transparent;box-shadow:inset 0 0 0 1.5px color-mix(in srgb,var(--sc) 55%,var(--paper))}
 .band i.s0{--sc:#7fbf5a}
 .band i.s1{--sc:#3f8f34}
 .band i.s2{--sc:#d4823a}
 .band i.s3{--sc:#8fb4d6}
-.band i.done{background:var(--sc)}
+.band i.done{background:color-mix(in srgb,var(--sc) 40%,var(--paper));box-shadow:none}
 .band i.now{z-index:1;background:linear-gradient(to top,var(--sc) var(--p),color-mix(in srgb,var(--sc) 30%,var(--paper)) var(--p));outline:2px solid var(--ink);outline-offset:1px}
-.band .mk{width:5px;height:5px;border-radius:50%;box-shadow:0 0 0 1px var(--paper)}
+.band .mk{width:6px;height:6px;border-radius:50%;box-shadow:0 0 0 1px var(--paper)}
 .band .mk.vote{background:var(--ink)}
 .band .mk.stake{background:var(--red);border-radius:1px}
 .band .mk.q{background:var(--qc)}
@@ -284,9 +297,9 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
 .mutehint{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;padding:10px 12px;margin:8px 0 4px;border-radius:12px;background:rgba(227,150,58,.18);font-size:14px}
 .mutehint .btn{min-height:40px;font-size:15px}
 .stepper button[aria-disabled=true]{opacity:.45;cursor:default}
-.switch{appearance:none;width:52px;height:30px;border-radius:15px;background:var(--line);position:relative;cursor:pointer;flex:none;transition:background .2s}
+.switch{appearance:none;width:52px;height:30px;border-radius:15px;background:var(--line);box-shadow:inset 0 0 0 1.5px var(--soft);position:relative;cursor:pointer;flex:none;transition:background .2s}
 .switch::after{content:'';position:absolute;left:3px;top:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s}
-.switch:checked{background:var(--red)}
+.switch:checked{background:var(--red);box-shadow:none}
 .switch:checked::after{transform:translateX(22px)}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:8px}
 /* five tiles: 3 + 2 in a wide dialog, 2 + 2 + 1 on phones */
@@ -325,12 +338,11 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
 /* the town meeting: two cream ballot slips with a torn top edge; the chosen one gets a red stamp */
 .ballots{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px}
 .ballot{position:relative;display:grid;padding:0;border:0;border-radius:4px;background:none;color:#3b2a1a;text-align:left;font:inherit;cursor:pointer;filter:drop-shadow(0 -1px 0 rgba(90,70,40,.3)) drop-shadow(0 2px 0 rgba(90,70,40,.22)) drop-shadow(0 8px 12px rgba(60,40,20,.16));transition:transform .15s,opacity .2s}
-.ballot .paper{position:relative;display:grid;gap:6px;align-content:start;padding:20px 16px 16px;background:#fff6df;clip-path:polygon(0.0% 7px,4.0% 1px,8.0% 5px,12.0% 0px,16.0% 6px,20.0% 2px,24.0% 7px,28.0% 0px,32.0% 4px,36.0% 1px,40.0% 6px,44.0% 0px,48.0% 5px,52.0% 2px,56.0% 7px,60.0% 1px,64.0% 4px,68.0% 0px,72.0% 6px,76.0% 1px,80.0% 7px,84.0% 2px,88.0% 5px,92.0% 0px,96.0% 6px,100.0% 1px,100% 100%,0 100%)}
-.ballot .bh{padding-bottom:6px;border-bottom:1px dashed #d8c7a3;font:600 12px/1.2 Fredoka,Nunito,sans-serif;letter-spacing:.04em;text-transform:uppercase;color:#8a6a48}
+.ballot .paper{position:relative;display:grid;gap:6px;align-content:start;justify-items:center;text-align:center;padding:24px 16px 18px;background:#fff6df;clip-path:polygon(0.0% 7px,4.0% 1px,8.0% 5px,12.0% 0px,16.0% 6px,20.0% 2px,24.0% 7px,28.0% 0px,32.0% 4px,36.0% 1px,40.0% 6px,44.0% 0px,48.0% 5px,52.0% 2px,56.0% 7px,60.0% 1px,64.0% 4px,68.0% 0px,72.0% 6px,76.0% 1px,80.0% 7px,84.0% 2px,88.0% 5px,92.0% 0px,96.0% 6px,100.0% 1px,100% 100%,0 100%)}
 .ballot .bk{font:600 15px/1.2 Fredoka,Nunito,sans-serif;color:#8a6a48}
-.ballot .bi{display:grid;place-items:center;width:46px;height:46px;border-radius:12px;background:#f3e6c4;color:#4a3320}
-.ballot .bi svg{width:30px;height:30px}
-.ballot .bn{font:700 22px/1.15 Fredoka,Nunito,sans-serif;color:#2c2015;overflow-wrap:anywhere}
+.ballot .bi{display:grid;place-items:center;width:64px;height:64px;border-radius:16px;background:#f3e6c4;color:#4a3320}
+.ballot .bi svg{width:42px;height:42px}
+.ballot .bn{font:700 26px/1.15 Fredoka,Nunito,sans-serif;color:#2c2015;overflow-wrap:anywhere}
 .ballot .bd{font-size:14px;line-height:1.35;color:#6b5640}
 .ballot:hover:not([aria-disabled=true]){transform:translateY(-2px) rotate(-.4deg)}
 .ballot:focus-visible{outline:3px solid var(--lake);outline-offset:4px}
@@ -344,9 +356,9 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
 .chero>div{display:grid;gap:4px;justify-items:start}
 .chero b{font:700 30px/1.05 Fredoka,Nunito,sans-serif}
 .cheart svg{display:block;width:84px;height:84px;filter:drop-shadow(0 3px 0 rgba(120,30,40,.22))}
-.cstars{flex-wrap:wrap;align-items:center}
+.cstars{flex-wrap:wrap;align-items:center;column-gap:6px}
 .cstars svg{width:26px;height:26px}
-.cstars em{margin-left:6px;font-style:normal;font-size:14px;color:var(--soft);white-space:nowrap}
+.cstars em{font-style:normal;font-size:14px;color:var(--soft);white-space:nowrap}
 .cseasons{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .cseasons li{display:grid;gap:2px;justify-items:center;padding:8px 4px 10px;border-radius:12px;background:color-mix(in srgb,var(--sc) 22%,var(--panel));box-shadow:inset 0 -4px 0 var(--sc);text-align:center;min-width:0}
 .cseasons li.s0{--sc:#7fbf5a}
@@ -360,13 +372,17 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
 .ctime{list-style:none;margin:0 0 0 5px;padding:0;display:grid;gap:6px;border-left:2px dashed var(--paper-line);font-size:14px}
 .ctime li{position:relative;padding-left:16px}
 .ctime li::before{content:'';position:absolute;left:-6px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--leaf);box-shadow:0 0 0 2px var(--panel)}
-.ctime li.quarter::before{background:#7a5cc4}
+/* a new quarter and its first place in the quarter's colour; the opening is the smaller dot */
+.ctime li.quarter::before,.ctime li.dest::before{background:var(--qc,var(--lake))}
+.ctime li.dest::before{width:8px;height:8px;left:-5px;top:6px}
 .ctime li.rest::before{background:var(--red)}
-.ctime li.dest::before{background:var(--lake)}
 .ctime li.pick::before{background:var(--wood-a)}
+/* the year-end buttons stay in view at the foot of the page while it scrolls */
+dialog .dlg>.cfoot{position:sticky;bottom:0;z-index:2;margin:0 calc(-1 * var(--px)) calc(-1 * var(--py) - var(--toasts,0px));padding:12px var(--px) calc(var(--py) + var(--toasts,0px));background:var(--panel);box-shadow:0 -1px 0 var(--line),0 -10px 14px -10px rgba(20,40,20,.3)}
+@media(max-width:400px){.cheart svg{width:56px;height:56px}.chero{gap:12px;padding:12px}.chero b{font-size:26px}}
 /* the Dorfjahr in the inspector: the quarter's colour, the slip board and the Geduld bar */
 .qchip{display:inline-flex;align-items:center;gap:6px;padding:2px 10px 2px 6px;border-radius:999px;background:color-mix(in srgb,var(--qc) 18%,var(--panel));font-weight:700;font-size:14px}
-.qchip::before{content:'';width:12px;height:12px;border-radius:50%;background:var(--qc);box-shadow:0 0 0 1.5px var(--panel),0 0 0 2.5px color-mix(in srgb,var(--qc) 60%,#000)}
+.qchip .qe{width:14px;height:14px;flex:none}
 #inspector .qrow{margin:0 0 6px}
 #inspector .board{flex-wrap:wrap}
 #inspector .board>span:last-child{display:flex;flex-wrap:wrap;gap:3px}
@@ -377,9 +393,10 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
 #inspector .bar i.pat.low{background:var(--red)}
 #inspector .btn svg{width:20px;height:20px;vertical-align:-4px;margin-right:6px}
 #inspector .btn[aria-disabled=true]{opacity:.5;cursor:default}
-/* nights run faster: the speed button wears a small moon */
-#b-speed.night{position:relative}
-#b-speed.night::after{content:'';position:absolute;top:4px;right:6px;width:8px;height:8px;border-radius:50%;box-shadow:-2px 1.5px 0 0 #3a4f8f}
+/* nights run faster: the speed button shows the faster speed with a moon */
+#b-speed.night{display:flex;align-items:center;justify-content:center;gap:1px}
+#b-speed .nm{display:grid}
+#b-speed .nm svg{width:13px;height:13px}
 /* error screen: a modal <dialog> (uiA); it keeps clear of notches and scrolls when the room runs out (uiS) */
 #fatal{--st:max(16px,env(safe-area-inset-top));--sr:max(16px,env(safe-area-inset-right));--sb:max(16px,env(safe-area-inset-bottom));--sl:max(16px,env(safe-area-inset-left));inset:var(--st) var(--sr) var(--sb) var(--sl);border:0;border-radius:20px;background:var(--panel);color:var(--ink);padding:24px;width:min(460px,calc(100% - var(--sl) - var(--sr)));max-width:none;max-height:calc(100% - var(--st) - var(--sb));overflow:auto;overscroll-behavior:contain;box-shadow:0 20px 60px rgba(10,30,15,.35)}
 #fatal[open]{display:grid;gap:12px}
@@ -482,6 +499,11 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   .kpis.k5{grid-template-columns:repeat(2,minmax(0,1fr))}
   .kpis.k5 .kpi,.kpis.k5 .kpi:nth-child(n+4){grid-column:auto}
   .kpis.k5 .kpi:last-child{grid-column:span 2}
+  /* Dorfjahr: the logo gives its place to the goals pill (it stays the page heading for screen readers) */
+  #app[data-mode=year] .brand{position:absolute;width:1px;height:1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  #app[data-mode=year] #goals:not([open]){top:max(6px,env(safe-area-inset-top));max-width:calc(100% - var(--ctrl-w,230px) - 20px)}
+  #app[data-mode=year] #goals:not([open]) summary{padding:8px 12px;white-space:nowrap}
+  #app[data-mode=year] #stage>#toast{top:calc(var(--hud-t) + 10px)}
 }
 @media(max-width:400px){#t-trips{display:none}}
 @media(max-width:380px){.ctrl #b-sound{display:none}}
@@ -552,16 +574,16 @@ input[type=range]{width:min(220px,50vw);accent-color:var(--red);height:44px}
   .band{gap:1px;height:12px}
   .band i{flex:1 1 0;width:auto;border-radius:2px}
   .band i.now{outline-width:1.5px;outline-offset:0}
-  .band .mk{width:4px;height:4px}
-  #stage.insp #tutorial:not(.open){left:var(--pl);transform:none;width:auto;padding:0;border-radius:22px;display:block}
+  .band .mk{width:5px;height:5px}
+  #stage.insp #tutorial:not(.open){left:var(--pl);transform:none;width:auto;padding:0;border-radius:22px;display:block;border-top-color:var(--panel-line);box-shadow:var(--panel-shadow)}
   #stage.insp #tutorial:not(.open)>*{display:none}
   #stage.insp #tutorial:not(.open)>.tut-pill{display:flex}
   /* panels the player just opened stay above the toasts, which only pass by */
   #stage.insp #tutorial.open,#goals[open]{z-index:5}
   #stage.insp #tutorial.open .tut-min{display:grid}
 }
-@media(prefers-reduced-motion:reduce){.toast,.meter i,.switch,.switch::after,dialog .dh,.ballot{transition:none}.ballot.stamped .stamp{animation:none}}
+@media(prefers-reduced-motion:reduce){.toast,.meter i,.switch,.switch::after,dialog .dh,.ballot{transition:none}.ballot.stamped .stamp,.tool>span.cnt.up{animation:none}}
 :root.reduce-motion .toast,:root.reduce-motion .meter i,:root.reduce-motion .switch,:root.reduce-motion .switch::after,:root.reduce-motion dialog .dh,:root.reduce-motion .ballot{transition:none}
-:root.reduce-motion .ballot.stamped .stamp{animation:none}
+:root.reduce-motion .ballot.stamped .stamp,:root.reduce-motion .tool>span.cnt.up{animation:none}
 /* platform */
 .ver{white-space:nowrap}

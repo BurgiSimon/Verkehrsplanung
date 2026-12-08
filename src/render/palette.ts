@@ -45,9 +45,9 @@ export const HOOK = '#5b3b26';
 export const BAR_BG = '#e9e1cf';
 /** Light-wood poles of the Baugespann. */
 export const POLE = '#c8a46a';
-/** Nebelmeer outside the playable area, and its winter tone. */
+/** Nebelmeer outside the playable area, and its winter tone: a cool mist a little darker than the snow, so the bounds stay clear. */
 export const FOG = '#eef2f4';
-export const FOG_WINTER = '#f6f8fa';
+export const FOG_WINTER = '#c9d3dc';
 /** Marchsteine (boundary stones) and their outline. */
 export const MARCH = '#d9d4c7';
 export const MARCH_LINE = '#8f8a7d';

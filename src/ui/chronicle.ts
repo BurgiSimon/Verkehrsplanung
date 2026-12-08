@@ -5,7 +5,7 @@ import type { GameState, InvKey } from '../core/types';
 export type Highlight =
   | { d: number; k: 'pick'; item: InvKey }
   | { d: number; k: 'quarter'; q: number }
-  | { d: number; k: 'dest'; t: BuildingType }
+  | { d: number; k: 'dest'; t: BuildingType; q: number }
   | { d: number; k: 'rest'; t: BuildingType };
 
 /** Order within a day: the 06:00 meeting, then the new quarter and its place, then the Ruhetage. */
@@ -33,7 +33,7 @@ export function chronicleHighlights(S: GameState, max: number): Highlight[] {
     if (c.pick) all.push({ d: c.day, k: 'pick', item: c.pick });
     for (const id of c.dest) {
       const D = S.b[id];
-      if (D && born.get(D.q) === c.day) all.push({ d: c.day, k: 'dest', t: D.t });
+      if (D && born.get(D.q) === c.day) all.push({ d: c.day, k: 'dest', t: D.t, q: D.q });
     }
     for (const id of new Set(c.restAt)) if (S.b[id]) all.push({ d: c.day, k: 'rest', t: S.b[id].t });
   }

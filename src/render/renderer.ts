@@ -37,8 +37,6 @@ export interface RenderOptions { reducedMotion: boolean; showGrid: boolean; show
 const FOG_PX = 1536;
 /** Tiles of fog puffs beyond the map edges. */
 const FOG_MARGIN = 10;
-/** Cool shade under a fog puff. */
-const PUFF_SHADE = '#9fb0bf';
 
 export class Renderer {
   readonly layer: StaticLayer;
@@ -121,7 +119,8 @@ export class Renderer {
     const g = this.g, S = g.s, cam = this.cam, ctx = this.ctx, dpr = this.dpr;
     const se = g.season(), P = PAL[se], dk = g.dark(), du = g.dusk(), rm = this.opts.reducedMotion, year = S.mode === 'year';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = P.edge;
+    // beyond the map: the meadow's edge, or in the Dorfjahr the Nebelmeer, so the fog has one tone everywhere
+    ctx.fillStyle = year ? (se === 3 ? FOG_WINTER : FOG) : P.edge;
     ctx.fillRect(0, 0, cam.W, cam.H);
     const pending = this.layer.draw(ctx, cam, dpr);
     ctx.setTransform(cam.s * dpr, 0, 0, cam.s * dpr, cam.ox * dpr, cam.oy * dpr);
@@ -372,7 +371,6 @@ export class Renderer {
     // the rim: clear at the bounds, full fog half a tile out
     const rim = () => band(X0 + F, Y0 + F, X1 - F, Y1 - F, F, 0, 1);
     ctx.save();
-    ctx.globalAlpha = 0.92;
     ctx.fillStyle = col;
     outside();
     ctx.fill('evenodd');
@@ -391,7 +389,6 @@ export class Renderer {
     }
     ctx.restore();
     // a second veil over the rim and a tile beyond fades the puffs in without a seam
-    ctx.globalAlpha = 0.92;
     rim();
     band(X0, Y0, X1, Y1, T, 1, 0);
     ctx.restore();
@@ -404,30 +401,26 @@ export class Renderer {
     const k = Math.min(2 ** Math.round(Math.log2(Math.max(1 / 16, this.cam.s * this.dpr))), FOG_PX / Math.max(w, h));
     const key = `${S.yr!.bounds.join(',')}|${se}|${k}`;
     if (this.fog?.key === key) return this.fog.canvas;
-    // a puff is a soft light blob over a soft cool shadow a little lower down
-    const blob = (x: number, y: number, stops: [number, string][]) => {
-      const cv = document.createElement('canvas');
-      cv.width = cv.height = 64;
-      const pc = cv.getContext('2d')!, rg = pc.createRadialGradient(x, y, 0, 32, 32, 32);
-      for (const [at, c] of stops) rg.addColorStop(at, c);
-      pc.fillStyle = rg;
-      pc.fillRect(0, 0, 64, 64);
-      return cv;
-    };
-    const light = blob(28, 26, [[0, 'rgba(255,255,255,.9)'], [0.5, rgba(col, 0.6)], [1, rgba(col, 0)]]);
-    const shadow = blob(32, 32, [[0, rgba(PUFF_SHADE, 0.3)], [0.6, rgba(PUFF_SHADE, 0.14)], [1, rgba(PUFF_SHADE, 0)]]);
+    // a puff is a large, soft light: a few of them give the sea of fog its calm swell
+    const light = document.createElement('canvas');
+    light.width = light.height = 64;
+    const lc = light.getContext('2d')!, rg = lc.createRadialGradient(32, 32, 0, 32, 32, 32);
+    rg.addColorStop(0, 'rgba(255,255,255,.6)');
+    rg.addColorStop(1, rgba(col, 0));
+    lc.fillStyle = rg;
+    lc.fillRect(0, 0, 64, 64);
     const canvas = this.fog?.canvas ?? document.createElement('canvas');
     canvas.width = Math.ceil(w * k);
     canvas.height = Math.ceil(h * k);
     const c = canvas.getContext('2d')!, fog = fogTiles(S);
     c.setTransform(k, 0, 0, k, E * k, E * k);
-    // puffs on fog tiles and beyond the map, thinning out towards the end of the margin; drawn top down so each shades the one above
+    // puffs on fog tiles and beyond the map, thinning out towards the end of the margin (none within their own
+    // radius of it, so no puff is cut off by the edge of the cache)
     for (let ty = -M; ty < S.rows + M; ty++) for (let tx = -M; tx < S.cols + M; tx++) {
       if (tx >= 0 && ty >= 0 && tx < S.cols && ty < S.rows && !fog[ty * S.cols + tx]) continue;
       const id = (ty + 2 * M) * 4099 + tx + 2 * M, edge = Math.min(tx + M, ty + M, S.cols + M - 1 - tx, S.rows + M - 1 - ty);
-      if (hash(id, 90) > 0.6 * Math.min(1, (edge + 1) / 4)) continue;
-      const r = T * (0.6 + 0.5 * hash(id, 91)), px = (tx + hash(id, 92)) * T, py = (ty + hash(id, 93)) * T;
-      c.drawImage(shadow, px - r * 1.05, py - r * 0.8, 2.1 * r, 2.1 * r);
+      if (hash(id, 90) > 0.2 * Math.max(0, Math.min(1, (edge - 2) / 4))) continue;
+      const r = T * (1.2 + 0.8 * hash(id, 91)), px = (tx + hash(id, 92)) * T, py = (ty + hash(id, 93)) * T;
       c.drawImage(light, px - r, py - r, 2 * r, 2 * r);
     }
     this.fog = { key, canvas };
@@ -436,11 +429,13 @@ export class Renderer {
 
   /** Year mode, per frame and above the night: the Baugespann, then the slip boards with their Geduld bars and Ruhetag shutters. */
   private drawYear(t: number, rm: boolean, inView: (x: number, y: number, m?: number) => boolean): void {
-    const ctx = this.ctx, S = this.g.s, far = this.cam.s < 0.45 ? 1 / this.cam.s : 0, st = S.yr!.stake, [x0, y0, x1, y1] = S.yr!.bounds;
+    // boards keep a readable size on screen: they grow as the view zooms out, and far out they become count badges
+    const ctx = this.ctx, S = this.g.s, s = this.cam.s, far = s < 0.7 ? 1 / s : 0, k = Math.min(2, Math.max(1, 1.4 / s));
+    const st = S.yr!.stake, [x0, y0, x1, y1] = S.yr!.bounds;
     // nothing shows through the fog
     const seen = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inView(x * T + T / 2, y * T, 50);
     if (st && seen(st.x, st.y)) drawStake(ctx, st, t, rm);
-    for (const b of S.b) if (b.q >= 0 && b.slots > 0 && isShop(b.t) && seen(b.x, b.y)) drawBoard(ctx, b, S.time, t, rm, far);
+    for (const b of S.b) if (b.q >= 0 && b.slots > 0 && isShop(b.t) && seen(b.x, b.y)) drawBoard(ctx, b, S.time, t, rm, far, k);
   }
 
   /** Where a car waiting to leave its driveway stands: x, y and heading. */
