@@ -3,8 +3,8 @@ import { DAY, QUARTER_COLORS, QUARTER_SHAPES, T } from '../../src/core/constants
 import { createGame, type Game } from '../../src/core/game';
 import { Camera } from '../../src/render/camera';
 import { BUDGET_MS, K_MAX, MAX_PX, SETTLE_MS, StaticLayer, chunkLevel, chunkScale } from '../../src/render/chunks';
-import { ASPHALT, ASPHALT_YEAR, CREAM, FOG, FOG_DARK, FOG_DARK_WINTER, FOG_WINTER, HOOK, PLANK, SHUTTER, SWISS_RED, fogColor, mix } from '../../src/render/palette';
-import { BOARD_FAR, Renderer } from '../../src/render/renderer';
+import { ASPHALT, ASPHALT_YEAR, BAR_BG, CREAM, FOG, FOG_DARK, FOG_DARK_WINTER, FOG_WINTER, HOOK, PLANK, SHUTTER, SWISS_RED, fogColor, mix } from '../../src/render/palette';
+import { BOARD_FAR, DARK_VEIL, DARK_VEIL_WINTER, Renderer } from '../../src/render/renderer';
 import { barFill, fogDrift, fogTiles, marchStones, quarterStyle, slipLayout, stakePoles } from '../../src/render/sprites';
 import { lay } from './helpers';
 
@@ -328,6 +328,44 @@ describe('renderer', () => {
     expect(texts).toContain('4');
   });
 
+  it('keeps the far count sign and its Geduld bar on the place\'s own tile, off the street at its door', () => {
+    const g = yearGame();
+    for (const b of g.s.b) b.calm = 0;
+    // the sign (a disc in cream or red) and the bar (its track) in world units, at a zoom far out
+    const parts = (s: number) => {
+      const { bk, log } = boardAt(g, s);
+      const disc = log.filter((c) => c.fn === 'arc' && (c.fill === CREAM || c.fill === SWISS_RED)).map((c) => c.args.slice(0, 3) as number[]);
+      const bar = log.filter((c) => (c.fn === 'moveTo' || c.fn === 'arcTo') && c.fill === BAR_BG).flatMap((c) => c.fn === 'arcTo' ? [c.args.slice(0, 2), c.args.slice(2, 4)] : [c.args.slice(0, 2)]) as number[][];
+      expect(disc.length, `s=${s}`).toBeGreaterThan(0);
+      expect(bar.length, `s=${s}`).toBeGreaterThan(0);
+      return { bk, disc, bar };
+    };
+    // a tile of 18 screen px or more holds both: the disc and the whole bar lie inside it, the bar under the disc
+    for (const s of [0.6, 0.75, BOARD_FAR - 0.01]) {
+      const { bk, disc, bar } = parts(s), [x0, y0] = [bk.x * T, bk.y * T];
+      for (const [cx, cy, r] of disc) {
+        expect(cx - r, `s=${s}`).toBeGreaterThanOrEqual(x0 - 1e-6);
+        expect(cx + r).toBeLessThanOrEqual(x0 + T + 1e-6);
+        expect(cy - r, `s=${s}`).toBeGreaterThanOrEqual(y0 - 1e-6);
+        for (const [, y] of bar) expect(y).toBeGreaterThan(cy + r);
+      }
+      for (const [x, y] of bar) {
+        expect(x, `s=${s}`).toBeGreaterThanOrEqual(x0 - 1e-6);
+        expect(x).toBeLessThanOrEqual(x0 + T + 1e-6);
+        expect(y, `s=${s}`).toBeGreaterThanOrEqual(y0 - 1e-6);
+        expect(y).toBeLessThanOrEqual(y0 + T + 1e-6);
+      }
+    }
+    // a smaller tile: the two shrink to their least and stay centred on it, reaching past it evenly by a few screen px at most
+    const s = 0.3, { bk, disc, bar } = parts(s), [x0, y0] = [bk.x * T, bk.y * T];
+    const ys = [...disc.map(([, cy, r]) => cy - r), ...bar.map(([, y]) => y)], xs = [...disc.flatMap(([cx, , r]) => [cx - r, cx + r]), ...bar.map(([x]) => x)];
+    const [top, bottom, left, right] = [Math.min(...ys), Math.max(...ys), Math.min(...xs), Math.max(...xs)];
+    expect((top + bottom) / 2).toBeCloseTo(y0 + T / 2, 3);
+    expect((left + right) / 2).toBeCloseTo(x0 + T / 2, 3);
+    expect((y0 - top) * s).toBeLessThanOrEqual(4.5);
+    expect((left - x0) * -s).toBeLessThanOrEqual(4.5);
+  });
+
   it('keeps the board on its own tile at every zoom, and draws an empty one fully opaque', () => {
     const g = yearGame();
     for (const s of [BOARD_FAR + 0.01, 1.27, 4]) {
@@ -429,13 +467,26 @@ describe('renderer', () => {
       const { r, log } = renderer(g);
       r.opts.dark = dark;
       r.frame(1, 0.016);
-      return { first: log.find((c) => c.fn === 'fillRect')?.fill, season: g.season() };
+      const veil = log.filter((c) => c.fn === 'fillRect' && (c.fill === DARK_VEIL || c.fill === DARK_VEIL_WINTER));
+      return { first: log.find((c) => c.fn === 'fillRect')?.fill, season: g.season(), veil: veil.map((c) => c.fill), at: veil[0]?.args, b: g.s.yr!.bounds };
     };
-    expect(fills(false, false).first).toBe(FOG);
-    expect(fills(true, false).first).toBe(FOG_DARK);
+    const light = fills(false, false);
+    expect(light.first).toBe(FOG);
+    // the land keeps its daylight in the light scheme, and is veiled a little in the dark one
+    expect(light.veil).toEqual([]);
+    const d = fills(true, false);
+    expect(d.first).toBe(FOG_DARK);
+    expect(d.veil).toEqual([DARK_VEIL]);
+    // over the whole land inside the bounds
+    const [x, y, w0, h0] = d.at as number[];
+    expect(x).toBeLessThanOrEqual(d.b[0] * T);
+    expect(y).toBeLessThanOrEqual(d.b[1] * T);
+    expect(x + w0).toBeGreaterThanOrEqual((d.b[2] + 1) * T);
+    expect(y + h0).toBeGreaterThanOrEqual((d.b[3] + 1) * T);
     const w = fills(true, true);
     expect(w.season).toBe(3);
     expect(w.first).toBe(FOG_DARK_WINTER);
+    expect(w.veil).toEqual([DARK_VEIL_WINTER]);
     expect(fogColor(3, false)).toBe(FOG_WINTER);
   });
 

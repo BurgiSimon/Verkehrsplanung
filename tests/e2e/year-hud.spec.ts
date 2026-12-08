@@ -291,6 +291,31 @@ for (const size of COACH_SIZES) {
   });
 }
 
+// the second coach step talks about the slips on the board and the Geduld bar: on a small phone's
+// fitted view (far out, where the boards are count signs otherwise) they are drawn as boards meanwhile
+for (const size of [{ width: 360, height: 640 }, { width: 667, height: 375 }]) {
+  test(`on a ${size.width} × ${size.height} phone the coach step about the slips shows the boards it talks about`, async ({ page, isMobile }) => {
+    test.skip(!isMobile, 'phone sizes');
+    await page.setViewportSize(size);
+    const errors = await startYear(page, YEAR.replace('tut=0', 'tut=1'));
+    await page.evaluate(() => { const app = (window as any).__kg; app.g.s.tutorial = 1; app.tutorial(); });
+    await expect(page.locator('#tutorial')).toContainText('Die Zettel am Brett');
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+    const view = () => page.evaluate(() => { const app = (window as any).__kg; return { s: app.cam.s, far: app.r.boardFar() }; });
+    const r = await view();
+    // zoomed out as far as the count signs, yet the boards stay boards...
+    expect(r.s, JSON.stringify(r)).toBeLessThan(0.95);
+    expect(r.far, JSON.stringify(r)).toBe(0);
+    // ...for this step only
+    await page.locator('#tutorial [data-t=skip]').click();
+    await expect(page.locator('#tutorial')).toBeHidden();
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.gliding())).toBe(false);
+    const after = await view();
+    if (after.s < 0.95) expect(after.far).toBeGreaterThan(0);
+    expect(errors).toEqual([]);
+  });
+}
+
 test('the Nebelmeer follows the colour scheme, so it does not glare around the dark panels', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'dark' });
   const errors = await startYear(page);
@@ -422,6 +447,77 @@ test('on portrait phones and tablets a toast shows below the open Werkhof panel,
     expect(t.y, `${size.width}x${size.height}`).toBeGreaterThanOrEqual(goals.y + goals.height);
     expect(t.y + t.height, `${size.width}x${size.height}`).toBeLessThanOrEqual((await page.locator('#tools').boundingBox())!.y);
     await page.evaluate(() => { (document.getElementById('goals') as HTMLDetailsElement).open = false; });
+  }
+  expect(errors).toEqual([]);
+});
+
+test('a phone shows one floating panel at a time: the Werkhof panel or the inspector, and toasts over neither', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone sizes');
+  const errors = await startYear(page);
+  const goals = page.locator('#goals'), insp = page.locator('#inspector');
+  const isOpen = () => goals.evaluate((d) => (d as HTMLDetailsElement).open);
+  for (const size of [{ width: 360, height: 640 }, { width: 667, height: 375 }, { width: 932, height: 430 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => page.evaluate(() => (window as any).__kg.cam.W === document.getElementById('stage')!.clientWidth)).toBe(true);
+    await page.locator('#g-sum').click();
+    await expect.poll(isOpen, `${size.width} px`).toBe(true);
+    // a place tapped with the Werkhof panel open: the panel closes, the inspector's title is not under it
+    const id = await page.evaluate(() => (window as any).__kg.g.s.b.find((b: any) => b.t !== 'house' && b.q >= 0).id);
+    await page.evaluate((id) => (window as any).__kg.inspect({ kind: 'building', id }), id);
+    await expect(insp).toBeVisible();
+    await expect.poll(isOpen, `${size.width} px`).toBe(false);
+    const title = (await insp.locator('h2').boundingBox())!;
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('#inspector') !== null, [title.x + 4, title.y + title.height / 2])).toBe(true);
+    // a toast passes by over neither panel's title
+    await page.evaluate(() => (window as any).__kg.toast('Angenommen: Busse ×2 für den Werkhof.', 3000, 'now'));
+    const shown = page.locator('#toast .toast.show').last();
+    await expect(shown).toBeVisible();
+    await shown.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+    const t = (await shown.boundingBox())!;
+    const hit = t.x < title.x + title.width && title.x < t.x + t.width && t.y < title.y + title.height && title.y < t.y + t.height;
+    expect(hit, `${size.width} px: toast ${JSON.stringify(t)} over the title ${JSON.stringify(title)}`).toBe(false);
+    // and opening the Werkhof panel again closes the inspector
+    await page.locator('#g-sum').click();
+    await expect.poll(isOpen, `${size.width} px`).toBe(true);
+    await expect(insp).toBeHidden();
+    await page.locator('#g-sum').click();
+    await expect.poll(isOpen).toBe(false);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('on small landscape phones the Werkhof pill sits under the header row, not under its chips', async ({ page, isMobile }) => {
+  test.skip(!isMobile, 'phone sizes');
+  const errors = await startYear(page);
+  for (const size of [{ width: 568, height: 320 }, { width: 640, height: 360 }, { width: 667, height: 375 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => page.evaluate(() => {
+      const pill = document.getElementById('goals')!.getBoundingClientRect(), head = document.querySelector('header.top')!.getBoundingClientRect();
+      return pill.top >= head.bottom;
+    }), `${size.width} × ${size.height}`).toBe(true);
+    const sum = (await page.locator('#g-sum').boundingBox())!;
+    expect(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest('#goals') !== null, [sum.x + sum.width / 2, sum.y + sum.height / 2])).toBe(true);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('on desktops and tablets a tall inspector ends above the zoom buttons', async ({ page, isMobile }) => {
+  test.skip(isMobile, 'desktop sizes');
+  const errors = await startYear(page);
+  await page.evaluate(() => {
+    const app = (window as any).__kg;
+    app.setPaused(true);
+    app.inspect({ kind: 'building', id: app.g.s.b.find((b: any) => b.t !== 'house' && b.q >= 0).id });
+  });
+  await expect(page.locator('#inspector')).toBeVisible();
+  // as tall as the line editor with many lines gets
+  await page.evaluate(() => { const pad = document.createElement('div'); pad.style.height = '2000px'; document.getElementById('inspector')!.append(pad); });
+  for (const size of [{ width: 1024, height: 768 }, { width: 1280, height: 800 }, { width: 1366, height: 768 }, { width: 900, height: 1200 }]) {
+    await page.setViewportSize(size);
+    await expect.poll(() => page.evaluate(() => {
+      const a = document.getElementById('inspector')!.getBoundingClientRect(), b = document.getElementById('zoom')!.getBoundingClientRect();
+      return { meet: a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom, tall: a.height > 300 };
+    }), `${size.width} × ${size.height}`).toEqual({ meet: false, tall: true });
   }
   expect(errors).toEqual([]);
 });

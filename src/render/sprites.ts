@@ -436,14 +436,12 @@ function grassAt(P: SeasonPalette, x: number, y: number): string {
 /** Ground, meadow details, parks and water for the given tiles. */
 export function drawGround(g: Ctx, game: Game, tiles: number[], se: number, P: SeasonPalette): void {
   const S = game.s, H = T / 2;
-  const water = (j: number) => j >= 0 && S.ter[j] === TER.WATER;
-  const deep = mix(P.water, '#1d5f9a', 0.14);
   for (const i of tiles) {
     const x = (i % S.cols) * T, y = Math.floor(i / S.cols) * T, t = S.ter[i];
     if (t === TER.WATER) {
-      let n = 0;
-      for (let d = 0; d < 4; d++) if (water(game.nb(i, d)) || game.nb(i, d) < 0) n++;
-      g.fillStyle = n === 4 ? deep : P.water;
+      // one flat colour: the light strip along the shore is the cue for depth (a darker fill per tile
+      // inside a lake made square blocks and steps)
+      g.fillStyle = P.water;
       g.fillRect(x, y, T + 0.6, T + 0.6);
     } else if (t === TER.ROCK) {
       g.fillStyle = P.rock;
@@ -899,6 +897,8 @@ export interface Rect { x: number; y: number; w: number; h: number }
 const SLIP_W = 0.19 * T, SLIP_H = 0.27 * T;
 /** The quarter seal in the front corner of a year destination (tile-local), on the building and on its board. */
 const SEAL = { x: 27.4, y: 27.4, r: 3.6 } as const;
+/** Radius of the count sign far out (screen px), and the least it shrinks to on tiles too small for it. */
+const SIGN_R = 6.5, SIGN_R_MIN = 5;
 
 /**
  * Where the slip board of a destination sits, in tile-local units: a notice board on the front of
@@ -1039,22 +1039,27 @@ export function drawBoard(g: Ctx, b: Building, now: number, t: number, rm: boole
   if (far) {
     const sign = L.open > 0 || rest;
     if (!sign && b.pat < 0.02) return;
-    // sized in screen pixels (far = world units per pixel), so it stays readable: a pin over the building
-    const w = Math.max(L.plank.w, 18 * far), bar = { x: x + T / 2 - w / 2, y: y - 4.5 * far, w, h: 3.5 * far };
-    if (b.pat > 0) gedBar(g, bar, barFill(b.pat, qc, w), pulse);
+    // sized in screen pixels (far = world units per pixel) so it stays readable, and kept on the place's own
+    // tile: the count sign over the building, the Geduld bar under it, the two centred on the tile. Only
+    // where the tile is smaller than they are at their least do they reach a little past it, evenly on
+    // every side, so they never sit on the street at the door
+    const P = T / far, r = Math.min(SIGN_R, Math.max(SIGN_R_MIN, (P - 6) / 2)), bw = Math.max(2 * r, Math.min(18, P - 2));
+    const top = (P - (2 * r + 1 + 3.5)) / 2, cx = x + T / 2, cy = y + (top + r) * far;
+    const bar = { x: cx - (bw / 2) * far, y: y + (top + 2 * r + 1) * far, w: bw * far, h: 3.5 * far };
+    if (b.pat > 0) gedBar(g, bar, barFill(b.pat, qc, bar.w), pulse);
     if (!sign) return;
     // a Ruhetag wins: the place rests and its Geduld does not rise, whatever hangs on the board
-    const r = 6.5 * far, cx = x + T / 2, cy = bar.y - r - far, over = L.alarm > 0 && !rest;
-    g.fillStyle = rest ? SHUTTER : over ? SWISS_RED : CREAM; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
-    g.strokeStyle = over ? shade(SWISS_RED, -0.3) : shade(qc, -0.2); g.lineWidth = 1.6 * far; g.stroke();
+    const over = L.alarm > 0 && !rest, u = r / SIGN_R;
+    g.fillStyle = rest ? SHUTTER : over ? SWISS_RED : CREAM; g.beginPath(); g.arc(cx, cy, r * far, 0, TAU); g.fill();
+    g.strokeStyle = over ? shade(SWISS_RED, -0.3) : shade(qc, -0.2); g.lineWidth = 1.6 * u * far; g.stroke();
     if (rest) {
       // the moon of the Ruhetag card
-      g.fillStyle = CREAM; g.beginPath(); g.arc(cx - 0.4 * far, cy, 3.4 * far, 0, TAU); g.fill();
-      g.fillStyle = SHUTTER; g.beginPath(); g.arc(cx + 1.3 * far, cy - 1.1 * far, 3 * far, 0, TAU); g.fill();
+      g.fillStyle = CREAM; g.beginPath(); g.arc(cx - 0.4 * u * far, cy, 3.4 * u * far, 0, TAU); g.fill();
+      g.fillStyle = SHUTTER; g.beginPath(); g.arc(cx + 1.3 * u * far, cy - 1.1 * u * far, 3 * u * far, 0, TAU); g.fill();
       return;
     }
-    g.fillStyle = over ? CREAM : '#3d3226'; g.font = `700 ${8.5 * far}px Fredoka, Nunito, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(String(L.open), cx, cy + 0.3 * far);
+    g.fillStyle = over ? CREAM : '#3d3226'; g.font = `700 ${Math.max(7, 8.5 * u) * far}px Fredoka, Nunito, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(L.open), cx, cy + 0.3 * u * far);
     g.textAlign = 'start'; g.textBaseline = 'alphabetic';
     return;
   }

@@ -261,7 +261,12 @@ export class App {
     for (const el of [this.stage, $('goals'), $('tutorial'), this.header, $('tools')]) ro.observe(el);
     new ResizeObserver(() => this.placeInspector()).observe($('inspector'));
     const goals = $<HTMLDetailsElement>('goals');
-    goals.addEventListener('toggle', () => { this.resize(); $('c-level').setAttribute('aria-expanded', String(goals.open)); });
+    goals.addEventListener('toggle', () => {
+      // a phone shows one floating panel at a time: the Werkhof (goals) panel and the inspector would cover each other
+      if (goals.open && phone() && this.inspected) this.closeInspector();
+      this.resize();
+      $('c-level').setAttribute('aria-expanded', String(goals.open));
+    });
     this.watchDpr();
     addEventListener('pagehide', () => this.save());
     // leaving for another window: save, so that window starts from the newest state
@@ -589,10 +594,12 @@ export class App {
       focus = [...homes, ...S.b.filter((b) => b.t !== 'house' && b.q >= 0 && (S.tutorial > 0 || qs.has(b.q)))].map((b) => spot(b.x, b.y, 0));
     } else if (S) focus = [spot(S.start[0], S.start[1], 1), ...(gate ? [spot(gate.x, gate.y, 0)] : [])];
     // the header's notes, the zoom buttons, and the dock with the Werkhof tag on it as one panel, so
-    // both are kept clear the same way (a hidden tag or zoom measures empty and is left out)
+    // both are kept clear the same way (a hidden tag or zoom measures empty and is left out). The zoom
+    // buttons only in the Dorfjahr, where the Nebelmeer fills the room they free: the classic modes
+    // keep the 2.0 framing, the map running under them to the screen edge
     const dock = box($('tools')), tag = box($('d-tag')), shelf = tag.x1 > tag.x0 && tag.y1 > tag.y0
       ? { x0: Math.min(dock.x0, tag.x0), y0: Math.min(dock.y0, tag.y0), x1: Math.max(dock.x1, tag.x1), y1: Math.max(dock.y1, tag.y1) } : dock;
-    const hud = [...[...this.header.querySelectorAll<HTMLElement>('.brand, .stats, .ctrl')].map(box), shelf, box($('zoom'))];
+    const hud = [...[...this.header.querySelectorAll<HTMLElement>('.brand, .stats, .ctrl')].map(box), shelf, ...(this.g?.year ? [box($('zoom'))] : [])];
     return {
       need: [box(docked ? goals : $('g-sum')), ...hud], nice: this.tutBox ? [this.tutBox] : [], shown: this.tutShown ? [this.tutShown] : [],
       focus, focusCost: coach ? COACH_FOCUS_COST : undefined, lift: coach,
@@ -1575,6 +1582,8 @@ export class App {
     this.r.selection = sel;
     this.inspT = 0;
     $('tutorial').classList.remove('open');
+    // one floating panel at a time on a phone (see the goals' toggle)
+    if (phone()) $<HTMLDetailsElement>('goals').open = false;
     this.renderInspector(true);
     // the panel is not a live region (its numbers tick); a new selection is read out once
     if (!el.hidden && el.dataset.key !== before) {

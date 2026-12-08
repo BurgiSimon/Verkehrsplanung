@@ -44,6 +44,10 @@ const FOG_MARGIN = 10;
  * every phone view get the badges; a small village on a desktop, or any village zoomed in, the boards.
  */
 export const BOARD_FAR = 0.95;
+/** While the coach explains the boards, they stay boards down to this zoom (the smallest phone's fitted view is about 0.65). */
+export const COACH_BOARD_MIN = 0.55;
+/** The veil over the land in the dark colour scheme, and over winter snow. */
+export const DARK_VEIL = 'rgba(16,20,28,.08)', DARK_VEIL_WINTER = 'rgba(16,20,28,.16)';
 
 export class Renderer {
   readonly layer: StaticLayer;
@@ -205,7 +209,7 @@ export class Renderer {
     const detail = cam.s > 0.9;
     for (const p of g.pax) {
       if (p.dead || (p.st !== 'walk' && p.st !== 'wait') || !inView(p.x, p.y)) continue;
-      if (year && p.home.q >= 0) drawYearPerson(ctx, p, quarterStyle(p.home.q).color);
+      if (year && p.home.q >= 0) drawYearPerson(ctx, p, quarterStyle(p.home.q).color, t, detail, rm);
       else drawPerson(ctx, p, t, detail, rm);
     }
 
@@ -379,6 +383,12 @@ export class Renderer {
     // the rim: clear at the bounds, full fog half a tile out
     const rim = () => band(X0 + F, Y0 + F, X1 - F, Y1 - F, F, 0, 1);
     ctx.save();
+    // in the dark colour scheme a light veil dims the land a little (more over winter snow), so it does
+    // not glare inside the dark Nebelmeer and panels; the boards and slips come later, above it
+    if (this.opts.dark) {
+      ctx.fillStyle = se === 3 ? DARK_VEIL_WINTER : DARK_VEIL;
+      ctx.fillRect(X0, Y0, X1 - X0, Y1 - Y0);
+    }
     ctx.fillStyle = col;
     outside();
     ctx.fill('evenodd');
@@ -457,10 +467,20 @@ export class Renderer {
     return canvas;
   }
 
+  /**
+   * How the slip boards draw now: 0 as boards on the front of their buildings, else zoomed out so far
+   * that their slips would be specks, as count signs sized for this many world units per screen pixel.
+   * While the coach's second step explains the slips, the board and the Geduld bar, the boards stay
+   * boards on a phone's fitted view too (down to COACH_BOARD_MIN), so what it talks about is on the map.
+   */
+  boardFar(): number {
+    const s = this.cam.s, coach = this.g.s.mode === 'year' && this.g.s.tutorial === 1 && s >= COACH_BOARD_MIN;
+    return s < BOARD_FAR && !coach ? 1 / s : 0;
+  }
+
   /** Year mode, per frame and above the night: the Baugespann, then the slip boards with their Geduld bars and Ruhetag shutters. */
   private drawYear(t: number, rm: boolean, inView: (x: number, y: number, m?: number) => boolean): void {
-    // the boards sit on the front of their buildings; zoomed out so far that their slips would be specks, they become count badges
-    const ctx = this.ctx, S = this.g.s, s = this.cam.s, far = s < BOARD_FAR ? 1 / s : 0;
+    const ctx = this.ctx, S = this.g.s, far = this.boardFar();
     const st = S.yr!.stake, [x0, y0, x1, y1] = S.yr!.bounds;
     // nothing shows through the fog
     const seen = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inView(x * T + T / 2, y * T, 50);

@@ -314,10 +314,23 @@ export function drawPerson(g: Ctx, p: Pax, t: number, detail: boolean, rm: boole
   if (p.ext) { g.fillStyle = '#5b4636'; g.fillRect(p.x + 1, p.y - 0.4 - bob, 1.2, 1.5); }
 }
 
-/** A villager on foot in the Dorfjahr: a dot in the quarter colour with a cream rim. */
-export function drawYearPerson(g: Ctx, p: Pax, qc: string): void {
+/**
+ * A villager on foot in the Dorfjahr, in the quarter colour: up close a little pawn (head over a
+ * rounded body, rimmed in cream) so it reads as a person and not a pebble on the road; at a
+ * distance a small, softer dot.
+ */
+export function drawYearPerson(g: Ctx, p: Pax, qc: string, t: number, detail: boolean, rm: boolean): void {
+  if (!detail) {
+    g.globalAlpha = 0.8; g.fillStyle = qc;
+    g.beginPath(); g.arc(p.x, p.y - 0.4, 1.3, 0, TAU); g.fill();
+    g.globalAlpha = 1;
+    return;
+  }
+  const bob = rm || p.st !== 'walk' ? 0 : Math.abs(Math.sin(t * 9 + p.id)) * 0.4, y = p.y - bob;
+  g.fillStyle = 'rgba(0,0,0,.18)'; g.beginPath(); g.ellipse(p.x + 0.5, p.y + 1.2, 1.5, 0.6, 0, 0, TAU); g.fill();
   g.fillStyle = qc; g.strokeStyle = CREAM; g.lineWidth = 0.6;
-  g.beginPath(); g.arc(p.x, p.y - 0.4, 1.6, 0, TAU); g.fill(); g.stroke();
+  g.beginPath(); g.ellipse(p.x, y - 0.3, 1.3, 1.6, 0, 0, TAU); g.fill(); g.stroke();
+  g.beginPath(); g.arc(p.x, y - 2.6, 1, 0, TAU); g.fill(); g.stroke();
 }
 
 /** Roadworks: boards across the closed street and a few cones. */
