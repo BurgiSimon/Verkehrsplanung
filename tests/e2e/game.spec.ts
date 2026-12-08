@@ -3,11 +3,11 @@ import { advance, startGame, tileXY } from './helpers';
 
 test.use({ locale: 'de-CH' });
 
-async function start(page: Page): Promise<string[]> {
+async function start(page: Page, hash = '#e2e'): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('/#e2e');
+  await page.goto('/' + hash);
   await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
   return errors;
 }
@@ -387,7 +387,9 @@ test('toasts inside a dialog leave its last button free', async ({ page, isMobil
 
 test('the inspector does not hide what it shows on a desktop screen', async ({ page, isMobile }) => {
   test.skip(isMobile, 'desktop side panel');
-  const errors = await start(page);
+  // a village whose first house is not at the left edge of the map: a zoomed-in map scrolls its
+  // left edge only a little past the open goals panel, so a house there never gets as far right as the inspector
+  const errors = await start(page, '#e2e&mode=cozy&seed=4711');
   await page.getByRole('button', { name: 'Los geht’s' }).click();
   await page.evaluate(() => { (window as any).__kg.g.s.tutorial = -1; });
   await expect(page.locator('#tutorial')).toBeHidden();
@@ -407,6 +409,9 @@ test('the inspector does not hide what it shows on a desktop screen', async ({ p
     return [cv.left + x, cv.top + y];
   }, house);
   const [x, y] = await at();
+  // the pan was not held back by the edge of the map: the house is where the inspector opens
+  expect(x).toBeCloseTo(page.viewportSize()!.width - 150, 0);
+  expect(y).toBeCloseTo(110, 0);
   await page.mouse.click(x, y);
   await expect(page.locator('#inspector h2')).toHaveText(/^Familie /);
   const panel = (await page.locator('#inspector').boundingBox())!;
