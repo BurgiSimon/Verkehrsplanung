@@ -18,7 +18,7 @@ import { yearStars, type YearStatus } from '../core/year';
 import { AudioEngine } from '../audio/audio';
 import { Camera, type Box, type Panels } from '../render/camera';
 import { Renderer, type Selection } from '../render/renderer';
-import { icon as drawIcon } from '../render/sprites';
+import { icon as drawIcon, slipLayout } from '../render/sprites';
 import { saveSettings, type Settings } from '../settings';
 import {
   PREV_KEY, TabLock, canStore, cleanBadges, mergeBadges, read, readBadges, readRecords, remove, storeBadges, storeRecord, tryWrite,
@@ -199,8 +199,9 @@ export class App {
   private lastNight: boolean | null = null;
   private moneyShown = NaN;
   private inspected: Selection = null;
-  /** Last measured tutorial panel, kept while the tutorial runs (dialogs hide it for a while). */
+  /** Last measured tutorial panel, kept while the tutorial runs (dialogs hide it for a while): as tall as its tallest step, and as shown. */
   private tutBox: Box | null = null;
+  private tutShown: Box | null = null;
   /** Height of the tallest tutorial step, and the layout it was measured for. */
   private tutTall = { key: '', h: 0 };
   /** A change of panels came while a pointer was down; the camera re-fits once it is lifted. */
@@ -517,23 +518,26 @@ export class App {
     this.refit = !sized && smooth && !!this.input?.busy;
     if (this.refit) return;
     if (this.g) this.syncBounds();
-    this.cam.setViewport(r.width, r.height, this.panels(r), smooth && !sized && !this.settings.reducedMotion);
-    // turned with the inspector open: the panel moved (sheet or side panel), keep the selection out from under it
-    if (sized && this.inspected) this.revealSelection();
+    const moved = this.cam.setViewport(r.width, r.height, this.panels(r), smooth && !sized && !this.settings.reducedMotion);
+    // turned with the inspector open, the panel moved (sheet or side panel); new panels (the dock of
+    // the line tool) re-fit the map and end a pan that kept the selection clear: keep it out from under the panel
+    if ((sized || moved) && this.inspected) this.revealSelection();
     // a resized canvas is blank: draw now, before the browser shows it
     if (this.g) this.r.frame(performance.now() / 1000, 0);
   }
 
   /**
-   * The room the floating header and tool dock take at the top and the bottom of the stage, and the
-   * width of the controls, for the panels on the map (--hud-t, --hud-b, --ctrl-w in the CSS). Only
-   * panels deeper in the page move, so an observer may call this.
+   * The room the floating header and tool dock take at the top and the bottom of the stage, the
+   * width of the controls, and the bottom of the open goals panel, for the panels and toasts on the
+   * map (--hud-t, --hud-b, --ctrl-w, --goals-b in the CSS). Only panels deeper in the page move, so
+   * an observer may call this.
    */
   private hudRoom(stage: DOMRect): void {
-    const app = $('app'), vars: [string, number][] = [
+    const app = $('app'), goals = $<HTMLDetailsElement>('goals'), vars: [string, number][] = [
       ['--hud-t', this.header.getBoundingClientRect().bottom - stage.top],
       ['--hud-b', stage.bottom - this.dockTop()],
       ['--ctrl-w', this.header.querySelector('.ctrl')!.getBoundingClientRect().width],
+      ['--goals-b', goals.open ? goals.getBoundingClientRect().bottom - stage.top : 0],
     ];
     for (const [k, v] of vars) if (app.style.getPropertyValue(k) !== `${Math.ceil(v)}px`) app.style.setProperty(k, `${Math.ceil(v)}px`);
   }
@@ -561,26 +565,38 @@ export class App {
     const docked = stage.width >= 900 && stage.width > stage.height && goals.open && !lowLand();
     const tut = $('tutorial'), S = this.g?.s;
     const folded = this.stage.classList.contains('insp') && phone();
-    if (!S || S.tutorial < 0 || S.sandbox) this.tutBox = null;
+    if (!S || S.tutorial < 0 || S.sandbox) this.tutBox = this.tutShown = null;
     else if (!tut.hidden) {
       // phones fold the tutorial into a pill while the inspector is open; the fit keeps clear of the
       // unfolded panel, so measure it unfolded (in the same task: nothing is painted in between, and
       // the observers only see the final size). A rotation then fits to this orientation's panel.
       if (folded) this.stage.classList.remove('insp');
-      this.tutBox = this.tallest(tut, box(tut), stage.height);
+      this.tutShown = box(tut);
+      this.tutBox = this.tallest(tut, this.tutShown, stage.height);
       if (folded) this.stage.classList.add('insp');
     }
-    // the town entrance and the start street should not end up under a panel, nor, while the coach of
-    // the Dorfjahr talks about them, the homes that have no street yet (its first step asks for them)
-    // and the destinations with their slip boards: for those the map may shrink a little more, as a
-    // small phone's coach card takes much of the screen
+    // the town entrance and the start street should not end up under a panel. While the coach of the
+    // Dorfjahr talks, these are instead what it talks about: the homes without a street and the
+    // destination of their quarter (its first step asks for that street), then the destinations with
+    // their slip boards. For those the map may move up under the header (the entrance too, for a
+    // while) and shrink a little, as a small phone's coach card takes much of the screen
     const spot = (x: number, y: number, m: number): Box => ({ x0: (x - m) * T, y0: (y - m) * T, x1: (x + 1 + m) * T, y1: (y + 1 + m) * T });
     const gate = this.g?.gate(), coach = !!S && !!this.g?.year && !!this.tutBox && S.tutorial >= 0;
-    const told = coach ? S.b.filter((b) => (b.t === 'house' ? b.door < 0 && S.tutorial === 0 : b.q >= 0)).map((b) => spot(b.x, b.y, 0)) : [];
-    const focus = S ? [spot(S.start[0], S.start[1], 1), ...(gate ? [spot(gate.x, gate.y, 0)] : []), ...told] : [];
-    // the header's notes, the dock and the Werkhof tag on it (a hidden tag measures empty and is left out)
-    const hud = [...this.header.querySelectorAll<HTMLElement>('.brand, .stats, .ctrl'), $('tools'), $('d-tag')].map(box);
-    return { need: [box(docked ? goals : $('g-sum')), ...hud], nice: this.tutBox ? [this.tutBox] : [], focus, focusCost: coach ? COACH_FOCUS_COST : undefined };
+    let focus: Box[] = [];
+    if (coach) {
+      const homes = S.tutorial === 0 ? S.b.filter((b) => b.t === 'house' && b.q >= 0 && b.door < 0) : [];
+      const qs = new Set(homes.map((b) => b.q));
+      focus = [...homes, ...S.b.filter((b) => b.t !== 'house' && b.q >= 0 && (S.tutorial > 0 || qs.has(b.q)))].map((b) => spot(b.x, b.y, 0));
+    } else if (S) focus = [spot(S.start[0], S.start[1], 1), ...(gate ? [spot(gate.x, gate.y, 0)] : [])];
+    // the header's notes, the zoom buttons, and the dock with the Werkhof tag on it as one panel, so
+    // both are kept clear the same way (a hidden tag or zoom measures empty and is left out)
+    const dock = box($('tools')), tag = box($('d-tag')), shelf = tag.x1 > tag.x0 && tag.y1 > tag.y0
+      ? { x0: Math.min(dock.x0, tag.x0), y0: Math.min(dock.y0, tag.y0), x1: Math.max(dock.x1, tag.x1), y1: Math.max(dock.y1, tag.y1) } : dock;
+    const hud = [...[...this.header.querySelectorAll<HTMLElement>('.brand, .stats, .ctrl')].map(box), shelf, box($('zoom'))];
+    return {
+      need: [box(docked ? goals : $('g-sum')), ...hud], nice: this.tutBox ? [this.tutBox] : [], shown: this.tutShown ? [this.tutShown] : [],
+      focus, focusCost: coach ? COACH_FOCUS_COST : undefined, lift: coach,
+    };
   }
 
   /**
@@ -1217,7 +1233,7 @@ export class App {
     const m = S.mission, def = m ? missionDef(m.id) : undefined, sum = $('g-sum');
     sum.textContent = def ? tt('goals.sumMission', { name: tt('mission.' + def.id), count: Math.max(0, Math.ceil(missionDaysLeft(g))) }) : tt('goals.sum', { n: S.level, a: num(Math.max(0, S.trips - a)), b: num(b - a) });
     // the Werkhof count of a Dorfjahr played before in this window does not carry over
-    if (sum.dataset.warn) { sum.dataset.warn = ''; sum.removeAttribute('aria-label'); }
+    if (sum.dataset.warn) { sum.dataset.warn = ''; sum.removeAttribute('aria-label'); sum.removeAttribute('title'); }
     const li: [string, string][] = [];
     let top = '';
     if (def && m) {
@@ -1269,7 +1285,10 @@ export class App {
     const label = n ? tt('goals.sumHints', { name: tt('dock.werkhof'), count: n }) : null;
     sum.textContent = tt('dock.werkhof');
     sum.dataset.warn = n ? String(n) : '';
-    if (sum.getAttribute('aria-label') !== label) { if (label) sum.setAttribute('aria-label', label); else sum.removeAttribute('aria-label'); }
+    // in words for screen readers, and as a tooltip for the mouse: the count is places, not Werkhof stock
+    if (sum.getAttribute('aria-label') !== label) {
+      if (label) { sum.setAttribute('aria-label', label); sum.title = label; } else { sum.removeAttribute('aria-label'); sum.removeAttribute('title'); }
+    }
     const stock = INV_KEYS.filter((k) => ys.inv[k] > 0)
       .map((k) => `<li>${t('goals.invRow', { item: cap(tt('inv.' + k)), free: num(ys.free[k]), total: num(ys.inv[k]) })}</li>`).join('');
     const li: [string, string][] = [['event', t('goals.nextVote', { n: ys.nextVoteDay })]];
@@ -1460,7 +1479,7 @@ export class App {
     if (this.g.year && b.q >= 0 && b.t !== 'gate') {
       const quarter = tt('q.' + b.q);
       if (b.t === 'house') return `${tt('tip.house', { name: b.n, status: this.houseStatus(b) })} · ${tt('tip.quarter', { quarter })}`;
-      return tt('tip.dest', { shop: b.t === 'work' ? tt(b.n) : tt('svc.' + b.t), quarter, pins: b.pins, slots: b.slots, pat: pct(b.pat * 100) });
+      return tt('tip.dest', { shop: b.t === 'work' ? tt(b.n) : tt('svc.' + b.t), quarter, count: b.pins, slots: b.slots, open: slipLayout(b).open, pat: pct(b.pat * 100) });
     }
     if (b.t === 'house') return tt('tip.house', { name: b.n, status: this.houseStatus(b) });
     if (b.t === 'gate') return tt('tip.gate', { count: b.visits });
@@ -1592,6 +1611,8 @@ export class App {
   private revealSelection(): void {
     const sel = this.inspected, el = $('inspector'), S = this.g.s;
     if (!sel || el.hidden) return;
+    // measured where the map stays: a glide to a new fit (new panels) ends now, as the pan below would end it anyway
+    this.cam.settle();
     // the spots to keep clear of the panel: the selection, or for the line editor every stop the player may tap
     let spots: number[][];
     if (sel.kind === 'lines') {
@@ -1738,7 +1759,9 @@ export class App {
       if (g.year && b.q >= 0) {
         // a place of the Dorfjahr: its slip board, Geduld and Ruhetage, and an Ausbau from the Werkhof
         const pat = Math.round(b.pat * 100), hot = b.pat >= 0.6, none = g.free('ausbau') <= 0, had = (S.yr?.inv.ausbau ?? 0) > 0;
-        const hooks = Array.from({ length: Math.max(b.slots, b.pins) }, (_, k) => `<i class="${k < b.pins ? (k < b.slots ? 'on' : 'on over') : ''}"></i>`).join('');
+        // like the board: claimed slips first, folded (someone is on the way); red only for the open ones over the hooks
+        const L = slipLayout(b), claimed = b.pins - L.open;
+        const hooks = Array.from({ length: Math.max(b.slots, b.pins) }, (_, k) => `<i class="${k >= b.pins ? '' : k < claimed ? 'on done' : k < b.slots ? 'on' : 'on over'}"></i>`).join('');
         vals.patW = `${pat}%`;
         vals.ausbau = String(none);
         // like the dock, the Ausbau shows once the Werkhof ever had one
@@ -1748,7 +1771,7 @@ export class App {
           key: `b:${b.id}:y${b.lvl}:${hot ? 'hot' : ''}:${had ? (none ? 'none' : 'free') : ''}`, icon: b.t, vals,
           html: `${head(t('svc.' + b.t), V('st', b.door < 0 ? t('insp.noDoor') : open ? t('insp.shopSub', { n: b.vis }) : t('insp.closed')))}
             <p class="qrow">${quarter(b.q)}</p>
-            <div class="row2 board" style="--qc:${QUARTER_COLORS[b.q]}">${V('pins', t('insp.pins', { pins: b.pins, slots: b.slots }))}${V('hooks', hooks, 'span')}</div>
+            <div class="row2 board" style="--qc:${QUARTER_COLORS[b.q]}">${V('pins', t('insp.pins', { count: b.pins, slots: b.slots, open: L.open }))}${V('hooks', hooks, 'span')}</div>
             <div class="row2"><span>${V('pat', t('insp.pat', { n: pct(pat) }))}</span><span class="bar"><i class="pat${hot ? ' low' : ''}" data-w="patW" style="width:${pat}%;--qc:${QUARTER_COLORS[b.q]}"></i></span></div>
             ${bar(t('insp.places'), 'vis', b.vis, capOf(b), false)}
             <p class="small">${V('rests', t('insp.rests', { n: num(b.rests) }))}</p>

@@ -105,6 +105,63 @@ describe('camera fit around panels', () => {
     expect(c.toScreen(0, home.y1)[1]).toBeLessThanOrEqual(card.y0);
   });
 
+  it('lets the map move up under the header for the coach before it shrinks, and only for the card as it shows', () => {
+    // a small portrait phone: header, dock, and a coach card that is measured as tall as its tallest step
+    const head = box(0, 0, 360, 100), dock = box(0, 580, 360, 640), tall = box(8, 330, 352, 565), card = box(8, 380, 352, 565);
+    const home = box(7 * 32, 20 * 32, 8 * 32, 21 * 32);
+    const big = fitScale(360, 640, ...PORTRAIT, panelInsets(360, 640, ...PORTRAIT, { need: [head, dock], nice: [] }).fit);
+    const c = new Camera();
+    c.setViewport(360, 640, { need: [head, dock], nice: [tall], shown: [card], focus: [home], focusCost: 0.6, lift: true });
+    c.setWorld(...PORTRAIT);
+    // the home ends above the card, and the map is still nine tenths of its size: it moved up, under the header
+    expect(c.toScreen(0, home.y1)[1]).toBeLessThanOrEqual(card.y0);
+    expect(c.toScreen(0, home.y0)[1]).toBeGreaterThanOrEqual(head.y1);
+    expect(c.fitS).toBeGreaterThan(big * 0.9);
+    const [, top] = c.toScreen(0, 0);
+    expect(top).toBeLessThan(head.y1);
+    expect(top).toBeGreaterThanOrEqual(0);
+    // its bottom stays clear of the dock
+    expect(c.toScreen(0, PORTRAIT[1])[1]).toBeLessThanOrEqual(dock.y0);
+    // a home that the card as shown leaves free costs nothing, even if the tallest step would cover it
+    const free = box(7 * 32, 14 * 32, 8 * 32, 15 * 32);
+    const fit = panelInsets(360, 640, ...PORTRAIT, { need: [head, dock], nice: [tall], shown: [card], focus: [free], focusCost: 0.6, lift: true }).fit;
+    expect(fitScale(360, 640, ...PORTRAIT, fit)).toBeCloseTo(big, 6);
+    // without `lift` the same spot is kept free by shrinking the map instead
+    const plain = new Camera();
+    plain.setViewport(360, 640, { need: [head, dock], nice: [tall], shown: [card], focus: [home], focusCost: 0.6 });
+    plain.setWorld(...PORTRAIT);
+    expect(plain.fitS).toBeLessThan(c.fitS);
+  });
+
+  it('does not push the map aside for a gain nobody can see, nor under the zoom buttons', () => {
+    // a 1280×800 desktop with the Werkhof tag on the dock: avoiding the tag on its own by a left strip
+    // gives a map 0.04 % bigger than avoiding it with the dock at the bottom; the centred fit wins
+    const gsum = box(9, 63, 157, 107), brand = box(8, 8, 243, 54), stats = box(251, 8, 718, 54), ctrl = box(1050, 8, 1272, 54);
+    const tools = box(261, 712, 1019, 790), tag = box(275, 686, 386, 712), zoom = box(1228, 535, 1272, 680);
+    const world: [number, number] = [928, 640];
+    const { fit } = panelInsets(1280, 800, ...world, { need: [gsum, brand, stats, ctrl, tools, tag], nice: [] });
+    expect(fit.l).toBeLessThanOrEqual(161);
+    expect(fit.b).toBeGreaterThanOrEqual(800 - 686);
+    // with the zoom buttons as a panel, the map stays left of them, at the same size
+    const c = new Camera();
+    c.setViewport(1280, 800, { need: [gsum, brand, stats, ctrl, tools, tag, zoom], nice: [] });
+    c.setWorld(...world);
+    expect(c.toScreen(world[0], 0)[0]).toBeLessThanOrEqual(zoom.x0);
+    expect(c.fitS).toBeCloseTo(fitScale(1280, 800, ...world, fit), 6);
+  });
+
+  it('tells whether a new viewport changed anything, and settles a glide to a new fit at once', () => {
+    const c = cam(800, 600, LANDSCAPE, [box(0, 0, 200, 40)]);
+    expect(c.setViewport(800, 600, { need: [box(0, 0, 200, 40)], nice: [] })).toBe(false);
+    expect(c.setViewport(800, 600, { need: [box(0, 0, 200, 80)], nice: [] }, true)).toBe(true);
+    expect(c.gliding()).toBe(true);
+    c.settle();
+    expect(c.gliding()).toBe(false);
+    const s = c.s;
+    c.fit();
+    expect(c.s).toBe(s);
+  });
+
   it('docks beside the open goals panel on a desktop', () => {
     const { fit } = panelInsets(1280, 658, ...LANDSCAPE, { need: [box(12, 12, 284, 247)], nice: [] });
     expect(fit).toEqual({ l: 288, t: 0, r: 0, b: 0 });

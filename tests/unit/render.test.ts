@@ -248,21 +248,55 @@ describe('renderer', () => {
     expect(look(1.1)).toEqual(look(1.37));
   });
 
-  it('far out shows only the Geduld bar and a slip count at each destination, and nothing at a calm one', () => {
+  it('far out shows only the Geduld bar and the open slips at each destination, and nothing at a served, calm one', () => {
     const g = yearGame(), near = renderer(g), far = renderer(g, 300, 200);
+    for (const b of g.s.b) b.calm = 0;
     expect(far.cam.s).toBeLessThan(0.45);
     expect(near.cam.s).toBeGreaterThan(BOARD_FAR);
     for (const { r } of [near, far]) r.frame(1, 0.016);
     const texts = (log: Call[]) => log.filter((c) => c.fn === 'fillText').map((c) => c.args[0]);
     expect(far.log.some((c) => c.fill === PLANK)).toBe(false);
-    expect(texts(far.log)).toContain('6');
-    // an overflowing board: a red badge
+    // six slips, two of them with someone on the way: four open, two of them over the four hooks
+    expect(texts(far.log)).toEqual(['4']);
     expect(far.log.some((c) => c.fill === SWISS_RED)).toBe(true);
     expect(near.log.some((c) => c.fill === PLANK)).toBe(true);
-    for (const b of g.s.b) if (b.q >= 0) Object.assign(b, { pins: 0, pat: 0, calm: 0 });
+    // a traveller on the way to every slip, even past the hooks: no sign, nothing red
+    const bk = g.s.b.find((b) => b.q >= 0 && b.slots > 0)!;
+    Object.assign(bk, { pins: 8, claims: 8, pat: 0 });
     far.log.length = 0;
     far.r.frame(1.1, 0.016);
     expect(texts(far.log)).toEqual([]);
+    expect(far.log.some((c) => c.fill === SWISS_RED)).toBe(false);
+    // open slips that still fit on the hooks: a calm cream sign
+    Object.assign(bk, { pins: 3, claims: 1 });
+    far.log.length = 0;
+    far.r.frame(1.2, 0.016);
+    expect(texts(far.log)).toEqual(['2']);
+    expect(far.log.some((c) => c.fill === SWISS_RED)).toBe(false);
+    expect(far.log.some((c) => c.fn === 'arc' && c.fill === CREAM)).toBe(true);
+    for (const b of g.s.b) if (b.q >= 0) Object.assign(b, { pins: 0, pat: 0, calm: 0 });
+    far.log.length = 0;
+    far.r.frame(1.3, 0.016);
+    expect(texts(far.log)).toEqual([]);
+  });
+
+  it('raises no alarm at a board whose slips over the hooks all have someone on the way', () => {
+    const g = yearGame(), bk = g.s.b.find((b) => b.q >= 0 && b.slots > 0)!;
+    for (const b of g.s.b) b.calm = 0;
+    g.s.yr!.stake = null;
+    Object.assign(bk, { pins: 8, slots: 4, claims: 8, pat: 0 });
+    const { log, texts } = boardAt(g, 1.27), qc = quarterStyle(bk.q).color;
+    // a quiet tag in the quarter colour with how many hang over the hooks, and nothing red
+    expect(texts).toContain('+4');
+    expect(log.some((c) => c.fill === SWISS_RED)).toBe(false);
+    const tag = log.findIndex((c) => c.fn === 'fillText' && c.args[0] === '+4');
+    expect(log.slice(0, tag).reverse().find((c) => c.fn === 'fill')?.fill).toBe(qc);
+    // one of them without a traveller: a red tag counting just that one
+    bk.claims = 7;
+    const one = boardAt(g, 1.27);
+    expect(one.texts).toContain('+1');
+    expect(one.log.some((c) => c.fn === 'fill' && c.fill === SWISS_RED)).toBe(true);
+    expect(boardAt(g, 0.5).texts).toEqual(['1']);
   });
 
   /** One frame of a year village at zoom s, centred on its first destination; the board's calls. */
@@ -290,7 +324,8 @@ describe('renderer', () => {
     }
     const { wood, texts } = boardAt(g, BOARD_FAR - 0.01);
     expect(wood).toEqual([]);
-    expect(texts).toContain('6');
+    // the open slips: six on the board, two of them with someone on the way
+    expect(texts).toContain('4');
   });
 
   it('keeps the board on its own tile at every zoom, and draws an empty one fully opaque', () => {
@@ -339,11 +374,52 @@ describe('renderer', () => {
     expect(near.wood.some((c) => c.fill === SHUTTER)).toBe(true);
     // no slips and no hooks show through the shutter
     expect(near.wood.filter((c) => c.fn === 'arc' && c.fill === HOOK).length).toBeLessThan(bk.slots);
-    // far out the count badge turns shutter brown (red wins while slips are over)
+    // far out the sign turns shutter brown with a moon, and stays so while slips are over: Geduld rests too
+    const rest = boardAt(g, 0.5);
+    expect(rest.log.some((c) => c.fn === 'arc' && c.fill === SHUTTER)).toBe(true);
+    expect(rest.log.some((c) => c.fill === SWISS_RED)).toBe(false);
+    expect(rest.texts).toEqual([]);
     bk.pins = 2;
     expect(boardAt(g, 0.5).log.some((c) => c.fn === 'arc' && c.fill === SHUTTER)).toBe(true);
     bk.calm = 0;
     expect(boardAt(g, 1.27).wood.some((c) => c.fill === SHUTTER)).toBe(false);
+  });
+
+  it('fades the land into the fog inside the edge of the world where the bounds reach it', () => {
+    const feathers = (top: number) => {
+      const g = yearGame(), S = g.s;
+      S.yr!.bounds = [0, top, 10, S.rows - 1];
+      const { r, log } = renderer(g);
+      r.frame(1, 0.016);
+      // a quarter tile wide band along each edge of the world inside the bounds
+      return log.filter((c) => c.fn === 'fillRect' && typeof c.fill === 'object' && (c.args[2] === T / 4 || c.args[3] === T / 4)).map((c) => c.args.map(Number));
+    };
+    const g = yearGame(), H = g.s.rows * T;
+    const at = feathers(0);
+    expect(at.some((a) => a[0] === 0 && a[2] === T / 4)).toBe(true);
+    expect(at.some((a) => a[1] === 0 && a[3] === T / 4)).toBe(true);
+    expect(at.some((a) => a[1] === H - T / 4 && a[3] === T / 4)).toBe(true);
+    // a side inside the world fades over the land beyond it, as before
+    expect(feathers(2).some((a) => a[1] === 0 && a[3] === T / 4)).toBe(false);
+  });
+
+  it('keeps the seasonal specks over the land of the Dorfjahr, not in the Nebelmeer', () => {
+    const g = yearGame(), S = g.s, { r, log } = renderer(g);
+    // autumn leaves everywhere, most of them in the fog
+    g.s.time += 6 * DAY;
+    expect(g.season()).toBe(2);
+    const [x0, y0, x1, y1] = S.yr!.bounds;
+    r.frame(1, 0.016);
+    log.length = 0;
+    r.frame(1.016, 0.016);
+    const leaves = log.filter((c) => c.fn === 'ellipse' && ['#e68a2e', '#d4552f', '#c99a3a'].includes(String(c.fill))).map((c) => c.args as number[]);
+    expect(leaves.length).toBeGreaterThan(0);
+    for (const [x, y] of leaves) {
+      expect(x).toBeGreaterThanOrEqual(x0 * T);
+      expect(x).toBeLessThanOrEqual((x1 + 1) * T);
+      expect(y).toBeGreaterThanOrEqual(y0 * T);
+      expect(y).toBeLessThanOrEqual((y1 + 1) * T);
+    }
   });
 
   it('keeps the Nebelmeer dark in the dark colour scheme, so it does not glare around the dark panels', () => {
@@ -463,6 +539,14 @@ describe('year mode drawing helpers', () => {
     expect(L.slips.map((s) => s.folded)).toEqual([true, true, false, false]);
     expect(L.slips.map(({ x, y }) => ({ x, y }))).toEqual(L.hooks);
     expect(L.over).toBe(2);
+    // four slips nobody is on the way to, two of them over the hooks: those wear out Geduld faster
+    expect([L.open, L.alarm]).toEqual([4, 2]);
+    // a traveller on the way to every slip: two over the hooks, but no alarm
+    const served = slipLayout({ slots: 4, pins: 6, claims: 6 });
+    expect([served.over, served.open, served.alarm]).toEqual([2, 0, 0]);
+    expect(slipLayout({ slots: 4, pins: 8, claims: 8 }).alarm).toBe(0);
+    expect(slipLayout({ slots: 4, pins: 5, claims: 6 }).open).toBe(0);
+    expect(slipLayout({ slots: 4, pins: 7, claims: 5 }).alarm).toBe(2);
     // one row of full-length slips: a board 0.9 T wide, centred on the building
     expect(new Set(L.hooks.map((h) => h.y)).size).toBe(1);
     expect(L.h).toBeCloseTo(0.27 * T);
@@ -533,6 +617,11 @@ describe('year mode drawing helpers', () => {
     expect(st).toHaveLength(8);
     for (let k = 1; k < st.length; k++) expect(Math.abs(st[k].x - st[k - 1].x) + Math.abs(st[k].y - st[k - 1].y)).toBe(3);
     for (const m of st) expect(m.x === 2 || m.x === 9 || m.y === 1 || m.y === 6).toBe(true);
+    // never on a street, the rails or a lake: neither on the edge tile nor just across the bounds
+    const road = new Set(['2,1', '9,4', '9,0', '10,3']);
+    const plain = marchStones([2, 1, 9, 6], (x, y) => !road.has(`${x},${y}`));
+    expect(plain.map((m) => `${m.x},${m.y}`)).toEqual(st.filter((m) => !['2,1', '9,4', '9,3'].includes(`${m.x},${m.y}`)).map((m) => `${m.x},${m.y}`));
+    expect(plain.length).toBeLessThan(st.length);
   });
 
   it('stands the Baugespann poles on their tile', () => {

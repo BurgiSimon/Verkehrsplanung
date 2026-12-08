@@ -905,13 +905,16 @@ const SEAL = { x: 27.4, y: 27.4, r: 3.6 } as const;
  * the building, under its awning and sign, so it never reaches into the tiles around (a road, the
  * railway, a neighbour's roof). `slots` hooks on it, in one row of full-length slips up to four, in
  * two rows of short ones above that; a slip on each of the first min(pins, slots) hooks (the first
- * min(claims, pins) folded: someone is on the way); how many slips are over and where their red tag
- * is pinned (the top right corner); the Geduld bar along the bottom and the quarter seal beside it.
- * Hooks and slips give the top centre of each slip, `h` their length.
+ * min(claims, pins) folded: someone is on the way); how many slips are over the hooks and where
+ * their tag is pinned (the top right corner of the plank); the Geduld bar along the bottom and the
+ * quarter seal beside it. Hooks and slips give the top centre of each slip, `h` their length.
+ * `open` counts the slips nobody is on the way to; `alarm` those of them over the hooks, which is
+ * what wears out Geduld faster (as in patience()): slips over the hooks with a traveller on the way
+ * are the player's work done, and raise no alarm.
  */
 export function slipLayout(b: Pick<Building, 'slots' | 'pins' | 'claims'>): {
   plank: Rect; bar: Rect; seal: { x: number; y: number; r: number }; tag: { x: number; y: number }; h: number;
-  hooks: { x: number; y: number }[]; slips: { x: number; y: number; folded: boolean }[]; over: number;
+  hooks: { x: number; y: number }[]; slips: { x: number; y: number; folded: boolean }[]; over: number; open: number; alarm: number;
 } {
   const w = 0.9 * T, h = 0.47 * T, px = (T - w) / 2, py = 0.455 * T, n = Math.max(0, b.slots), on = Math.min(b.pins, n), folded = Math.min(b.claims, b.pins);
   const rows = n > 4 ? 2 : 1, per = Math.ceil(n / rows), sh = rows > 1 ? SLIP_H / 2 - 0.2 : SLIP_H, inner = w - 3.2;
@@ -923,11 +926,13 @@ export function slipLayout(b: Pick<Building, 'slots' | 'pins' | 'claims'>): {
     plank: { x: px, y: py, w, h },
     bar: { x: px + 1.5, y: py + h - 3.9, w: SEAL.x - SEAL.r - px - 2.6, h: 2.6 },
     seal: SEAL,
-    tag: { x: px + w - 4, y: py - 0.6 },
+    tag: { x: px + w - 3.8, y: py + 1.8 },
     h: sh,
     hooks,
     slips: hooks.slice(0, on).map((p, k) => ({ ...p, folded: k < folded })),
     over: Math.max(0, b.pins - n),
+    open: Math.max(0, b.pins - b.claims),
+    alarm: Math.max(0, b.pins - Math.max(n, b.claims)),
   };
 }
 
@@ -959,14 +964,17 @@ export function stakePoles(x: number, y: number): { x: number; y: number; h: num
 /**
  * Marchsteine along the inner edge of the bounds (inclusive tiles x0, y0, x1, y1): every 3rd
  * edge tile clockwise from the top left, with the side it marks (0 top, 1 right, 2 bottom, 3 left).
+ * With `plain`, only where the edge tile and its neighbour across the bounds are plain ground
+ * (no road, railway, water or building), so no stone stands on a street, the rails or a lake.
  */
-export function marchStones([x0, y0, x1, y1]: YearState['bounds']): { x: number; y: number; d: number }[] {
+export function marchStones([x0, y0, x1, y1]: YearState['bounds'], plain?: (x: number, y: number) => boolean): { x: number; y: number; d: number }[] {
   const ring: { x: number; y: number; d: number }[] = [];
   for (let x = x0; x < x1; x++) ring.push({ x, y: y0, d: 0 });
   for (let y = y0; y < y1; y++) ring.push({ x: x1, y, d: 1 });
   for (let x = x1; x > x0; x--) ring.push({ x, y: y1, d: 2 });
   for (let y = y1; y > y0; y--) ring.push({ x: x0, y, d: 3 });
-  return ring.filter((_, k) => k % 3 === 0);
+  const AX = [0, 1, 0, -1], AY = [-1, 0, 1, 0];
+  return ring.filter((m, k) => k % 3 === 0 && (!plain || (plain(m.x, m.y) && plain(m.x + AX[m.d], m.y + AY[m.d]))));
 }
 
 /** A boundary stone straddling the bounds line of edge tile (x, y) on side d. */
@@ -1019,23 +1027,34 @@ function gedBar(g: Ctx, r: Rect, fill: { w: number; color: string }, alpha: numb
 /**
  * Per-frame notice board on the front of a year destination (see slipLayout): hooks, slips,
  * overflow, the Geduld bar (pulsing from 75 % unless motion is reduced) and the quarter seal; during
- * a Ruhetag a shutter is down over it. It stays on its own tile at every zoom. With `far` > 0
- * (world units per screen pixel, zoomed far out) only a slip count (red when it overflows) and the
- * Geduld bar show, sized in screen pixels, and nothing at all at a calm place.
+ * a Ruhetag a shutter is down over it. It stays on its own tile at every zoom. Slips over the hooks
+ * get a tag with how many: red for those nobody is on the way to, quiet in the quarter colour when a
+ * traveller is on the way to each. With `far` > 0 (world units per screen pixel, zoomed far out)
+ * only the open slips (a count sign, red when they overflow the hooks; a moon on a Ruhetag) and the
+ * Geduld bar show, sized in screen pixels, and nothing at all at a place that is served and calm.
  */
 export function drawBoard(g: Ctx, b: Building, now: number, t: number, rm: boolean, far: number): void {
   const x = b.x * T, y = b.y * T, { color: qc, shape } = quarterStyle(b.q), L = slipLayout(b);
   const pulse = b.pat >= 0.75 && !rm ? 0.85 + 0.15 * Math.sin(t * 1.5 * TAU) : 1, rest = now < b.calm;
   if (far) {
-    if (b.pins === 0 && b.pat < 0.02 && !rest) return;
+    const sign = L.open > 0 || rest;
+    if (!sign && b.pat < 0.02) return;
     // sized in screen pixels (far = world units per pixel), so it stays readable: a pin over the building
     const w = Math.max(L.plank.w, 18 * far), bar = { x: x + T / 2 - w / 2, y: y - 4.5 * far, w, h: 3.5 * far };
     if (b.pat > 0) gedBar(g, bar, barFill(b.pat, qc, w), pulse);
-    const r = 6.5 * far, cx = x + T / 2, cy = bar.y - r - far, over = b.pins > b.slots;
-    g.fillStyle = over ? SWISS_RED : rest ? SHUTTER : CREAM; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
+    if (!sign) return;
+    // a Ruhetag wins: the place rests and its Geduld does not rise, whatever hangs on the board
+    const r = 6.5 * far, cx = x + T / 2, cy = bar.y - r - far, over = L.alarm > 0 && !rest;
+    g.fillStyle = rest ? SHUTTER : over ? SWISS_RED : CREAM; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
     g.strokeStyle = over ? shade(SWISS_RED, -0.3) : shade(qc, -0.2); g.lineWidth = 1.6 * far; g.stroke();
-    g.fillStyle = over || rest ? CREAM : '#3d3226'; g.font = `700 ${8.5 * far}px Fredoka, Nunito, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.fillText(String(b.pins), cx, cy + 0.3 * far);
+    if (rest) {
+      // the moon of the Ruhetag card
+      g.fillStyle = CREAM; g.beginPath(); g.arc(cx - 0.4 * far, cy, 3.4 * far, 0, TAU); g.fill();
+      g.fillStyle = SHUTTER; g.beginPath(); g.arc(cx + 1.3 * far, cy - 1.1 * far, 3 * far, 0, TAU); g.fill();
+      return;
+    }
+    g.fillStyle = over ? CREAM : '#3d3226'; g.font = `700 ${8.5 * far}px Fredoka, Nunito, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(L.open), cx, cy + 0.3 * far);
     g.textAlign = 'start'; g.textBaseline = 'alphabetic';
     return;
   }
@@ -1061,17 +1080,18 @@ export function drawBoard(g: Ctx, b: Building, now: number, t: number, rm: boole
     for (const h of L.hooks) { g.beginPath(); g.arc(x + h.x, y + h.y - 0.3, 0.75, 0, TAU); g.fill(); }
     for (const s of L.slips) slip(g, x + s.x, y + s.y, qc, shape, s.folded, L.h);
     if (L.over) {
-      // more slips than hooks: a red tag with how many more, pinned on the top corner
+      // more slips than hooks, pinned on the top corner of the plank: a red tag with how many of them
+      // nobody is on the way to, or a quiet one in the quarter colour when someone is on the way to each
+      const n = L.alarm || L.over, red = L.alarm > 0, tw = n > 9 ? 11.4 : 9;
       g.save();
       g.translate(x + L.tag.x, y + L.tag.y);
       g.rotate(0.12);
-      const tw = L.over > 9 ? 11.4 : 9;
       g.fillStyle = 'rgba(40,30,20,.3)'; rr(g, -tw / 2 + 0.5, -3.1, tw, 7, 1.8); g.fill();
       rr(g, -tw / 2, -3.5, tw, 7, 1.8);
-      g.fillStyle = SWISS_RED; g.fill();
-      g.strokeStyle = CREAM; g.lineWidth = 0.8; g.stroke();
-      g.fillStyle = CREAM; g.font = '700 6.4px Fredoka, Nunito, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText(`+${L.over}`, 0, 0.4);
+      g.fillStyle = red ? SWISS_RED : qc; g.fill();
+      g.strokeStyle = red ? CREAM : shade(qc, -0.45); g.lineWidth = red ? 0.8 : 0.5; g.stroke();
+      g.fillStyle = red ? CREAM : shade(qc, -0.62); g.font = '700 6.4px Fredoka, Nunito, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(`+${n}`, 0, 0.4);
       g.textAlign = 'start'; g.textBaseline = 'alphabetic';
       g.restore();
     }

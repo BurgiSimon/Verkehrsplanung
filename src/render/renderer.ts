@@ -241,9 +241,9 @@ export class Renderer {
 
     if (this.lines.show || this.lines.draft.length) this.drawLines(t, rm);
 
-    // seasonal ambience
+    // seasonal ambience (in the Dorfjahr only over the land, not as specks in the Nebelmeer)
     if (!rm) {
-      const MW = S.cols * T, MH = S.rows * T;
+      const MW = S.cols * T, MH = S.rows * T, yb = year ? S.yr!.bounds : null;
       for (const a of this.amb) {
         if (se === 3) { a.y += dt * (6 + a.s * 7); a.x += Math.sin(t * 0.8 + a.p) * dt * 4; }
         else if (se === 1) { a.x += Math.sin(t * 0.7 + a.p) * dt * 6; a.y += Math.cos(t * 0.6 + a.p * 2) * dt * 6; }
@@ -251,6 +251,7 @@ export class Renderer {
         a.x = (a.x + MW) % MW;
         a.y = (a.y + MH) % MH;
         if (!inView(a.x, a.y, 4)) continue;
+        if (yb && (a.x < yb[0] * T || a.y < yb[1] * T || a.x > (yb[2] + 1) * T || a.y > (yb[3] + 1) * T)) continue;
         if (se === 3) {
           ctx.globalAlpha = 0.85; ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(a.x, a.y, 0.7 + a.s * 0.9, 0, TAU); ctx.fill();
           // a snowstorm: twice the flakes
@@ -398,8 +399,29 @@ export class Renderer {
     // a second veil over the rim and a tile beyond fades the puffs in without a seam
     rim();
     band(X0, Y0, X1, Y1, T, 1, 0);
+    // where the bounds reach the edge of the world there is no land beyond to fade over: the land
+    // fades into the fog just inside the edge instead, so every side of the bounds looks the same
+    const H = F / 2, WW = S.cols * T, WH = S.rows * T;
+    const feather = (x: number, y: number, w: number, h: number, ex: number, ey: number, ix: number, iy: number) => {
+      const gr = ctx.createLinearGradient(ex, ey, ix, iy);
+      gr.addColorStop(0, rgba(col, 0.85));
+      gr.addColorStop(1, rgba(col, 0));
+      ctx.fillStyle = gr;
+      ctx.fillRect(x, y, w, h);
+    };
+    if (bounds[1] === 0) feather(X0, 0, X1 - X0, H, 0, 0, 0, H);
+    if (bounds[3] === S.rows - 1) feather(X0, WH - H, X1 - X0, H, 0, WH, 0, WH - H);
+    if (bounds[0] === 0) feather(0, Y0, H, Y1 - Y0, 0, 0, H, 0);
+    if (bounds[2] === S.cols - 1) feather(WW - H, Y0, H, Y1 - Y0, WW, 0, WW - H, 0);
     ctx.restore();
-    for (const m of marchStones(bounds)) if (inView(m.x * T + T / 2, m.y * T + T / 2, T)) drawMarchStone(ctx, m.x, m.y, m.d);
+    // boundary stones only on plain ground: never on a street, the rails, a lake or a house
+    const C = S.cols, bld = this.g.bld;
+    const plain = (x: number, y: number) => {
+      if (x < 0 || y < 0 || x >= C || y >= S.rows) return true;
+      const i = y * C + x;
+      return !S.road[i] && !S.rail[i] && S.ter[i] !== TER.WATER && bld[i] < 0;
+    };
+    for (const m of marchStones(bounds, plain)) if (inView(m.x * T + T / 2, m.y * T + T / 2, T)) drawMarchStone(ctx, m.x, m.y, m.d);
   }
 
   /** The fog puffs for the current bounds, fog colour (season and colour scheme) and zoom bucket, drawn once into an offscreen canvas. */
