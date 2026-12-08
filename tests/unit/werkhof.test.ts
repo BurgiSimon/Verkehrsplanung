@@ -56,7 +56,7 @@ describe('Werkhof inventory', () => {
       expect(g.free('park')).toBe(1);
       for (const k of INV_KEYS) if (k !== 'road' && k !== 'park') expect(g.free(k), k).toBe(0);
     }
-    expect(YEAR.start.road.S).toBe(30);
+    expect(YEAR.start.road.S).toBe(26);
   });
 
   it('counts the pieces on the map: streets, main roads and bridges', () => {

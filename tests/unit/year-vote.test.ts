@@ -37,7 +37,7 @@ const SEEDS = Array.from({ length: 20 }, (_, k) => k * 7919 + 3);
 const items = (v: VoteState) => [v.a.item, v.b.item];
 
 describe('Gemeindeversammlung', () => {
-  it('meets at 06:00 of every day from day 2 on: eleven votes, each with ten road pieces on S', () => {
+  it('meets at 06:00 of every day from day 2 on: eleven votes, each with the road pieces of the map size', () => {
     const g = yearGame(4711), S = g.s, ev = timed(g);
     playTo(g, voteAt(13) - HOUR);
     expect(S.yr!.ended).toBe(true);
@@ -50,7 +50,7 @@ describe('Gemeindeversammlung', () => {
       expect(x.e.type === 'vote' && x.e.vote.base).toBe(YEAR.voteRoad.S);
     }
     const base = ev.filter((x) => x.e.type === 'grant' && x.e.why === 'base').map((x) => x.e);
-    expect(base).toEqual(Array(11).fill({ type: 'grant', item: 'road', n: 10, why: 'base' }));
+    expect(base).toEqual(Array(11).fill({ type: 'grant', item: 'road', n: YEAR.voteRoad.S, why: 'base' }));
     expect(ev.filter((x) => x.e.type === 'sfx' && x.e.name === 'bell').length).toBe(11);
     expect([S.yr!.votes, S.yr!.vote]).toEqual([11, null]);
   });

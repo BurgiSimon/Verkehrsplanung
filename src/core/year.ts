@@ -1,7 +1,8 @@
 /**
  * The Dorfjahr (year mode): its state, calendar and demand. Destinations collect orders (pins) on
  * a slip board; homes of the same quarter send someone to fill them, and every filled order is a
- * heart. A board that stays full wears out the place's patience (Geduld) until it takes a Ruhetag.
+ * heart. A full board with slips nobody is on the way to wears out the place's patience (Geduld)
+ * until it takes a Ruhetag.
  * All randomness of the year comes from `yhash`, so the random sequence of the classic game is never
  * touched.
  */
@@ -426,7 +427,7 @@ export function yearLevelUp(g: Game): void {
 
 // ---------------------------------------------------------------- homes
 
-/** Homes quarter q should have by now: two per place, and one more for each day the place has been open, up to five. */
+/** Homes quarter q should have by now: two per place, and one more for every second day the place has been open, up to five. */
 export function houseTarget(g: Game, q: number): number {
   const S = g.s, H = YEAR.house;
   let n = 0;
@@ -637,7 +638,8 @@ export function yearStatus(g: Game): YearStatus {
 
 /**
  * One sim second of the Dorfjahr: the calendar moves on, claims are recounted, open destinations
- * collect orders and patience, then families set off.
+ * collect orders, families set off, and only then does Geduld look at the boards, so a new slip
+ * that someone sets off for at once never counts as waiting.
  */
 export function yearSecond(g: Game): void {
   const S = g.s, yr = S.yr!, h = g.hour();
@@ -648,8 +650,11 @@ export function yearSecond(g: Game): void {
   for (const v of g.heat) if (v > jam) jam = v;
   yr.today.jam = Math.max(yr.today.jam, Math.round(jam * 10) / 10);
   countClaims(g);
+  const open: Building[] = [];
   for (const D of S.b) {
-    if (!isYearDest(D) || !isOpen(D.t, h)) continue;
+    if (!isYearDest(D)) continue;
+    if (!isOpen(D.t, h)) { patienceClosed(D); continue; }
+    open.push(D);
     // after a Ruhetag the place takes no new orders for a while
     if (S.time >= D.calm) {
       D.acc += pinRate(g, D);
@@ -661,22 +666,31 @@ export function yearSecond(g: Game): void {
         }
       }
     }
+  }
+  dispatch(g);
+  for (const D of open) {
     patience(g, D);
     // a Herausforderung that has just ended stops here; a year played on keeps going
     if (yr.ended && !yr.cont) return;
   }
-  dispatch(g);
 }
 
-/** Orders per sim second at an open destination: more in its busy hours, and more as it gets established. */
+/**
+ * Orders per sim second at an open destination: more in its busy hours, and more as it gets
+ * established. Each map size has its own factor, so that small, medium and large villages are about
+ * as demanding (on larger maps the quarters lie further apart and trips take longer).
+ */
 export function pinRate(g: Game, D: Building): number {
   const h = g.hour(), P = YEAR.pin;
   let w = P.offPeak;
   if (isShop(D.t)) for (const [a, b, x] of SERVICES[D.t].hours) if (h >= a && h < b) w = x / P.peakDiv;
-  return P.base * w * Math.min(P.rampMax, 1 + (P.ramp * (g.s.time - D.born)) / DAY);
+  return P.base * P.size[g.s.size] * w * Math.min(P.rampMax, 1 + (P.ramp * (g.s.time - D.born)) / DAY);
 }
 
-/** Travellers on their way to fill an order, per destination. */
+/**
+ * Travellers on their way to fill an order, per destination. Someone who has arrived and waits in
+ * the queue still counts: the slip comes off the board when they are served.
+ */
 export function countClaims(g: Game): void {
   const S = g.s;
   for (const b of S.b) b.claims = 0;
@@ -688,22 +702,41 @@ export function countClaims(g: Game): void {
 }
 
 /**
- * Geduld of an open destination: it rises while the board is full (faster with overflow) and falls
- * again as orders are filled. A full bar is a Ruhetag. It cannot rise in the first minute, during the
- * first coach step, during a Ruhetag or in end-to-end tests that switch it off.
+ * Geduld of an open destination, looked at once the families of the second have set off. It rises
+ * only while the board is full and at least one slip still has nobody on the way to it (the slip
+ * shows unfolded: the place has no driveway, or no family of its quarter could set off), faster for
+ * each slip above the slots that nobody is on the way to (the travellers take the oldest slips;
+ * slips with a family on the way are the player's work done, so they neither count as overflow nor
+ * wear out patience). While the board is full and every slip has a traveller on the way, Geduld
+ * holds. With a free slot it falls again (slowly with just one). A full bar is a Ruhetag. It cannot
+ * rise in the first minute, during the first coach step, during a Ruhetag, in the first seconds
+ * after a village is loaded (its travellers set off again first) or in end-to-end tests that switch
+ * it off.
  */
 export function patience(g: Game, D: Building): void {
   const S = g.s, P = YEAR.pat;
-  const noRise = g.noPatience || S.time < GRACE_END || S.tutorial === 0 || S.time < D.calm;
-  if (D.pins >= D.slots) { if (!noRise) D.pat += P.rise + P.over * (D.pins - D.slots); }
-  else D.pat = Math.max(0, D.pat - (D.pins === D.slots - 1 ? P.slow : P.fall));
+  const noRise = g.noPatience || S.time < GRACE_END || S.time < g.settle || S.tutorial === 0 || S.time < D.calm;
+  if (D.pins < D.slots) D.pat = Math.max(0, D.pat - (D.pins === D.slots - 1 ? P.slow : P.fall));
+  else if (D.pins > D.claims && !noRise) D.pat += P.rise + P.over * (D.pins - Math.max(D.slots, D.claims));
   if (D.pat >= 1) ruhetag(g, D);
 }
 
-/** The place has had enough: orders above the slots are lost, Geduld drops to half and it rests for a while. */
+/** A closed destination takes no orders, and its Geduld drains at the normal rate, so it opens again rested. */
+export function patienceClosed(D: Building): void {
+  D.pat = Math.max(0, D.pat - YEAR.pat.fall);
+}
+
+/**
+ * The place has had enough: it takes slips nobody is on the way to off its board until `pat.clear`
+ * slots are free again, and all of them are lost. Slips a traveller is already on the way to stay,
+ * so every family underway still fills one and earns its heart, and the claims never outnumber the
+ * slips (as dispatch also ensures). Geduld drops to half and no new orders come for a while.
+ */
 export function ruhetag(g: Game, D: Building): void {
-  const S = g.s, yr = S.yr!, lost = Math.max(0, D.pins - D.slots);
-  D.pins -= lost;
+  const S = g.s, yr = S.yr!;
+  countClaims(g);
+  const keep = Math.min(D.pins, Math.max(0, D.slots - YEAR.pat.clear, D.claims)), lost = D.pins - keep;
+  D.pins = keep;
   D.pat = YEAR.pat.after;
   D.calm = S.time + YEAR.calmHours * HOUR;
   D.rests++;

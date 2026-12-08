@@ -16,8 +16,24 @@ import styles from '../../src/styles.css?raw';
 
 /** Names of other traffic games, put together from pieces so this file does not spell them out. */
 const OTHER_GAMES = new RegExp(['mini', '[\\s_-]*', '(?:motor', 'ways?|metro)'].join(''), 'i');
-/** Swiss brands the game must not lean on. */
-const BRANDS = /SBB|PostAuto|Postauto/;
+/** The studio that made them, from pieces too. */
+const OTHER_STUDIOS = new RegExp(['dino', 'saur', '[\\s_-]*', 'polo'].join(''), 'i');
+/** Swiss brands the game must not lean on, from pieces; in any case, as neither is an ordinary word. */
+const BRANDS = new RegExp(['S', 'BB', '|', 'Post', 'auto'].join(''), 'i');
+/**
+ * The postal brand by its name, from pieces. Case matters: mid-sentence, with a small article,
+ * the words may mean the village's own post office; the brand's name itself never appears.
+ */
+const POST_BRAND = new RegExp(['\\bD', 'ie\\s+P', 'ost\\b', '|', 'Schweizerische[n]?\\s+P', 'ost\\b', '|', 'P', 'ost', 'Finance'].join(''));
+/** The national flag or its cross as a motif, from pieces. */
+const FLAG = new RegExp([
+  'schweizer', '[\\s-]*', '(?:kreuz|fahne|flagge)\\b', '|',
+  'swiss', '[\\s-]+', '(?:flag|cross)', '|',
+  'weiss(?:e[nrs]?)?', '[\\s-]+', 'kreuz\\b', '|',
+  'white', '[\\s-]+', 'cross',
+].join(''), 'i');
+/** A cross, flag or banner on its own (the documents speak of crossings, never of a cross). */
+const MOTIF = new RegExp(['\\b(?:Kreuz', '(?:e|es)?', '|Fahnen?', '|Flaggen?)\\b'].join(''));
 const POST_YELLOW = '#ffcc00';
 /** Every script of the game as text (Vite inlines them). */
 const SOURCES = import.meta.glob<string>('../../src/**/*.ts', { query: '?raw', import: 'default', eager: true });
@@ -38,6 +54,18 @@ function texts(): Record<string, string> {
   setLang('en');
   const en = all(KEYS_EN);
   return { de, en, 'index.html': indexHtml, 'README.md': readme, 'CHANGELOG.md': changelog, 'manifest.webmanifest': manifest };
+}
+
+/** What the README, the changelog (as a whole and its 3.0.0 section) and the installed app's manifest tell players. */
+function docs(): Record<string, string> {
+  const m = JSON.parse(manifest) as Record<string, unknown>;
+  const at = changelog.indexOf('## 3.0.0'), next = changelog.indexOf('\n## ', at + 1);
+  return {
+    'README.md': readme,
+    'CHANGELOG.md': changelog,
+    'CHANGELOG.md ## 3.0.0': at < 0 ? '' : changelog.slice(at, next < 0 ? undefined : next),
+    ...Object.fromEntries(['name', 'short_name', 'description'].map((k) => [`manifest ${k}`, typeof m[k] === 'string' ? m[k] : ''])),
+  };
 }
 
 type RGB = [number, number, number];
@@ -100,7 +128,31 @@ describe('Kreiselglück keeps its own identity', () => {
     expect(OTHER_GAMES.test(['mini', 'metro'].join(''))).toBe(true);
     for (const [where, text] of Object.entries(texts())) {
       expect(text.match(OTHER_GAMES), where).toBeNull();
+      expect(text.match(OTHER_STUDIOS), where).toBeNull();
       expect(text.match(BRANDS), where).toBeNull();
+      expect(text.match(FLAG), where).toBeNull();
+    }
+  });
+
+  it('the README, the changelog and the manifest name no other game, studio, brand or flag motif', () => {
+    // the patterns find what they look for and leave the village's own words alone
+    expect(OTHER_STUDIOS.test(['Dinosaur', ' Polo', ' Club'].join(''))).toBe(true);
+    for (const s of [['S', 'BB'], ['s', 'bb'], ['Post', 'Auto'], ['Post', 'auto'], ['POST', 'AUTO']]) expect(BRANDS.test(s.join('')), s.join('')).toBe(true);
+    for (const s of [['Die', ' Post'], ['Schweizerische', ' Post'], ['Post', 'Finance']]) expect(POST_BRAND.test(s.join('')), s.join('')).toBe(true);
+    expect(POST_BRAND.test('Stufe 4 Ampeln, Linien und Post. Poststellen sind rosa, und auf der Post wartet man.')).toBe(false);
+    for (const s of [['Schweizer', 'kreuz'], ['Schweizer', ' Fahne'], ['Swiss', ' flag'], ['weisses', ' Kreuz'], ['white', ' cross']]) {
+      expect(FLAG.test(s.join('')), s.join('')).toBe(true);
+    }
+    expect(FLAG.test('Ein Schweizer Dorf: Kreuzungen, die Gleise kreuzen.')).toBe(false);
+    expect(MOTIF.test(['eine Münze ohne ', 'Kreuz'].join(''))).toBe(true);
+    expect(MOTIF.test('An Kreuzungen kreuzen sich die Wege.')).toBe(false);
+
+    const d = docs();
+    expect(d['CHANGELOG.md ## 3.0.0']).toMatch(/^## 3\.0\.0\n/);
+    expect(d['CHANGELOG.md ## 3.0.0']).not.toContain('## 2.0.0');
+    for (const k of ['name', 'short_name', 'description']) expect(d[`manifest ${k}`], k).not.toBe('');
+    for (const [where, text] of Object.entries(d)) {
+      for (const re of [OTHER_GAMES, OTHER_STUDIOS, BRANDS, POST_BRAND, FLAG, MOTIF]) expect(text.match(re), where).toBeNull();
     }
   });
 
