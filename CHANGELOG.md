@@ -1,5 +1,58 @@
 # Changelog
 
+## 3.0.0
+
+Das Dorfjahr ist die neue Hauptspielart: zwölf Tage, farbige Quartiere, Bestellungen am Brett und ein Werkhof statt Franken. Das Spiel von 2.0 bleibt als «Gemütlich» erhalten.
+
+### Dorfjahr
+- Wer zum ersten Mal spielt, beginnt ein Dorfjahr. Ein Jahr hat zwölf Tage, drei pro Jahreszeit. Das Dorf wächst von selbst: Ab dem zweiten Tag eröffnet jeden Tag ein neues Ziel, und tagsüber ziehen neue Häuser zu, meist in der Nähe der Ziele ihres Quartiers.
+- Jedes Haus und jedes Ziel gehört zu einem Quartier mit eigener Farbe und eigenem Zeichen: Rüebli, Gletscher, Alpenrose, Matte, Flieder und Bergsee. Das Startdorf ist das erste Quartier, im Lauf des Jahres kommen vier weitere dazu, jedes gleich mit seinen ersten Häusern. Wer auf einer mittleren oder grossen Karte weiterspielt, bekommt ein sechstes. Häuser fahren nur zu Zielen ihrer eigenen Farbe.
+- Offene Ziele sammeln Bestellungen als Zettel an einem Brett, zu Stosszeiten mehr, und umso mehr, je älter das Ziel ist. Die Häuser des Quartiers schicken von selbst jemanden los; ein gefalteter Zettel heisst, dass jemand unterwegs ist. Herzen gibt es nur für erfüllte Bestellungen, eines pro Bestellung.
+- Unter jedem Brett zeigt ein Balken, wie viel Geduld das Ziel schon verbraucht hat. Er steigt nur, solange das Brett voll ist und ein Zettel wartet, zu dem niemand unterwegs ist, und schneller, je mehr solche Zettel über das Brett hinaus hängen. Sind alle Zettel unterwegs, hält er; ist ein Haken frei oder hat das Ziel geschlossen, sinkt er wieder. In der ersten Minute eines Dorfjahrs, während des ersten Schritts der Einführung und kurz nach dem Laden steigt er nicht.
+- Ist der Balken voll, hält das Ziel Ruhetag: Es nimmt wartende Zettel ab, bis wieder zwei Haken frei sind, und diese Bestellungen gehen verloren. Zettel, zu denen schon jemand unterwegs ist, bleiben in jedem Fall hängen, und wer unterwegs ist, bringt sein Herz noch. Danach nimmt das Ziel eine Weile keine neuen Bestellungen an.
+- Herausforderung: Ist sie beim Gründen eingeschaltet, beendet schon der erste Ruhetag das Jahr, ohne Sterne. Die Chronik bietet danach an, ohne Herausforderung bis zum letzten Tag weiterzuspielen.
+- Um Mitternacht nach dem zwölften Tag endet das Jahr, und die Dorfchronik erzählt, wie es war: Herzen, Ruhetage, Herzen pro Jahreszeit, eine Auswahl der Tage mit neuen Quartieren, Ruhetagen und der Wahl der Gemeindeversammlung, die Abzeichen des Jahres und bis zu drei Sterne (drei ohne Ruhetag, zwei mit wenigen, sonst einer). Hat ein früheres Jahr auf derselben Landschaft und Grösse mehr Herzen gebracht, nennt die Chronik es.
+- Nach der Chronik spielt das Dorf weiter, mit neuen Tagen, Versammlungen, Zielen und Häusern; das Jahresband zeigt dann die nächsten zwölf Tage. Oder «Neues Dorfjahr» führt zur Gründung eines neuen Dorfs.
+- Drei Abzeichen gibt es nur im Dorfjahr: «Ein ganzes Dorfjahr», «Immer offen» (ein Jahr ohne Ruhetag) und «Fünf Quartiere».
+- Im Dorfjahr gibt es keine Franken und keine Tagesaufgaben; die Familien fahren nur los, um Bestellungen zu erfüllen. Im Winter schneit es manchmal auch im Dorfjahr; Baustellen und Feste gibt es dort nicht.
+
+### Werkhof und Gemeindeversammlung
+- Im Dorfjahr baut das Dorf mit Teilen aus dem Werkhof statt mit Franken: Strassen- und Hauptstrassenstücke, Brücken- und Tunnelteile, Kreisel, Ampeln, Parks, Busse, Gleisstücke, Bahnhöfe, Züge und Ausbauten. Was abgebrochen oder rückgängig gemacht wird, kommt zurück in den Werkhof. Ein neues Dorfjahr beginnt mit Strassenstücken und einem Park.
+- Ab dem zweiten Tag tagt jeden Morgen um 06:00 die Gemeindeversammlung. Der Werkhof erhält Strassenstücke, und das Dorf wählt aus zwei Stimmzetteln ein Geschenk, zum Beispiel einen Kreisel, Hauptstrassenstücke, Ampeln, Parks, Busse, einen Ausbau, mehr Strassenstücke oder das Bahnpaket mit einem Zug, Gleisstücken und zwei Bahnhöfen. Manches steht erst nach ein paar Tagen zur Wahl, ein Kreisel spätestens an der dritten Versammlung. Der gewählte Stimmzettel wird gestempelt.
+- Brückenteile bietet die Versammlung nur auf Karten mit Wasser an, Tunnelteile nur auf Karten mit Fels. Steht ein neues Ziel als erstes auf Land, das vom Startdorf aus nur über Wasser oder durch Fels erreichbar ist, schickt der Werkhof schon mit dem Baugespann Brücken- oder Tunnelteile für den Weg dorthin, und die nächste Versammlung bietet auf dem ersten Stimmzettel weitere an. Neue Häuser entstehen immer so, dass sie ein Ziel ihres Quartiers ohne Brücke und Tunnel erreichen.
+- Ein Werkzeug erscheint in der Leiste, sobald der Werkhof einmal Teile dafür bekommen hat. Haltestellen kosten nichts, sobald das Dorf einen Bus hat. Ein Ausbau gibt einem Ziel zwei Haken mehr für Bestellungen.
+
+### Nebelmeer
+- Im Dorfjahr ist nur ein Teil der Karte frei; der Rest liegt unter einem Nebelmeer, in dem noch nicht gebaut werden kann. Mit neuen Quartieren und Zielen öffnet sich mehr Land, an einigen Tagen auf allen Seiten. Die Kamera bleibt im freien Gebiet und gleitet mit, wenn es wächst.
+- Am Abend vor einem neuen Ziel steht um 20:00 ein Baugespann, wo es hinkommt; am nächsten Tag zwischen 09:00 und 14:00 eröffnet es. Auf dem Baugespann lassen sich keine Strassen, Gleise oder Parks bauen.
+- Marchsteine zeigen den Rand des freien Gebiets.
+
+### Bedienung
+- In allen Spielarten füllt die Karte das ganze Fenster. Dorfname, Anzeigen und Knöpfe liegen auf Papierschildern darüber, die Werkzeuge auf einer Holzleiste am unteren Rand.
+- Im Dorfjahr zeigt die Anzeige oben Tag und Jahreszeit mit dem Jahresband: zwölf Felder in den Farben der Jahreszeiten, der heutige Tag mit seinem Fortschritt und Marken für die nächste Gemeindeversammlung, das nächste Ziel, sobald sein Baugespann steht, und neue Quartiere. Daneben stehen die Herzen und die Ruhetage, diese ab dem ersten Ruhetag oder, bei der Herausforderung, von Anfang an. Franken, Stimmung und Stufe sind im Dorfjahr ausgeblendet; ein Klick auf das Datum öffnet die Statistik.
+- Die Werkzeugleiste ist im Dorfjahr der Werkhof: Jedes Werkzeug, das Teile braucht, zeigt, wie viele noch frei sind, rot, wenn keines mehr da ist. Ein Schild an der Werkzeugleiste zählt die Brücken- und Tunnelteile, und Tooltips nennen die Teile im Werkhof statt eines Preises.
+- Die aufklappbare Übersicht listet im Dorfjahr den Werkhof, die nächste Gemeindeversammlung, das nächste Ziel, sobald sein Baugespann steht, und das nächste neue Quartier. Das Infopanel eines Ziels zeigt Quartier, Zettel, verbrauchte Geduld, Ruhetage und den Ausbau; Tooltips nennen Quartier, Zettel und Geduld.
+- Von 22:00 bis 05:30 läuft die Zeit in allen Spielarten dreimal so schnell wie das gewählte Tempo, höchstens aber sechsmal so schnell wie normal. Die Einstellung «Nachts schneller» ist von Anfang an eingeschaltet und lässt sich abschalten; solange sie wirkt, trägt der Tempo-Knopf einen kleinen Mond.
+- Beim Gründen eines Dorfs stehen drei Spielarten zur Wahl: «Dorfjahr», «Gemütlich» und «Freies Bauen»; beim Dorfjahr gibt es den Schalter «Herausforderung». Vorgewählt ist die Spielart des aktuellen Dorfs.
+- Eine eigene Einführung in drei Schritten erklärt das Dorfjahr: Haus und Ziel derselben Farbe verbinden, Zettel und Geduld, die Gemeindeversammlung. Startmenü und Anleitung beschreiben im Dorfjahr dessen Regeln.
+
+### Grafik und Ton
+- Häuser im Dorfjahr sind Chalets mit einem Dach in der Quartierfarbe und dem Zeichen des Quartiers am Giebel. Ziele tragen die Farbe ihres Quartiers und ein rundes Schild mit seinem Zeichen, Autos fahren in der Farbe ihres Quartiers, und dunklerer Asphalt lässt die Farben hervortreten.
+- Über jedem Ziel hängt ein Brett mit Haken und Zetteln; überzählige Zettel hängen schief daneben. Darunter liegt der Geduld-Balken, der sich gegen Ende rot färbt und pulsiert. Während eines Ruhetags ist die Tür mit einem Holzladen zu. Weit herausgezoomt bleiben Balken und Zettelzahl.
+- Das Baugespann hat vier Holzstangen, eine Schnur und einen Zettel mit dem Zeichen des Quartiers. Das Nebelmeer zieht langsam, Marchsteine stehen an seinem Rand. Busse im Dorfjahr sind cremefarben mit Streifen in der Linienfarbe.
+- Neue Geräusche für einen neuen Zettel, den Stempel der Gemeindeversammlung, einen Ruhetag, ein neues Quartier und das Baugespann.
+- Poststellen sind in einem gedeckten Rosa statt in Gelb gehalten, auch ihr Bildzeichen. Das Frankensymbol ist eine schlichte ockerfarbene Münze mit «Fr».
+
+### Gemütlich bleibt
+- Das Spiel von 2.0 heisst jetzt «Gemütlich»: Stufen, Franken, Abzeichen, Einführung, Missionen und Tagesaufgaben wie bisher. Regeln und Spielverlauf sind unverändert. Neu sind dort vor allem die schwebende Oberfläche, die schnelleren Nächte und die Farben von Poststelle und Münze.
+- «Freies Bauen» hat dieselben Regeln wie bisher: alles freigeschaltet, unbegrenzte Kasse, keine Abzeichen.
+
+### Speicherstände
+- Spielstände haben das Format 4. Es speichert die Spielart und den Stand des Dorfjahrs: Werkhof, Quartiere, freies Gebiet, Baugespann, Bretter und Geduld der Ziele, Chronik und eine offene Gemeindeversammlung. Eine offene Versammlung oder eine Chronik, die noch auf eine Antwort wartet, erscheint nach dem Neuladen wieder.
+- Dörfer aus älteren Versionen (Format 1 bis 3) werden übernommen und laden als «Gemütlich», Dörfer im freien Bauen als «Freies Bauen». Ihre Poststellen bekommen die neue Farbe. Häuser ohne Familie, wie sie Dörfer aus 1.x und dem Prototyp mitbringen, bekommen beim Laden eine.
+- Nach dem Laden eines Dorfjahrs steigt der Geduld-Balken ein paar Sekunden lang nicht, damit sich alle, die unterwegs waren, neu auf den Weg machen können.
+- Neues Dorf und Import fragen auch bei einem Dorfjahr mit einem Herz oder einer Abstimmung nach und legen es als «Vorheriges Dorf» ab. Das beste Jahr pro Landschaft und Grösse merkt sich das Spiel für die Dorfchronik.
+
 ## 2.0.0
 
 Aus dem Prototyp wird das Spiel: Busse und Bahn, Leute mit eigenem Tagesablauf, Missionen und Tagesaufgaben, und eine neue Grafik.

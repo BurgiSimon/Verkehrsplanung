@@ -20,6 +20,7 @@ export class AudioEngine {
   private step = 0;
   private lastTrip = 0;
   private lastHonk = -9;
+  private lastSlip = -9;
   private volMusic = 0.6;
   private volFx = 0.8;
   private muted = false;
@@ -121,6 +122,17 @@ export class AudioEngine {
         this.tone(fx, f * 1.26, 0.16, 'square', 0.014, 0.17);
         break;
       }
+      // Dorfjahr: a new order slip on a board, the ballot stamp, a Ruhetag, a new quarter, the Baugespann's wooden poles
+      case 'slip':
+        if (ac.currentTime - this.lastSlip < 1.2) return;
+        this.lastSlip = ac.currentTime;
+        this.tone(fx, 1568, 0.03, 'triangle', 0.015);
+        this.tone(fx, 2093, 0.03, 'triangle', 0.015, 0.04);
+        break;
+      case 'stamp': this.tone(fx, 110, 0.14, 'sine', 0.08); this.tone(fx, 220, 0.05, 'triangle', 0.04); break;
+      case 'rest': this.tone(fx, 392, 0.25, 'triangle', 0.05); this.tone(fx, 294, 0.25, 'triangle', 0.05, 0.25); break;
+      case 'quarter': [523, 698, 880].forEach((f, j) => this.tone(fx, f, 0.4, 'triangle', 0.05, j * 0.07)); break;
+      case 'stake': this.tone(fx, 660, 0.05, 'triangle', 0.04); this.tone(fx, 660, 0.05, 'triangle', 0.04, 0.12); break;
     }
   }
 

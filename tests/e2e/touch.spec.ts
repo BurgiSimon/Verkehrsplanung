@@ -3,11 +3,11 @@ import { expect, test, type Page } from '@playwright/test';
 /** Phones and tablets: layout from 320 px up, the inspector sheet, touch gestures and hints. */
 test.use({ locale: 'de-CH' });
 
-async function start(page: Page): Promise<string[]> {
+async function start(page: Page, hash = '#e2e'): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
-  await page.goto('/#e2e');
+  await page.goto('/' + hash);
   await expect(page.locator('dialog[open] h2')).toHaveText('Kreiselglück');
   await page.getByRole('button', { name: 'Los geht’s' }).click();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
@@ -79,12 +79,12 @@ async function freePlay(page: Page): Promise<void> {
   await expect(page.locator('#tutorial')).toBeHidden();
 }
 
-test('header and tool tray fit from 320 px phones to small tablets', async ({ page }) => {
+test('header and tool tray fit from 320 px phones to laptops', async ({ page }) => {
   const errors = await start(page);
   const cdp = await page.context().newCDPSession(page);
   // notches in landscape (left and right), where the browser lets us fake them
   const notch = (n: number) => cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, bottom: 0, left: n, right: n } }).then(() => true, () => false);
-  const sizes = [[320, 568, 0], [360, 640, 0], [390, 844, 0], [568, 320, 0], [640, 360, 0], [812, 375, 44], [844, 390, 0], [601, 900, 0], [640, 900, 0], [700, 1000, 0]];
+  const sizes = [[320, 568, 0], [360, 640, 0], [390, 844, 0], [568, 320, 0], [640, 360, 0], [812, 375, 44], [844, 390, 0], [601, 900, 0], [640, 900, 0], [700, 1000, 0], [768, 1024, 0], [1024, 768, 0], [1280, 800, 0]];
   for (const money of [12500, 123456]) for (const [width, height, inset] of sizes) {
     if (!(await notch(inset)) && inset) continue;
     await page.setViewportSize({ width, height });
@@ -416,7 +416,8 @@ test('a selected junction is moved out from under the inspector', async ({ page,
 
 test('cars can be tapped on touch screens', async ({ page, isMobile }) => {
   test.skip(!isMobile, 'touch');
-  const errors = await start(page);
+  // a fixed village: in some random ones no car drives on a plain road tile in view
+  const errors = await start(page, '#e2e&mode=cozy&seed=11');
   await freePlay(page);
   // connect every home to the road network, then let the village run until a car is on the road
   await page.evaluate(() => {

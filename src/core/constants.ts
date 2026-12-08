@@ -1,3 +1,5 @@
+import type { Inv, InvKey } from './types';
+
 /** World units per tile. All geometry is expressed in these units. */
 export const T = 32;
 export const DX = [0, 1, 0, -1] as const;
@@ -60,7 +62,7 @@ export const SERVICES: Record<ServiceType, ServiceDef> = {
   bakery: { color: '#e0893a', hours: [[6, 10, 3], [16, 18, 1.5]], open: [6, 19], cap: 3, stay: [1.8, 3.6], goods: true },
   cafe: { color: '#a0634a', hours: [[9, 11, 2], [14, 20, 3]], open: [8, 22], cap: 5, stay: [3.5, 7], goods: true, tourist: true },
   farm: { color: '#5c9a45', hours: [[9, 12, 2.5], [16, 19, 2]], open: [8, 19], cap: 3, stay: [2, 4], goods: true, tourist: true },
-  post: { color: '#e9b81f', hours: [[8, 12, 2], [13, 17, 2]], open: [8, 18], cap: 3, stay: [1.8, 3.4], goods: true },
+  post: { color: '#c46a8a', hours: [[8, 12, 2], [13, 17, 2]], open: [8, 18], cap: 3, stay: [1.8, 3.4], goods: true },
   badi: { color: '#2f8fd8', hours: [[11, 19, 3]], open: [9, 20], cap: 10, stay: [7, 13], goods: true, tourist: true },
   lib: { color: '#8459a8', hours: [[13, 21, 2.5]], open: [10, 21], cap: 6, stay: [4, 8], goods: true },
   school: { color: '#d9534f', hours: [[7, 8.3, 4], [11.5, 13, 1.5], [15.5, 17, 2]], open: [7, 17], cap: 6, stay: [1.2, 2], goods: false },
@@ -164,3 +166,46 @@ export const LIGHT_CLEAR = 2;
 
 /** Line colours, in the order new lines get them. */
 export const LINE_COLORS = ['#e2007a', '#0a8f4a', '#f39200', '#2b6cc4', '#8b3fa8', '#c1272d', '#00a3b4', '#6c7a1f'];
+
+// ---------------------------------------------------------------- Dorfjahr (year mode)
+
+/** Werkhof pieces, in the order the dock and the lists show them. */
+export const INV_KEYS: readonly InvKey[] = ['road', 'main', 'bridge', 'tunnel', 'kreisel', 'ampel', 'park', 'bus', 'rail', 'station', 'train', 'ausbau'];
+/** Quarter colours (k = 0–5): Rüebli, Gletscher, Alpenrose, Matte, Flieder, Bergsee. */
+export const QUARTER_COLORS = ['#f39a3b', '#9fe3ff', '#e78ad8', '#c3d96a', '#a98bff', '#33c7b5'] as const;
+/** Quarter emblems, so colour is never the only cue. */
+export const QUARTER_SHAPES = ['dot', 'wave', 'tri', 'square', 'flower', 'diamond'] as const;
+
+/** Rules of the Dorfjahr (see the design plan for what each number does). */
+export const YEAR = {
+  days: 12, grace: 60, cross: 3,
+  start: { road: { S: 26, M: 30, L: 38 }, park: 1 },
+  voteRoad: { S: 5, M: 7, L: 7 },
+  pin: { base: 4 / 25, size: { S: 1, M: 1.05, L: 1.02 }, offPeak: 0.35, peakDiv: 2.4, ramp: 0.09, rampMax: 1.6, overCap: 4, perSecond: 2, tries: 6, firstAcc: 0.5 },
+  slots: { base: 4, ausbau: 2, max: 8 },
+  pat: { rise: 3 / 40, over: 1 / 90, fall: 1 / 20, slow: 1 / 60, after: 0.5, clear: 2, settle: 8 },
+  calmHours: 2, retry: { ok: 1, busy: 1, none: 5 },
+  house: { every: 8, idle: 3, base: 2, perDay: 0.5, max: 5, first: 3, radius: 6, radiusMax: 9, far: 0.25, farFrom: 5, newQuarter: 4, from: 6, to: 21 },
+  dest: { radius: 4, radiusMax: 6, gap: 3 },
+  quarter: { levels: [1, 2, 4, 6, 8, 13], sep: { S: 5, M: 6, L: 7 }, sepMin: 3, ring: 5, pad: 4, edge: 2 },
+  bounds: { S: [14, 9], M: [16, 10], L: [18, 11], grow: [4, 8, 13], growBy: 2, stakePad: 2 },
+  cal: { levelFrom: 9, levelSpan: 5, stakeHour: 20, voteHour: 6, voteAutoHours: 2 },
+  stars: { three: 0, two: 3 },
+} as const;
+
+/** «Nachts schneller»: the sim runs `mul` times faster from `from` to `to` o'clock, at most `cap` times overall. */
+export const NIGHT_FAST = { from: 22, to: 5.5, mul: 3, cap: 6 } as const;
+
+/** What a vote can offer: `n` pieces of `item` from day `from` on, kits with `plus`, some only on maps with water or rock. */
+export const VOTE_POOL: { item: InvKey; n: number; from: number; plus?: Partial<Inv>; needs?: 'water' | 'rock' }[] = [
+  { item: 'kreisel', n: 1, from: 2 },
+  { item: 'main', n: 8, from: 3 },
+  { item: 'bridge', n: 3, from: 2, needs: 'water' },
+  { item: 'tunnel', n: 3, from: 4, needs: 'rock' },
+  { item: 'ampel', n: 2, from: 3 },
+  { item: 'park', n: 2, from: 2 },
+  { item: 'bus', n: 2, from: 4 },
+  { item: 'ausbau', n: 1, from: 5 },
+  { item: 'train', n: 1, from: 6, plus: { rail: 12, station: 2 } },
+  { item: 'road', n: 14, from: 2 },
+];

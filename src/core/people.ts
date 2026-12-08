@@ -9,7 +9,7 @@ import {
   BUS, DX, DY, FARE, HOUR, HOUSE_COLORS, PATIENCE, RW, SERVICES, STOP, T, VMAX, WALK, WORK,
   type Mode, type Purpose,
 } from './constants';
-import { capOf, isOpen, sellsGoods } from './buildings';
+import { capOf, isOpen, isShop, sellsGoods } from './buildings';
 import type { Game } from './game';
 import type { Pt } from './geometry';
 import { mainStations, regioRuns } from './rail';
@@ -17,6 +17,7 @@ import { hash, pick } from './rng';
 import { plan, planTripTo } from './routing';
 import { boardOK, lineCycle, lineInfos, rideTime, type LineInfo } from './transit';
 import type { Building, Leg, Pax, Train, Vehicle, Visitor } from './types';
+import { fulfilPin } from './year';
 
 /** Distance of the sidewalk from the middle of the street. */
 const SW = RW / 2 + 2.6;
@@ -171,7 +172,7 @@ function newPax(g: Game, home: Building, dest: Building, serv: Purpose, ext: 0 |
     id: ++paxId, home, dest, serv, ext, ph: 'out', st: 'walk', mode, legs, li: 0, pts: [], cum: [], s: 0,
     x: home.x * T + T / 2, y: home.y * T + T / 2, stop: -1, to: -1, line: -1, veh: null, t: 0, tt: 0, ideal,
     paid: false, in: false, qd: false, wk, fare: 0, dead: false,
-    color: ext ? pick(HOUSE_COLORS, g.rand) : home.c,
+    color: ext ? pick(HOUSE_COLORS, g.rand) : home.c, pin: g.pinTag,
   };
 }
 
@@ -185,23 +186,41 @@ function goPax(g: Game, b: Building, dest: Building, serv: Purpose, mode: Mode, 
 }
 
 /**
- * Someone of family b sets off for `purpose` (worker wk commutes). Chooses how:
- * short ways on foot, the family car if one is at home, otherwise (or when it is quicker) bus or train.
- * 'busy': nobody can go right now (the car is away); 'none': there is no way at all.
+ * Someone of family b sets off for `purpose` (worker wk commutes). 'busy': nobody can go right now
+ * (the car is away); 'none': there is no way at all.
  */
 export function startTrip(g: Game, b: Building, purpose: Purpose, wk = -1): 'ok' | 'busy' | 'none' {
   const S = g.s;
   if (b.door < 0) return 'none';
-  const carFree = b.carsOut < b.cars;
-  const eco = hash(b.id * 13 + (S.seed % 977), 9) < 0.25;
-  if (purpose === 'work' && b.jobs[wk] === -2) return commuteOut(g, b, wk, carFree);
+  if (purpose === 'work' && b.jobs[wk] === -2) return commuteOut(g, b, wk, b.carsOut < b.cars);
   const all = purpose === 'work'
     ? [S.b[b.jobs[wk]]].filter((x): x is Building => !!x && x.door >= 0)
     : S.b.filter((x) => x.t === purpose && x.door >= 0 && x !== b);
+  return chooseWay(g, b, purpose, all, wk, false);
+}
+
+/** Year mode: someone of family b sets off to fill an order at destination D; the traveller carries the order. */
+export function startTripTo(g: Game, b: Building, D: Building): 'ok' | 'busy' | 'none' {
+  if (b.door < 0 || D.door < 0 || !isShop(D.t)) return 'none';
+  g.pinTag = D.id;
+  try {
+    const r = chooseWay(g, b, D.t, [D], -1, true);
+    // the car is at home and still there is no way: no use trying again soon
+    return r === 'busy' && b.carsOut < b.cars ? 'none' : r;
+  } finally { g.pinTag = -1; }
+}
+
+/**
+ * How someone of family b gets to one of `all`: short ways on foot, the family car if one is at
+ * home, otherwise (or when it is quicker) bus or train. A packed shop sends people elsewhere or
+ * later, unless they go to fill an order (`pinned`).
+ */
+function chooseWay(g: Game, b: Building, purpose: Purpose, all: Building[], wk: number, pinned: boolean): 'ok' | 'busy' | 'none' {
   if (!all.length) return 'none';
-  // a packed shop: people go to another one, or later
-  const dests = purpose === 'work' ? all : all.filter((x) => !crowded(g, x));
+  const dests = pinned || purpose === 'work' ? all : all.filter((x) => !crowded(g, x));
   if (!dests.length) return 'busy';
+  const carFree = b.carsOut < b.cars;
+  const eco = hash(b.id * 13 + (g.s.seed % 977), 9) < 0.25;
   const D = walkFrom(g, g.doorT(b));
   let wb: Building | null = null, wd = 99;
   for (const d of dests) { const k = bDist(g, D, d); if (k >= 0 && k < wd) { wd = k; wb = d; } }
@@ -376,7 +395,8 @@ export function arriveByTrain(g: Game, dest: Building, ext: 1 | 2, serv: Purpose
 /** Guests who come by regional train, now and then (more in summer and during a festival). */
 export function trainVisitors(g: Game, tr: Train): void {
   const S = g.s, h = g.hour();
-  if (S.level < 2 || h < 8 || h > 19) return;
+  // the Dorfjahr has no guests from outside
+  if (g.year || S.level < 2 || h < 8 || h > 19) return;
   const se = g.season();
   const chance = (se === 1 ? 0.7 : se === 3 ? 0.25 : 0.45) * (g.festival ? 1.6 : 1);
   if (g.rand() > chance) return;
@@ -498,7 +518,7 @@ export function enterDest(g: Game, w: Visitor): void {
     }
     w.paid = true;
     w.t = w.ext ? Math.max(8, (WORK.end[0] + g.rand() * (WORK.end[1] - WORK.end[0]) - g.hour()) * HOUR) : g.workStay(w.home, w.wk);
-    if (!S.sandbox) { S.money += 2; S.earned += 2; }
+    if (!S.sandbox) g.earn(2);
     if (pax) w.st = 'stay';
     return;
   }
@@ -518,9 +538,11 @@ function serve(g: Game, w: Visitor, waited: number): void {
   w.qd = false;
   w.tt += waited;
   const goods = sellsGoods(d.t);
-  w.paid = !goods || d.stock > 0 || g.s.sandbox;
+  // in the Dorfjahr an empty shelf never spoils a trip
+  w.paid = !goods || d.stock > 0 || g.s.sandbox || g.year;
   if (goods && d.stock > 0) d.stock--;
   d.visits++;
+  if (w.pin === d.id) fulfilPin(g, d, w);
   if (d.t !== 'house' && d.t !== 'gate' && d.t !== 'work') {
     const [a, b] = SERVICES[d.t].stay;
     w.t = a + g.rand() * (b - a);

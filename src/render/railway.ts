@@ -7,7 +7,7 @@ import type { Game } from '../core/game';
 import { PN, posAt, type LanePath, type Pt } from '../core/geometry';
 import { hash } from '../core/rng';
 import type { Pax, Train } from '../core/types';
-import { shade, type SeasonPalette } from './palette';
+import { CREAM, shade, type SeasonPalette } from './palette';
 import { rr } from './sprites';
 
 type Ctx = CanvasRenderingContext2D;
@@ -184,10 +184,10 @@ function drawPlatforms(g: Ctx, game: Game, i: number, x: number, y: number, se: 
   rect(0, T / 2 - a - 1.6, T, T / 2 - a - 1);
 }
 
-/** Yellow zig-zag bays where the buses stop. */
+/** Cream zig-zag bays where the buses stop. */
 function drawStopMarks(g: Ctx, game: Game, i: number, x: number, y: number): void {
   const horiz = (game.s.conn[i] & 10) !== 0, o = RW / 2 - 1.2;
-  g.strokeStyle = '#f2c230'; g.lineWidth = 0.9; g.lineJoin = 'miter';
+  g.strokeStyle = '#fff1b0'; g.lineWidth = 0.9; g.lineJoin = 'miter';
   g.beginPath();
   for (const side of [-1, 1]) {
     for (let k = 0; k <= 10; k++) {
@@ -231,10 +231,10 @@ export function drawStopStand(g: Ctx, game: Game, i: number, x: number, y: numbe
     g.fillStyle = 'rgba(0,0,0,.18)'; rr(g, bx + 0.8, by + 1, w, h, 0.8); g.fill();
     g.fillStyle = 'rgba(190,225,240,.85)'; rr(g, bx, by, w, h, 0.8); g.fill();
     g.fillStyle = se === 3 ? '#ffffff' : '#3e4a52'; rr(g, bx - 0.3, by - 0.3, w + 0.6, (horiz ? h : h) * 0.5, 0.8); g.fill();
-    // stop sign: yellow disc with a green H
+    // stop sign: cream disc with a green H
     const px = horiz ? bx + (side > 0 ? w + 2.5 : -2.5) : bx + w / 2, py = horiz ? by + h / 2 : by + (side > 0 ? -2.5 : h + 2.5);
     g.fillStyle = '#7a7f86'; g.fillRect(px - 0.35, py, 0.7, 3);
-    g.fillStyle = '#f6d23a'; g.beginPath(); g.arc(px, py, 2, 0, TAU); g.fill();
+    g.fillStyle = '#fff6df'; g.beginPath(); g.arc(px, py, 2, 0, TAU); g.fill();
     g.strokeStyle = '#1f7a4a'; g.lineWidth = 0.6;
     g.beginPath(); g.moveTo(px - 0.8, py - 1.1); g.lineTo(px - 0.8, py + 1.1); g.moveTo(px + 0.8, py - 1.1); g.lineTo(px + 0.8, py + 1.1); g.moveTo(px - 0.8, py); g.lineTo(px + 0.8, py); g.stroke();
   }
@@ -314,6 +314,12 @@ export function drawPerson(g: Ctx, p: Pax, t: number, detail: boolean, rm: boole
   if (p.ext) { g.fillStyle = '#5b4636'; g.fillRect(p.x + 1, p.y - 0.4 - bob, 1.2, 1.5); }
 }
 
+/** A villager on foot in the Dorfjahr: a dot in the quarter colour with a cream rim. */
+export function drawYearPerson(g: Ctx, p: Pax, qc: string): void {
+  g.fillStyle = qc; g.strokeStyle = CREAM; g.lineWidth = 0.6;
+  g.beginPath(); g.arc(p.x, p.y - 0.4, 1.6, 0, TAU); g.fill(); g.stroke();
+}
+
 /** Roadworks: boards across the closed street and a few cones. */
 export function drawRoadworks(g: Ctx, game: Game, i: number): void {
   const S = game.s, [x, y] = tileXY(game, i), cx = x + T / 2, cy = y + T / 2;
@@ -330,13 +336,13 @@ export function drawRoadworks(g: Ctx, game: Game, i: number): void {
     g.fillStyle = '#ffffff'; g.fillRect(px - 0.8, py - 0.6, 1.6, 0.6);
   }
   // a small digger
-  g.fillStyle = '#f2c230'; rr(g, cx - 3, cy + 4, 6, 4, 0.8); g.fill();
+  g.fillStyle = '#f39a3b'; rr(g, cx - 3, cy + 4, 6, 4, 0.8); g.fill();
   g.strokeStyle = '#3d434a'; g.lineWidth = 0.8; g.beginPath(); g.moveTo(cx + 2, cy + 5); g.lineTo(cx + 5.5, cy + 2.5); g.stroke();
 }
 
 /** Flags over a building that holds a festival. */
 export function drawFestival(g: Ctx, x: number, y: number, t: number, rm: boolean): void {
-  const cols = ['#e5484d', '#ffd23f', '#2f8fd8', '#5aa84a', '#f7b5cb'];
+  const cols = ['#e5484d', '#f39a3b', '#2f8fd8', '#5aa84a', '#f7b5cb'];
   g.strokeStyle = 'rgba(80,60,40,.7)'; g.lineWidth = 0.5;
   g.beginPath(); g.moveTo(x + 1, y - 1); g.quadraticCurveTo(x + T / 2, y + 5, x + T - 1, y - 1); g.stroke();
   for (let q = 0; q < 6; q++) {

@@ -1,5 +1,5 @@
 import { BUS, DX, DY, KIND, OPP, ROAD, RW, STOP, T, TAU, TER, type Tool } from '../core/constants';
-import { sellsGoods } from '../core/buildings';
+import { isShop, sellsGoods } from '../core/buildings';
 import type { Game } from '../core/game';
 import { MID, edgePt } from '../core/geometry';
 import { isPax } from '../core/people';
@@ -9,9 +9,12 @@ import { phase } from '../core/traffic';
 import type { GameEvent, Train, Vehicle } from '../core/types';
 import type { Camera } from './camera';
 import { StaticLayer } from './chunks';
-import { PAL } from './palette';
-import { drawBarrier, drawFestival, drawPerson, drawRoadworks, drawTrain } from './railway';
-import { NOSE, drawBus, drawCar, drawTruck, icon, makeBeam, rr, windowsOf } from './sprites';
+import { FOG, FOG_WINTER, PAL, rgba } from './palette';
+import { drawBarrier, drawFestival, drawPerson, drawRoadworks, drawTrain, drawYearPerson } from './railway';
+import {
+  NOSE, drawBoard, drawBus, drawCar, drawMarchStone, drawStake, drawTruck, drawYearBus, drawYearCar, fogDrift, fogTiles, icon, makeBeam,
+  marchStones, quarterStyle, rr, windowsOf,
+} from './sprites';
 
 interface Particle { k: 'h' | 'c' | 'p'; x: number; y: number; t: number; life: number; v: number; dx: number; dy: number; r: number; col: string }
 interface Ambient { x: number; y: number; s: number; p: number; r: number }
@@ -30,6 +33,11 @@ export interface LineOverlay { show: boolean; draft: number[]; color: string; fo
 
 export interface RenderOptions { reducedMotion: boolean; showGrid: boolean; showHeat: boolean }
 
+/** Longest edge of the cached fog puffs (device px); closer up they are shown enlarged, which suits fog. */
+const FOG_PX = 1536;
+/** Tiles of fog puffs beyond the map edges. */
+const FOG_MARGIN = 10;
+
 export class Renderer {
   readonly layer: StaticLayer;
   private ctx: CanvasRenderingContext2D;
@@ -37,6 +45,8 @@ export class Renderer {
   private amb: Ambient[] = [];
   private glow: HTMLCanvasElement;
   private beam: HTMLCanvasElement;
+  /** Nebelmeer puffs, cached for one bounds, season and zoom bucket. */
+  private fog: { key: string; canvas: HTMLCanvasElement } | null = null;
   hover: HoverInfo | null = null;
   hoverCar: Vehicle | null = null;
   selection: Selection = null;
@@ -61,6 +71,7 @@ export class Renderer {
   setGame(g: Game): void {
     this.g = g;
     this.layer.setGame(g);
+    this.fog = null;
     this.parts = [];
     this.selection = null;
     this.hoverCar = null;
@@ -92,7 +103,8 @@ export class Renderer {
   onEvent(e: GameEvent): void {
     if (e.type === 'invalidate') this.layer.invalidate(e.tiles);
     else if (e.type === 'season') this.initAmbient();
-    else if (e.type === 'heart') this.parts.push({ k: 'h', x: e.x, y: e.y, t: e.pay === 0 && Math.random() < 0.9 ? -Math.random() * 0.6 : 0, life: 1.6, v: e.pay, dx: 0, dy: 0, r: 0, col: '' });
+    // a level-up bursts into hearts that start a little apart; a Dorfjahr heart is one filled order and shows at once
+    else if (e.type === 'heart') this.parts.push({ k: 'h', x: e.x, y: e.y, t: e.pay === 0 && !this.g.year && Math.random() < 0.9 ? -Math.random() * 0.6 : 0, life: 1.6, v: e.pay, dx: 0, dy: 0, r: 0, col: '' });
     else if (e.type === 'coin') this.parts.push({ k: 'c', x: e.x, y: e.y, t: 0, life: 1.6, v: e.pay, dx: 0, dy: 0, r: 0, col: '' });
     else if (e.type === 'puff') {
       for (let k = 0; k < 7; k++) {
@@ -105,9 +117,10 @@ export class Renderer {
   /** Renders one frame. Returns true while static chunks are still being refreshed. */
   frame(t: number, dt: number): boolean {
     const g = this.g, S = g.s, cam = this.cam, ctx = this.ctx, dpr = this.dpr;
-    const se = g.season(), P = PAL[se], dk = g.dark(), du = g.dusk(), rm = this.opts.reducedMotion;
+    const se = g.season(), P = PAL[se], dk = g.dark(), du = g.dusk(), rm = this.opts.reducedMotion, year = S.mode === 'year';
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = P.edge;
+    // beyond the map: the meadow's edge, or in the Dorfjahr the Nebelmeer, so the fog has one tone everywhere
+    ctx.fillStyle = year ? (se === 3 ? FOG_WINTER : FOG) : P.edge;
     ctx.fillRect(0, 0, cam.W, cam.H);
     const pending = this.layer.draw(ctx, cam, dpr);
     ctx.setTransform(cam.s * dpr, 0, 0, cam.s * dpr, cam.ox * dpr, cam.oy * dpr);
@@ -163,7 +176,8 @@ export class Renderer {
       if (!inView(x, y)) continue;
       const al = (c.st === 'drive' && c.ghost > 0 ? 0.5 : 1) * (tunnel(x, y) ? 0.22 : 1), br = c.st === 'drive' && c.brake;
       if (c.kind === 'truck') drawTruck(ctx, x, y, a, al, br);
-      else if (c.kind === 'bus') drawBus(ctx, x, y, a, c.color, al, br, c.pax.length / BUS.cap);
+      else if (c.kind === 'bus') (year ? drawYearBus : drawBus)(ctx, x, y, a, c.color, al, br, c.pax.length / BUS.cap);
+      else if (year && c.home.q >= 0) drawYearCar(ctx, x, y, a, quarterStyle(c.home.q).color, al, c.style, br);
       else drawCar(ctx, x, y, a, c.color, al, c.style, br);
     }
 
@@ -184,11 +198,15 @@ export class Renderer {
     const detail = cam.s > 0.9;
     for (const p of g.pax) {
       if (p.dead || (p.st !== 'walk' && p.st !== 'wait') || !inView(p.x, p.y)) continue;
-      drawPerson(ctx, p, t, detail, rm);
+      if (year && p.home.q >= 0) drawYearPerson(ctx, p, quarterStyle(p.home.q).color);
+      else drawPerson(ctx, p, t, detail, rm);
     }
 
     // roadworks
     for (const i of g.closed) drawRoadworks(ctx, g, i);
+
+    // the Nebelmeer covers the world outside the year bounds, and darkens with the night
+    if (year) this.drawFog(t, rm, inView);
 
     // night: tint first, then the lights on top so they stay bright
     // (the traffic view has no headlight beams: they would wash out the jam colours)
@@ -209,7 +227,7 @@ export class Renderer {
         const h = OPP(e), o = RW / 2 + 2.8;
         const px = x * T + MID[e][0] + DX[h] * 3.5 - DY[h] * o, py = y * T + MID[e][1] + DY[h] * 3.5 + DX[h] * o;
         ctx.fillStyle = '#2a2f38'; ctx.beginPath(); ctx.arc(px, py, 2.7, 0, TAU); ctx.fill();
-        ctx.fillStyle = ph < 0 ? '#ffb020' : ph === (e & 1) ? '#3ddc6a' : '#ff4d3d';
+        ctx.fillStyle = ph < 0 ? '#ff8f1f' : ph === (e & 1) ? '#3ddc6a' : '#ff4d3d';
         ctx.beginPath(); ctx.arc(px, py, 1.7, 0, TAU); ctx.fill();
       }
     }
@@ -238,7 +256,7 @@ export class Renderer {
         } else {
           if (a.s > 0.55) continue;
           ctx.globalAlpha = 0.85;
-          ctx.fillStyle = se === 0 ? '#f7bfd0' : ['#e68a2e', '#d4552f', '#ebb83c'][Math.floor(a.s * 6) % 3];
+          ctx.fillStyle = se === 0 ? '#f7bfd0' : ['#e68a2e', '#d4552f', '#c99a3a'][Math.floor(a.s * 6) % 3];
           ctx.beginPath(); ctx.ellipse(a.x, a.y, 1.8, 1, a.r, 0, TAU); ctx.fill();
         }
       }
@@ -251,7 +269,7 @@ export class Renderer {
       const x = c.x, y = c.y - 9 + (rm ? 0 : Math.sin(t * 6 + c.id) * 0.6);
       ctx.fillStyle = '#ffffff';
       ctx.beginPath(); ctx.arc(x, y, 4.6, 0, TAU); ctx.fill();
-      ctx.strokeStyle = '#e0a526'; ctx.lineWidth = 1.2; ctx.stroke();
+      ctx.strokeStyle = '#e3963a'; ctx.lineWidth = 1.2; ctx.stroke();
       ctx.fillStyle = '#c0392b';
       ctx.fillRect(x - 0.7, y - 2.8, 1.4, 3.4);
       ctx.beginPath(); ctx.arc(x, y + 2.2, 0.8, 0, TAU); ctx.fill();
@@ -285,6 +303,7 @@ export class Renderer {
       const b = e.k === 'festival' ? S.b[e.at] : undefined;
       if (b && inView(b.x * T + T / 2, b.y * T, 30)) drawFestival(ctx, b.x * T, b.y * T, t, rm);
     }
+    if (year) this.drawYear(t, rm, inView);
 
     // particles; with reduced motion they stay in place and only fade
     for (const p of this.parts) p.t += dt;
@@ -305,7 +324,7 @@ export class Renderer {
         ctx.fillStyle = '#ef4b5f'; ctx.fill();
       } else {
         ctx.beginPath(); ctx.arc(p.x, y, 4, 0, TAU);
-        ctx.fillStyle = '#f2c230'; ctx.fill();
+        ctx.fillStyle = '#c9963a'; ctx.fill();
       }
       ctx.lineWidth = 1; ctx.strokeStyle = '#ffffff'; ctx.stroke();
       if (p.v > 0 && cam.s > 0.5) {
@@ -320,6 +339,103 @@ export class Renderer {
 
     this.drawSelection(t, rm);
     return pending;
+  }
+
+  /**
+   * Nebelmeer: fog over everything outside the year bounds with a feathered rim half a tile
+   * wide, cached cloud puffs that drift (two copies cross-fading, so the drift loops without a
+   * jump) and fade in beyond the rim, and the Marchsteine along the edge.
+   */
+  private drawFog(t: number, rm: boolean, inView: (x: number, y: number, m?: number) => boolean): void {
+    const ctx = this.ctx, S = this.g.s, bounds = S.yr!.bounds, se = this.g.season(), col = se === 3 ? FOG_WINTER : FOG;
+    const F = T / 2, X0 = bounds[0] * T - F, Y0 = bounds[1] * T - F, X1 = (bounds[2] + 1) * T + F, Y1 = (bounds[3] + 1) * T + F;
+    const [vx0, vy0, vx1, vy1] = this.cam.view();
+    // everything in view but the bounds and the rim
+    const outside = () => {
+      ctx.beginPath();
+      ctx.rect(vx0 - T, vy0 - T, vx1 - vx0 + 2 * T, vy1 - vy0 + 2 * T);
+      ctx.rect(X0, Y0, X1 - X0, Y1 - Y0);
+    };
+    // a band of width w around the rect (x0, y0)–(x1, y1): fog opacity a0 at the rect, a1 at its outer side
+    const band = (x0: number, y0: number, x1: number, y1: number, w: number, a0: number, a1: number) => {
+      const ramp = (gr: CanvasGradient) => { gr.addColorStop(0, rgba(col, a0)); gr.addColorStop(1, rgba(col, a1)); ctx.fillStyle = gr; };
+      ramp(ctx.createLinearGradient(0, y0, 0, y0 - w)); ctx.fillRect(x0, y0 - w, x1 - x0, w);
+      ramp(ctx.createLinearGradient(0, y1, 0, y1 + w)); ctx.fillRect(x0, y1, x1 - x0, w);
+      ramp(ctx.createLinearGradient(x0, 0, x0 - w, 0)); ctx.fillRect(x0 - w, y0, w, y1 - y0);
+      ramp(ctx.createLinearGradient(x1, 0, x1 + w, 0)); ctx.fillRect(x1, y0, w, y1 - y0);
+      for (const [cx, cy] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) {
+        ramp(ctx.createRadialGradient(cx, cy, 0, cx, cy, w));
+        ctx.fillRect(cx === x0 ? cx - w : cx, cy === y0 ? cy - w : cy, w, w);
+      }
+    };
+    // the rim: clear at the bounds, full fog half a tile out
+    const rim = () => band(X0 + F, Y0 + F, X1 - F, Y1 - F, F, 0, 1);
+    ctx.save();
+    ctx.fillStyle = col;
+    outside();
+    ctx.fill('evenodd');
+    rim();
+    // drifting puffs beyond the rim
+    const puffs = this.fogPuffs(se, col), E = FOG_MARGIN * T, w = S.cols * T + 2 * E, h = S.rows * T + 2 * E;
+    const d = fogDrift(t, rm), u = d / (4 * T);
+    ctx.save();
+    outside();
+    ctx.clip('evenodd');
+    ctx.globalAlpha = 0.9 * (1 - u);
+    ctx.drawImage(puffs, d - E, -E, w, h);
+    if (u > 0) {
+      ctx.globalAlpha = 0.9 * u;
+      ctx.drawImage(puffs, d - E - 4 * T, -E, w, h);
+    }
+    ctx.restore();
+    // a second veil over the rim and a tile beyond fades the puffs in without a seam
+    rim();
+    band(X0, Y0, X1, Y1, T, 1, 0);
+    ctx.restore();
+    for (const m of marchStones(bounds)) if (inView(m.x * T + T / 2, m.y * T + T / 2, T)) drawMarchStone(ctx, m.x, m.y, m.d);
+  }
+
+  /** The fog puffs for the current bounds, season and zoom bucket, drawn once into an offscreen canvas. */
+  private fogPuffs(se: number, col: string): HTMLCanvasElement {
+    const S = this.g.s, M = FOG_MARGIN, E = M * T, w = S.cols * T + 2 * E, h = S.rows * T + 2 * E;
+    const k = Math.min(2 ** Math.round(Math.log2(Math.max(1 / 16, this.cam.s * this.dpr))), FOG_PX / Math.max(w, h));
+    const key = `${S.yr!.bounds.join(',')}|${se}|${k}`;
+    if (this.fog?.key === key) return this.fog.canvas;
+    // a puff is a large, soft light: a few of them give the sea of fog its calm swell
+    const light = document.createElement('canvas');
+    light.width = light.height = 64;
+    const lc = light.getContext('2d')!, rg = lc.createRadialGradient(32, 32, 0, 32, 32, 32);
+    rg.addColorStop(0, 'rgba(255,255,255,.6)');
+    rg.addColorStop(1, rgba(col, 0));
+    lc.fillStyle = rg;
+    lc.fillRect(0, 0, 64, 64);
+    const canvas = this.fog?.canvas ?? document.createElement('canvas');
+    canvas.width = Math.ceil(w * k);
+    canvas.height = Math.ceil(h * k);
+    const c = canvas.getContext('2d')!, fog = fogTiles(S);
+    c.setTransform(k, 0, 0, k, E * k, E * k);
+    // puffs on fog tiles and beyond the map, thinning out towards the end of the margin (none within their own
+    // radius of it, so no puff is cut off by the edge of the cache)
+    for (let ty = -M; ty < S.rows + M; ty++) for (let tx = -M; tx < S.cols + M; tx++) {
+      if (tx >= 0 && ty >= 0 && tx < S.cols && ty < S.rows && !fog[ty * S.cols + tx]) continue;
+      const id = (ty + 2 * M) * 4099 + tx + 2 * M, edge = Math.min(tx + M, ty + M, S.cols + M - 1 - tx, S.rows + M - 1 - ty);
+      if (hash(id, 90) > 0.2 * Math.max(0, Math.min(1, (edge - 2) / 4))) continue;
+      const r = T * (1.2 + 0.8 * hash(id, 91)), px = (tx + hash(id, 92)) * T, py = (ty + hash(id, 93)) * T;
+      c.drawImage(light, px - r, py - r, 2 * r, 2 * r);
+    }
+    this.fog = { key, canvas };
+    return canvas;
+  }
+
+  /** Year mode, per frame and above the night: the Baugespann, then the slip boards with their Geduld bars and Ruhetag shutters. */
+  private drawYear(t: number, rm: boolean, inView: (x: number, y: number, m?: number) => boolean): void {
+    // boards keep a readable size on screen: they grow as the view zooms out, and far out they become count badges
+    const ctx = this.ctx, S = this.g.s, s = this.cam.s, far = s < 0.7 ? 1 / s : 0, k = Math.min(2, Math.max(1, 1.4 / s));
+    const st = S.yr!.stake, [x0, y0, x1, y1] = S.yr!.bounds;
+    // nothing shows through the fog
+    const seen = (x: number, y: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && inView(x * T + T / 2, y * T, 50);
+    if (st && seen(st.x, st.y)) drawStake(ctx, st, t, rm);
+    for (const b of S.b) if (b.q >= 0 && b.slots > 0 && isShop(b.t) && seen(b.x, b.y)) drawBoard(ctx, b, S.time, t, rm, far, k);
   }
 
   /** Where a car waiting to leave its driveway stands: x, y and heading. */
@@ -341,7 +457,7 @@ export class Renderer {
     }
     const bx = x + 3, by = y + 1;
     ctx.fillStyle = '#ffffff'; rr(ctx, bx, by, 14, 8, 3); ctx.fill();
-    ctx.strokeStyle = n >= 4 ? '#d52b1e' : '#e0a526'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.strokeStyle = n >= 4 ? '#d52b1e' : '#e3963a'; ctx.lineWidth = 1; ctx.stroke();
     ctx.fillStyle = '#4a4f57';
     ctx.beginPath(); ctx.arc(bx + 3.6, by + 2.8, 1.2, 0, TAU); ctx.fill();
     ctx.beginPath(); ctx.ellipse(bx + 3.6, by + 5.6, 1.9, 1.5, 0, Math.PI, 0); ctx.fill();
@@ -377,7 +493,7 @@ export class Renderer {
       for (let i = 0; i < S.stop.length; i++) {
         if (!S.stop[i] || S.lines.some((l) => l.stops.includes(i))) continue;
         const [x, y] = at(i);
-        ctx.strokeStyle = S.stop[i] === STOP.STATION ? '#1d3b6e' : '#e0a526'; ctx.lineWidth = 1.6; ctx.setLineDash([2, 2]);
+        ctx.strokeStyle = S.stop[i] === STOP.STATION ? '#1d3b6e' : '#e3963a'; ctx.lineWidth = 1.6; ctx.setLineDash([2, 2]);
         ctx.beginPath(); ctx.arc(x, y, 6 + (rm ? 0 : Math.sin(t * 3) * 0.6), 0, TAU); ctx.stroke(); ctx.setLineDash([]);
       }
     }

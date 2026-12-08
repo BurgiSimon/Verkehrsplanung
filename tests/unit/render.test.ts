@@ -1,13 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DAY, T } from '../../src/core/constants';
+import { DAY, QUARTER_COLORS, QUARTER_SHAPES, T } from '../../src/core/constants';
 import { createGame, type Game } from '../../src/core/game';
 import { Camera } from '../../src/render/camera';
 import { BUDGET_MS, K_MAX, MAX_PX, SETTLE_MS, StaticLayer, chunkLevel, chunkScale } from '../../src/render/chunks';
+import { ASPHALT, ASPHALT_YEAR, CREAM, PLANK, SWISS_RED, mix } from '../../src/render/palette';
 import { Renderer } from '../../src/render/renderer';
+import { barFill, fogDrift, fogTiles, marchStones, quarterStyle, slipLayout, stakePoles } from '../../src/render/sprites';
 import { lay } from './helpers';
 
 /** One recorded canvas call with the drawing state it used. */
-interface Call { fn: string; args: unknown[]; fill: unknown; stroke: unknown; op: unknown; width: unknown }
+interface Call { fn: string; args: unknown[]; fill: unknown; stroke: unknown; op: unknown; width: unknown; alpha: unknown }
 
 /** A 2D context that accepts every call and records them. */
 function fakeCtx(log: Call[] | null = null): CanvasRenderingContext2D {
@@ -17,7 +19,7 @@ function fakeCtx(log: Call[] | null = null): CanvasRenderingContext2D {
       if (p in t) return t[p];
       if (p === 'measureText') return () => ({ width: 10 });
       if (p === 'createLinearGradient' || p === 'createRadialGradient' || p === 'createPattern') return () => ({ addColorStop() {} });
-      return (...args: unknown[]) => { log?.push({ fn: String(p), args, fill: t.fillStyle, stroke: t.strokeStyle, op: t.globalCompositeOperation, width: t.lineWidth }); };
+      return (...args: unknown[]) => { log?.push({ fn: String(p), args, fill: t.fillStyle, stroke: t.strokeStyle, op: t.globalCompositeOperation, width: t.lineWidth, alpha: t.globalAlpha }); };
     },
     set(t, p, v) { t[p] = v; return true; },
   }) as unknown as CanvasRenderingContext2D;
@@ -192,16 +194,76 @@ describe('static layer', () => {
 describe('renderer', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  function renderer(g: Game) {
+  function renderer(g: Game, W = 1000, H = 600) {
     vi.stubGlobal('document', { createElement: () => fakeCanvas() });
     const log: Call[] = [];
     const cv = fakeCanvas(log), cam = new Camera();
-    cam.setViewport(1000, 600);
+    cam.setViewport(W, H);
     cam.setWorld(g.s.cols * T, g.s.rows * T);
     const r = new Renderer(cv, g, cam);
-    r.resize(1000, 600, 1);
+    r.resize(W, H, 1);
     return { r, cv, log, cam };
   }
+
+  /** A Dorfjahr with fog around the start, a full board at the bakery (in a Ruhetag) and a Baugespann next to it. */
+  function yearGame(): Game {
+    const g = createGame({ seed: 3, mapType: 'river', size: 'S', portrait: false, mode: 'year' }), S = g.s;
+    const bk = S.b.find((b) => b.q >= 0 && b.slots > 0)!;
+    S.yr!.bounds = [Math.max(0, bk.x - 6), Math.max(0, bk.y - 4), Math.min(S.cols - 1, bk.x + 6), Math.min(S.rows - 1, bk.y + 4)];
+    Object.assign(bk, { pins: 6, claims: 2, pat: 0.9, calm: S.time + 100 });
+    S.yr!.stake = { x: bk.x + (bk.x + 3 < S.cols ? 3 : -3), y: bk.y, t: 'cafe', q: 1, at: S.time + 50 };
+    return g;
+  }
+
+  /** Spies on the renderer's year layers. */
+  const yearLayers = (r: Renderer) => {
+    const o = r as unknown as Record<'drawYear' | 'drawFog', () => void>;
+    return [vi.spyOn(o, 'drawYear'), vi.spyOn(o, 'drawFog')];
+  };
+
+  it('draws the year layers only in the Dorfjahr', () => {
+    const cozy = renderer(createGame({ seed: 3, mapType: 'river', size: 'S', portrait: false }));
+    const plain = yearLayers(cozy.r);
+    cozy.r.frame(1, 0.016);
+    for (const spy of plain) expect(spy).not.toHaveBeenCalled();
+    const year = renderer(yearGame());
+    const layers = yearLayers(year.r);
+    year.r.frame(1, 0.016);
+    for (const spy of layers) expect(spy).toHaveBeenCalledTimes(1);
+    expect(year.log.some((c) => c.fill === PLANK)).toBe(true);
+  });
+
+  it('holds the year layers still with reduced motion: no Geduld pulse, no swaying Baugespann, no drifting fog', () => {
+    const { r, log } = renderer(yearGame());
+    for (let k = 0; k < 50 && r.frame(0, 0.016); k++);
+    // gradients and canvases are new objects each frame: compare what kind they are
+    const plain = (v: unknown) => (typeof v === 'object' && v ? 'object' : v);
+    const look = (t: number) => {
+      log.length = 0;
+      r.frame(t, 0.016);
+      return log.map((c) => ({ ...c, fill: plain(c.fill), stroke: plain(c.stroke), args: c.args.map(plain) }));
+    };
+    expect(look(1.1)).not.toEqual(look(1.37));
+    r.opts.reducedMotion = true;
+    expect(look(1.1)).toEqual(look(1.37));
+  });
+
+  it('far out shows only the Geduld bar and a slip count at each destination, and nothing at a calm one', () => {
+    const g = yearGame(), near = renderer(g), far = renderer(g, 300, 200);
+    expect(far.cam.s).toBeLessThan(0.45);
+    expect(near.cam.s).toBeGreaterThan(0.7);
+    for (const { r } of [near, far]) r.frame(1, 0.016);
+    const texts = (log: Call[]) => log.filter((c) => c.fn === 'fillText').map((c) => c.args[0]);
+    expect(far.log.some((c) => c.fill === PLANK)).toBe(false);
+    expect(texts(far.log)).toContain('6');
+    // an overflowing board: a red badge
+    expect(far.log.some((c) => c.fill === SWISS_RED)).toBe(true);
+    expect(near.log.some((c) => c.fill === PLANK)).toBe(true);
+    for (const b of g.s.b) if (b.q >= 0) Object.assign(b, { pins: 0, pat: 0, calm: 0 });
+    far.log.length = 0;
+    far.r.frame(1.1, 0.016);
+    expect(texts(far.log)).toEqual([]);
+  });
 
   function night(): Game {
     const g = createGame({ seed: 3, mapType: 'river', size: 'S', sandbox: true, portrait: false });
@@ -289,5 +351,94 @@ describe('renderer', () => {
     const c = look(1.5);
     expect(c.hearts.length).toBeGreaterThan(0);
     expect(look(1.7).hearts).toEqual(c.hearts);
+  });
+});
+
+describe('year mode drawing helpers', () => {
+  it('gives each quarter its colour and emblem', () => {
+    QUARTER_COLORS.forEach((c, k) => expect(quarterStyle(k)).toEqual({ color: c, shape: QUARTER_SHAPES[k] }));
+  });
+
+  it('lays out the slip board: hooks, slips (claimed ones folded) and the overflow', () => {
+    const L = slipLayout({ slots: 4, pins: 6, claims: 2 });
+    expect(L.hooks).toHaveLength(4);
+    expect(L.slips.map((s) => s.folded)).toEqual([true, true, false, false]);
+    expect(L.slips.map(({ x, y }) => ({ x, y }))).toEqual(L.hooks);
+    expect(L.over).toHaveLength(2);
+    for (const o of L.over) expect(o.x).toBeGreaterThan(L.plank.x + L.plank.w);
+    // a plank 0.9 T × 0.32 T centred above the building, the bar right under it
+    expect(L.plank.w).toBeCloseTo(0.9 * T);
+    expect(L.plank.h).toBeCloseTo(0.32 * T);
+    expect(L.plank.x + L.plank.w / 2).toBeCloseTo(T / 2);
+    expect(L.bar.y).toBeGreaterThan(L.plank.y + L.plank.h);
+    expect(L.bar.h).toBeCloseTo(0.1 * T);
+    expect(L.bar.y + L.bar.h).toBeLessThan(0);
+    // more claims than pins fold every slip; nothing overflows below the slots
+    const few = slipLayout({ slots: 4, pins: 1, claims: 3 });
+    expect(few.slips).toEqual([{ ...few.hooks[0], folded: true }]);
+    expect(few.over).toEqual([]);
+  });
+
+  it('fills the Geduld bar in the quarter colour, turning Swiss red from 60 %', () => {
+    const qc = QUARTER_COLORS[1];
+    expect(barFill(0.3, qc)).toEqual({ w: 0.9 * T * 0.3, color: qc });
+    expect(barFill(0.6, qc).color).toBe(qc);
+    expect(barFill(0.8, qc).color).toBe(mix(qc, SWISS_RED, (0.8 - 0.6) / 0.4));
+    expect(barFill(1, qc)).toEqual({ w: 0.9 * T, color: SWISS_RED });
+  });
+
+  it('puts exactly the tiles outside the bounds under the fog', () => {
+    const g = createGame({ seed: 7, mapType: 'lake', size: 'S', portrait: false, mode: 'year' }), S = g.s;
+    S.yr!.bounds = [3, 2, 12, 9];
+    const fog = fogTiles(S);
+    for (let y = 0; y < S.rows; y++) for (let x = 0; x < S.cols; x++) {
+      expect(fog[y * S.cols + x], `${x},${y}`).toBe(x < 3 || x > 12 || y < 2 || y > 9 ? 1 : 0);
+    }
+    const cozy = createGame({ seed: 7, mapType: 'lake', size: 'S', portrait: false });
+    expect(fogTiles(cozy.s).every((v) => v === 0)).toBe(true);
+  });
+
+  it('lets the fog drift slowly, and not at all with reduced motion', () => {
+    expect(fogDrift(3.7, true)).toBe(0);
+    expect(fogDrift(3.7, false)).toBeCloseTo(7.4);
+    expect(fogDrift(70, false)).toBeCloseTo(140 - 4 * T);
+  });
+
+  it('sets a Marchstein on every 3rd tile along the edge', () => {
+    const st = marchStones([2, 1, 9, 6]);
+    expect(st).toHaveLength(8);
+    for (let k = 1; k < st.length; k++) expect(Math.abs(st[k].x - st[k - 1].x) + Math.abs(st[k].y - st[k - 1].y)).toBe(3);
+    for (const m of st) expect(m.x === 2 || m.x === 9 || m.y === 1 || m.y === 6).toBe(true);
+  });
+
+  it('stands the Baugespann poles on their tile', () => {
+    const poles = stakePoles(3, 4);
+    expect(poles).toHaveLength(4);
+    for (const p of poles) {
+      expect(p.h).toBe(14);
+      expect(p.x).toBeGreaterThan(3 * T);
+      expect(p.x).toBeLessThan(4 * T);
+      expect(p.y - p.h).toBeGreaterThanOrEqual(4 * T);
+      expect(p.y).toBeLessThan(5 * T);
+    }
+  });
+
+  it('paints year roads in the darker asphalt and homes with a cream gable; the classic game keeps its look', () => {
+    const fills = (mode: 'cozy' | 'year') => {
+      const g = createGame({ seed: 3, mapType: 'river', size: 'S', portrait: false, mode }), log: Call[] = [];
+      const cam = new Camera();
+      cam.setViewport(1000, 600);
+      cam.setWorld(g.s.cols * T, g.s.rows * T);
+      const layer = new StaticLayer(g, () => fakeCanvas(log));
+      while (layer.draw(fakeCtx(), cam, 1));
+      return new Set(log.map((c) => c.fill));
+    };
+    const cozy = fills('cozy'), year = fills('year');
+    expect(cozy.has(ASPHALT)).toBe(true);
+    expect(cozy.has(ASPHALT_YEAR)).toBe(false);
+    expect(year.has(ASPHALT_YEAR)).toBe(true);
+    expect(year.has(ASPHALT)).toBe(false);
+    expect(year.has(CREAM)).toBe(true);
+    expect(cozy.has(CREAM)).toBe(false);
   });
 });

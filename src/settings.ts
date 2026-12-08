@@ -7,6 +7,8 @@ export interface Settings {
   muted: boolean;
   reducedMotion: boolean;
   grid: boolean;
+  /** Nights run three times faster (all modes). */
+  nightFast: boolean;
 }
 
 const KEY = 'kreiselglueck:settings';
@@ -21,6 +23,7 @@ export function applySettings(base: Settings, raw: unknown): Settings {
   if (typeof r.muted === 'boolean') base.muted = r.muted;
   if (typeof r.reducedMotion === 'boolean') base.reducedMotion = r.reducedMotion;
   if (typeof r.grid === 'boolean') base.grid = r.grid;
+  if (typeof r.nightFast === 'boolean') base.nightFast = r.nightFast;
   return base;
 }
 
@@ -30,7 +33,7 @@ export function applySettings(base: Settings, raw: unknown): Settings {
  */
 export function loadSettings(hostData?: unknown): Settings {
   const prefersReduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const base: Settings = { lang: detectLang(), music: 0.6, sfx: 0.8, muted: false, reducedMotion: prefersReduced, grid: false };
+  const base: Settings = { lang: detectLang(), music: 0.6, sfx: 0.8, muted: false, reducedMotion: prefersReduced, grid: false, nightFast: true };
   try {
     applySettings(base, JSON.parse(localStorage.getItem(KEY) || 'null'));
   } catch { /* storage unavailable: defaults */ }

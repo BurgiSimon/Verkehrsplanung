@@ -421,10 +421,14 @@ export class Input {
     this.cameraMoved = true;
   }
 
-  /** Whether the hovered tile can take the current tool; also false when the town cannot pay for it. */
+  /**
+   * Whether the hovered tile can take the current tool; also false when the town cannot pay for it
+   * (in the Dorfjahr: when the Werkhof has no such piece left, the fog hides the tile, or the Baugespann stands there).
+   */
   private valid(i: number): boolean {
-    const app = this.app, g = app.g, S = g.s;
-    switch (app.tool) {
+    const app = this.app, g = app.g, S = g.s, tool = app.tool;
+    if (g.year && tool !== 'line' && (!g.inBounds(i) || (g.isStake(i) && (tool === 'road' || tool === 'main' || tool === 'rail' || tool === 'park')))) return false;
+    switch (tool) {
       case 'road': return g.roadPrice(i, ROAD.LOCAL) >= 0 && app.affordable(i);
       case 'main': return g.roadPrice(i, ROAD.MAIN) >= 0 && app.affordable(i);
       case 'kreisel': case 'ampel': return S.road[i] > 0 && g.deg(i) >= 3 && app.affordable(i);
@@ -447,10 +451,17 @@ export class Input {
     if (!s) { tip.style.display = 'none'; return; }
     tip.textContent = s;
     tip.style.display = 'block';
-    const r = this.cv.getBoundingClientRect();
-    const x = e.clientX - r.left + 16, y = e.clientY - r.top + 18;
-    tip.style.left = `${Math.max(4, Math.min(x, r.width - tip.offsetWidth - 8))}px`;
-    tip.style.top = `${Math.min(y, r.height - tip.offsetHeight - 8)}px`;
+    // beside the pointer, above the tool dock, and not over the zoom buttons
+    const r = this.cv.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    const hudB = parseFloat(getComputedStyle(document.getElementById('app')!).getPropertyValue('--hud-b')) || 0;
+    let x = Math.max(4, Math.min(e.clientX - r.left + 16, r.width - w - 8)), y = Math.max(4, Math.min(e.clientY - r.top + 18, r.height - hudB - h - 8));
+    const z = document.getElementById('zoom')!.getBoundingClientRect();
+    if (z.width && x + r.left < z.right && x + r.left + w > z.left && y + r.top < z.bottom && y + r.top + h > z.top) {
+      if (e.clientX - w - 12 >= r.left + 4) x = e.clientX - r.left - w - 12;
+      else y = Math.max(4, e.clientY - r.top - h - 12);
+    }
+    tip.style.left = `${x}px`;
+    tip.style.top = `${y}px`;
   }
 
   private hideTip(): void { document.getElementById('tip')!.style.display = 'none'; }

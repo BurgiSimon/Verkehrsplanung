@@ -79,7 +79,9 @@ async function expectGameStarts(page: Page): Promise<void> {
   })).toEqual([true, true]);
   await page.locator('dialog[open] [data-a=go]').click();
   await expect(page.locator('dialog[open]')).toHaveCount(0);
-  await expect(page.locator('#t-level')).toHaveText('Stufe 1');
+  // a first visit starts a Dorfjahr; its start street is linked, so the first hearts may come at once
+  await expect(page.locator('#c-year')).toBeVisible();
+  await expect(page.locator('#t-hearts')).toHaveText(/^\d+$/);
 }
 
 const cacheNames = (page: Page) => page.evaluate(() => caches.keys());

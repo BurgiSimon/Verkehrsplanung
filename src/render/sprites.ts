@@ -1,9 +1,13 @@
-import { KIND, LANE, OPP, ROAD, RW, SERVICES, T, TAU, TER, DX, DY, type BuildingType } from '../core/constants';
+import { isShop } from '../core/buildings';
+import { KIND, LANE, OPP, QUARTER_SHAPES, ROAD, RW, SERVICES, T, TAU, TER, DX, DY, type BuildingType } from '../core/constants';
 import type { Game } from '../core/game';
 import { MID, TH } from '../core/geometry';
 import { hash } from '../core/rng';
-import type { Building } from '../core/types';
-import { ASPHALT, ASPHALT_MAIN, SIGN_BLUE, mix, shade, type SeasonPalette } from './palette';
+import type { Building, GameState, YearState } from '../core/types';
+import {
+  ASPHALT, ASPHALT_MAIN, ASPHALT_MAIN_YEAR, ASPHALT_YEAR, BAR_BG, CREAM, HOOK, MARCH, MARCH_LINE, PLANK, POLE, QUARTER,
+  SIGN_BLUE, SWISS_RED, WINDSCREEN, mix, rgba, shade, type SeasonPalette,
+} from './palette';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -42,11 +46,12 @@ export function icon(g: Ctx, t: BuildingType, x: number, y: number, r: number): 
     g.beginPath(); g.moveTo(0, -1.6); g.lineTo(0.4, -4); g.stroke();
     g.fillStyle = '#4f9a3c'; g.beginPath(); g.ellipse(2.2, -3.6, 2, 1, -0.5, 0, TAU); g.fill();
   } else if (t === 'post') {
-    g.fillStyle = '#f0bf2a'; rr(g, -5.4, -3.6, 10.8, 7.4, 1); g.fill();
-    g.strokeStyle = '#6a4e0c'; g.lineWidth = 0.9;
+    // an envelope in the post office colour, never Post yellow
+    g.fillStyle = SERVICES.post.color; rr(g, -5.4, -3.6, 10.8, 7.4, 1); g.fill();
+    g.strokeStyle = '#fff6df'; g.lineWidth = 0.9;
     g.beginPath(); g.moveTo(-5, -3.2); g.lineTo(0, 0.8); g.lineTo(5, -3.2); g.stroke();
   } else if (t === 'badi') {
-    g.fillStyle = '#f4c430'; g.beginPath(); g.arc(2.8, -2.8, 2, 0, TAU); g.fill();
+    g.fillStyle = '#f59322'; g.beginPath(); g.arc(2.8, -2.8, 2, 0, TAU); g.fill();
     g.strokeStyle = '#2f8fd8'; g.lineWidth = 1.4;
     for (const k of [1, 4]) {
       g.beginPath(); g.moveTo(-5.5, k);
@@ -62,7 +67,7 @@ export function icon(g: Ctx, t: BuildingType, x: number, y: number, r: number): 
   } else if (t === 'school') {
     // a pencil
     g.rotate(-0.75);
-    g.fillStyle = '#f2c230'; g.fillRect(-4.6, -1.7, 7.4, 3.4);
+    g.fillStyle = '#f39a3b'; g.fillRect(-4.6, -1.7, 7.4, 3.4);
     g.fillStyle = '#ef8fa6'; rr(g, -6.4, -1.7, 2, 3.4, 0.7); g.fill();
     g.fillStyle = '#e8d3b0'; g.beginPath(); g.moveTo(2.8, -1.7); g.lineTo(6, 0); g.lineTo(2.8, 1.7); g.fill();
     g.fillStyle = '#3a3a3a'; g.beginPath(); g.moveTo(5, -0.55); g.lineTo(6, 0); g.lineTo(5, 0.55); g.fill();
@@ -197,7 +202,7 @@ export function drawHouse(g: Ctx, b: Building, se: number): void {
 function levelStars(g: Ctx, b: Building): void {
   for (let k = 0; k < b.lvl; k++) {
     const cx = b.x * T + 4.5 + k * 5.5, cy = b.y * T + 28.5;
-    g.fillStyle = '#f2c230'; g.strokeStyle = '#8a6a10'; g.lineWidth = 0.6;
+    g.fillStyle = '#e8a04a'; g.strokeStyle = '#8a6a10'; g.lineWidth = 0.6;
     g.beginPath();
     for (let q = 0; q < 10; q++) {
       const r = q % 2 ? 1.1 : 2.6, a = -Math.PI / 2 + (q * Math.PI) / 5;
@@ -219,8 +224,8 @@ function sign(g: Ctx, t: BuildingType, x: number, y: number, r: number, c: strin
   icon(g, t, x, y, r * 0.77);
 }
 
-export function drawShop(g: Ctx, b: Building, se: number): void {
-  const x = b.x * T, y = b.y * T, c = SERVICES[b.t as keyof typeof SERVICES].color, sw = 28 / 7;
+export function drawShop(g: Ctx, b: Building, se: number, c = SERVICES[b.t as keyof typeof SERVICES].color): void {
+  const x = b.x * T, y = b.y * T, sw = 28 / 7;
   lot(g, b, se);
   g.fillStyle = 'rgba(30,45,20,.22)'; rr(g, x + 4, y + 26.5, 27, 4.5, 2.5); g.fill();
   g.fillStyle = se === 3 ? '#fbf8f2' : '#f7eedd'; rr(g, x + 2, y + 15, 28, 14, 1.5); g.fill();
@@ -236,14 +241,14 @@ export function drawShop(g: Ctx, b: Building, se: number): void {
   if (b.lvl >= 1) {
     // flower boxes and a bench out front
     g.fillStyle = '#8a5a3c'; g.fillRect(x + 4.5, y + 27, 9, 1.6);
-    for (let k = 0; k < 4; k++) { g.fillStyle = ['#e5484d', '#ffd23f', '#f7b5cb', '#ffffff'][k]; g.beginPath(); g.arc(x + 5.8 + k * 2.2, y + 26.6, 0.9, 0, TAU); g.fill(); }
+    for (let k = 0; k < 4; k++) { g.fillStyle = ['#e5484d', '#f39a3b', '#f7b5cb', '#ffffff'][k]; g.beginPath(); g.arc(x + 5.8 + k * 2.2, y + 26.6, 0.9, 0, TAU); g.fill(); }
   }
   sign(g, b.t, x + 16, y + 7.5, 8.6, c);
   levelStars(g, b);
 }
 
-export function drawSchool(g: Ctx, b: Building, se: number): void {
-  const x = b.x * T, y = b.y * T, c = SERVICES.school.color, wall = se === 3 ? '#fbf8f2' : '#f3e6cf';
+export function drawSchool(g: Ctx, b: Building, se: number, c = SERVICES.school.color): void {
+  const x = b.x * T, y = b.y * T, wall = se === 3 ? '#fbf8f2' : '#f3e6cf';
   lot(g, b, se, '#e4dcc8');
   // schoolyard with a painted court
   g.fillStyle = se === 3 ? '#e9edf0' : '#b9bcc0'; rr(g, x + 22, y + 13, 9, 17, 1.5); g.fill();
@@ -262,8 +267,8 @@ export function drawSchool(g: Ctx, b: Building, se: number): void {
   levelStars(g, b);
 }
 
-export function drawDoctor(g: Ctx, b: Building, se: number): void {
-  const x = b.x * T, y = b.y * T, c = SERVICES.doctor.color;
+export function drawDoctor(g: Ctx, b: Building, se: number, c = SERVICES.doctor.color): void {
+  const x = b.x * T, y = b.y * T;
   lot(g, b, se, '#e3e6df');
   shadowBox(g, x + 4, y + 25, 27);
   g.fillStyle = se === 3 ? '#ffffff' : '#fbfbf8'; rr(g, x + 3, y + 10, 26, 19, 1.5); g.fill();
@@ -279,8 +284,8 @@ export function drawDoctor(g: Ctx, b: Building, se: number): void {
   levelStars(g, b);
 }
 
-export function drawMarket(g: Ctx, b: Building, se: number): void {
-  const x = b.x * T, y = b.y * T, c = SERVICES.market.color;
+export function drawMarket(g: Ctx, b: Building, se: number, c = SERVICES.market.color): void {
+  const x = b.x * T, y = b.y * T;
   lot(g, b, se, '#eadfc4');
   shadowBox(g, x + 3, y + 25, 28);
   g.fillStyle = se === 3 ? '#fbf8f2' : '#f2e3c5'; rr(g, x + 2, y + 13, 28, 16, 1.4); g.fill();
@@ -326,17 +331,19 @@ export function drawWork(g: Ctx, b: Building, se: number): void {
   levelStars(g, b);
 }
 
-/** Any building on its tile. */
+/** Any building on its tile. In the Dorfjahr homes are chalets and destinations wear their quarter's colour and emblem. */
 export function drawBuilding(g: Ctx, game: Game, b: Building, se: number): void {
+  const year = game.s.mode === 'year' && b.q >= 0, c = year ? quarterStyle(b.q).color : undefined;
   switch (b.t) {
-    case 'house': drawHouse(g, b, se); break;
+    case 'house': if (year) drawChalet(g, b, se); else drawHouse(g, b, se); break;
     case 'gate': drawGate(g, game, b, se); break;
-    case 'school': drawSchool(g, b, se); break;
-    case 'doctor': drawDoctor(g, b, se); break;
-    case 'market': drawMarket(g, b, se); break;
+    case 'school': drawSchool(g, b, se, c); break;
+    case 'doctor': drawDoctor(g, b, se, c); break;
+    case 'market': drawMarket(g, b, se, c); break;
     case 'work': drawWork(g, b, se); break;
-    default: drawShop(g, b, se);
+    default: drawShop(g, b, se, c);
   }
+  if (year && isShop(b.t)) badge(g, b.q, b.x * T + 27.4, b.y * T + 27.4, 3.6);
 }
 
 /** Town entrance: the cantonal road leaving the map plus a blue place-name sign. */
@@ -345,7 +352,7 @@ export function drawGate(g: Ctx, game: Game, b: Building, se: number): void {
   const curb = se === 3 ? '#f7fafc' : '#ebe5d6';
   g.fillStyle = curb;
   if (horiz) g.fillRect(x, y + T / 2 - RW / 2 - 2, T, RW + 4); else g.fillRect(x + T / 2 - RW / 2 - 2, y, RW + 4, T);
-  g.fillStyle = ASPHALT_MAIN;
+  g.fillStyle = game.s.mode === 'year' ? ASPHALT_MAIN_YEAR : ASPHALT_MAIN;
   if (horiz) g.fillRect(x, y + T / 2 - RW / 2, T + 0.4, RW); else g.fillRect(x + T / 2 - RW / 2, y, RW, T + 0.4);
   g.strokeStyle = 'rgba(250,246,235,.9)'; g.lineWidth = 1.1; g.setLineDash([4, 4]);
   g.beginPath();
@@ -550,7 +557,7 @@ function drawParkGround(g: Ctx, game: Game, i: number, se: number, P: SeasonPale
     // pond (frozen in winter)
     g.fillStyle = se === 3 ? '#dceefa' : P.water; g.beginPath(); g.ellipse(cx, cy, 5.6, 4.4, 0.3, 0, TAU); g.fill();
     g.strokeStyle = P.shore; g.lineWidth = 1; g.stroke();
-    if (se < 3) { g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(cx + 1.5, cy - 0.5, 1.4, 0.9, 0, 0, TAU); g.fill(); g.fillStyle = '#f2a33a'; g.fillRect(cx + 2.7, cy - 0.8, 0.9, 0.5); }
+    if (se < 3) { g.fillStyle = '#ffffff'; g.beginPath(); g.ellipse(cx + 1.5, cy - 0.5, 1.4, 0.9, 0, 0, TAU); g.fill(); g.fillStyle = '#f39a3b'; g.fillRect(cx + 2.7, cy - 0.8, 0.9, 0.5); }
   } else if (v === 1) {
     // fountain
     g.fillStyle = '#cfc8bb'; g.beginPath(); g.arc(cx, cy, 5.4, 0, TAU); g.fill();
@@ -561,7 +568,7 @@ function drawParkGround(g: Ctx, game: Game, i: number, se: number, P: SeasonPale
     // flower bed
     g.fillStyle = se === 3 ? '#eef2f4' : '#8a6a4a'; g.beginPath(); g.arc(cx, cy, 5.2, 0, TAU); g.fill();
     if (se < 3) for (let q = 0; q < 9; q++) {
-      g.fillStyle = (se === 2 ? ['#e68a2e', '#d4552f', '#ebb83c'] : ['#e5484d', '#ffd23f', '#f7b5cb', '#ffffff', '#8b5cf6'])[q % (se === 2 ? 3 : 5)];
+      g.fillStyle = (se === 2 ? ['#e68a2e', '#d4552f', '#c99a3a'] : ['#e5484d', '#f39a3b', '#f7b5cb', '#ffffff', '#8b5cf6'])[q % (se === 2 ? 3 : 5)];
       const a = q * 2.4, r = q === 0 ? 0 : 1.6 + (q % 3) * 1.1;
       g.beginPath(); g.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1.05, 0, TAU); g.fill();
     }
@@ -570,7 +577,7 @@ function drawParkGround(g: Ctx, game: Game, i: number, se: number, P: SeasonPale
     g.fillStyle = se === 3 ? '#f2f4f6' : '#ecd9a3'; rr(g, cx - 5, cy - 4.5, 10, 9, 2); g.fill();
     g.fillStyle = '#e5484d'; g.fillRect(cx - 3.8, cy - 3.2, 1.6, 6.4);
     g.fillStyle = '#2f8fd8'; g.fillRect(cx - 2.2, cy - 1, 6, 2);
-    g.fillStyle = '#ffd23f'; g.beginPath(); g.arc(cx + 2.4, cy - 2.6, 1, 0, TAU); g.fill();
+    g.fillStyle = '#f39a3b'; g.beginPath(); g.arc(cx + 2.4, cy - 2.6, 1, 0, TAU); g.fill();
   }
 }
 
@@ -633,6 +640,7 @@ export function drawTunnel(g: Ctx, game: Game, i: number, x: number, y: number, 
 /** All road layers for the given tiles, in the right order so neighbours blend. */
 export function drawRoads(g: Ctx, game: Game, tiles: number[], se: number): void {
   const S = game.s, curb = se === 3 ? '#f7fafc' : '#ebe5d6';
+  const [local, main] = S.mode === 'year' ? [ASPHALT_YEAR, ASPHALT_MAIN_YEAR] : [ASPHALT, ASPHALT_MAIN];
   const arms = (i: number, w: number, col: string, m: number) => {
     const x = (i % S.cols) * T + T / 2, y = Math.floor(i / S.cols) * T + T / 2, h = w / 2, L = T / 2 + 0.4;
     g.fillStyle = col;
@@ -663,7 +671,7 @@ export function drawRoads(g: Ctx, game: Game, tiles: number[], se: number): void
       if (d === 3) g.fillRect(x - L, y - w / 2, L, w);
     }
   }
-  for (const i of roads) arms(i, RW, S.road[i] === ROAD.MAIN ? ASPHALT_MAIN : ASPHALT, S.conn[i]);
+  for (const i of roads) arms(i, RW, S.road[i] === ROAD.MAIN ? main : local, S.conn[i]);
   // markings
   g.lineWidth = 1.1;
   for (const i of roads) {
@@ -692,14 +700,14 @@ export function drawRoads(g: Ctx, game: Game, tiles: number[], se: number): void
     const x = (i % S.cols) * T + T / 2, y = Math.floor(i / S.cols) * T + T / 2, m = game.cm(i);
     if (S.kind[i] === KIND.ROUNDABOUT) {
       g.fillStyle = curb; g.beginPath(); g.arc(x, y, T * 0.5, 0, TAU); g.fill();
-      g.fillStyle = S.road[i] === ROAD.MAIN ? ASPHALT_MAIN : ASPHALT; g.beginPath(); g.arc(x, y, T * 0.45, 0, TAU); g.fill();
+      g.fillStyle = S.road[i] === ROAD.MAIN ? main : local; g.beginPath(); g.arc(x, y, T * 0.45, 0, TAU); g.fill();
       g.strokeStyle = 'rgba(250,246,235,.5)'; g.lineWidth = 0.7; g.setLineDash([2.5, 3]);
       g.beginPath(); g.arc(x, y, T * 0.3 + 4.6, 0, TAU); g.stroke(); g.setLineDash([]);
       g.fillStyle = se === 3 ? '#f3f7fa' : '#79b85a'; g.strokeStyle = '#ffffff'; g.lineWidth = 1.2;
       g.beginPath(); g.arc(x, y, T * 0.16, 0, TAU); g.fill(); g.stroke();
       if (se !== 3) {
         for (let q = 0; q < 3; q++) {
-          g.fillStyle = ['#e5484d', '#ffd23f', '#ffffff'][q];
+          g.fillStyle = ['#e5484d', '#f39a3b', '#ffffff'][q];
           g.beginPath(); g.arc(x + Math.cos(q * 2.1) * 2.2, y + Math.sin(q * 2.1) * 2.2, 1.1, 0, TAU); g.fill();
         }
       }
@@ -788,4 +796,318 @@ export function makeBeam(): HTMLCanvasElement {
   g.fillStyle = lg;
   g.beginPath(); g.moveTo(0, 12); g.lineTo(64, 0); g.lineTo(64, 32); g.lineTo(0, 20); g.closePath(); g.fill();
   return c;
+}
+
+// ---------------------------------------------------------------- Dorfjahr (year mode)
+
+export type QuarterShape = (typeof QUARTER_SHAPES)[number];
+
+/** Colour and emblem of quarter q. */
+export function quarterStyle(q: number): { color: string; shape: QuarterShape } {
+  const s = QUARTER[Math.max(0, Math.min(QUARTER.length - 1, q))];
+  return { color: s.c, shape: s.shape };
+}
+
+/** A quarter emblem of radius r in colour c, so colour is never the only cue. */
+function drawEmblem(g: Ctx, shape: QuarterShape, x: number, y: number, r: number, c: string): void {
+  g.fillStyle = c;
+  g.beginPath();
+  if (shape === 'dot') g.arc(x, y, r * 0.8, 0, TAU);
+  else if (shape === 'wave') {
+    // two short sine strokes
+    for (const dy of [-0.36, 0.36]) {
+      for (let k = 0; k <= 8; k++) {
+        const u = k / 8, px = x - r + 2 * r * u, py = y + dy * r + Math.sin(u * TAU) * r * 0.2;
+        if (k) g.lineTo(px, py); else g.moveTo(px, py);
+      }
+    }
+    g.strokeStyle = c; g.lineWidth = r * 0.34; g.lineCap = 'round'; g.lineJoin = 'round';
+    g.stroke();
+    return;
+  } else if (shape === 'tri') { g.moveTo(x, y - r); g.lineTo(x + r * 0.95, y + r * 0.7); g.lineTo(x - r * 0.95, y + r * 0.7); g.closePath(); }
+  else if (shape === 'square') g.rect(x - r * 0.72, y - r * 0.72, r * 1.44, r * 1.44);
+  else if (shape === 'flower') {
+    for (let k = 0; k < 5; k++) {
+      const a = -Math.PI / 2 + (k * TAU) / 5, px = x + Math.cos(a) * r * 0.56, py = y + Math.sin(a) * r * 0.56;
+      g.moveTo(px + r * 0.4, py); g.arc(px, py, r * 0.4, 0, TAU);
+    }
+  } else { g.moveTo(x, y - r); g.lineTo(x + r * 0.9, y); g.lineTo(x, y + r); g.lineTo(x - r * 0.9, y); g.closePath(); }
+  g.fill();
+}
+
+/** A cream disc with the quarter emblem, rimmed in the quarter colour. */
+function badge(g: Ctx, q: number, x: number, y: number, r: number): void {
+  const { color, shape } = quarterStyle(q);
+  g.fillStyle = CREAM; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill();
+  g.strokeStyle = shade(color, -0.25); g.lineWidth = 0.8; g.stroke();
+  drawEmblem(g, shape, x, y, r * 0.62, shade(color, -0.12));
+}
+
+/** Chalet body per house level: wall from x0 to x1 below `top`, gable apex at `apex`, door at `door` (tile units). */
+const CHALET = [
+  { x0: 6, x1: 26, top: 16, apex: 4.5, door: [14, 20.5, 8] },
+  { x0: 3, x1: 25.5, top: 15, apex: 3, door: [12.4, 20.5, 8] },
+  { x0: 4, x1: 28, top: 8.5, apex: -4, door: [13.8, 20, 8.5] },
+] as const;
+
+/** Year-mode home: a chalet with its roof in the quarter colour and the emblem painted on a cream gable. */
+function drawChalet(g: Ctx, b: Building, se: number): void {
+  const x = b.x * T, y = b.y * T, L = CHALET[Math.max(0, Math.min(2, b.lvl))], { color: qc, shape } = quarterStyle(b.q);
+  const wood = hash(b.id, 5) < 0.5, wall = wood ? '#c99b6d' : '#efe6d4';
+  const a = x + L.x0, c = x + L.x1, top = y + L.top, bot = y + 28.5, mid = (a + c) / 2, apex = y + L.apex;
+  shadowBox(g, a + 1, y + 25, c - a + 4);
+  if (b.lvl === 1) {
+    // a side wing under a lean-to roof
+    g.fillStyle = wall; rr(g, x + 24.5, y + 19, 5.5, 9.5, 0.8); g.fill();
+    g.fillStyle = shade(qc, -0.3); g.beginPath(); g.moveTo(x + 23.5, y + 17); g.lineTo(x + 31, y + 19.2); g.lineTo(x + 31, y + 20.6); g.lineTo(x + 23.5, y + 18.8); g.closePath(); g.fill();
+    g.strokeStyle = shade(qc, -0.5); g.lineWidth = 0.6; g.stroke();
+  }
+  g.fillStyle = wall; rr(g, a, top, c - a, bot - top, 1.2); g.fill();
+  if (wood) {
+    g.strokeStyle = 'rgba(90,55,25,.2)'; g.lineWidth = 0.5;
+    g.beginPath();
+    for (let yy = top + 2.6; yy < bot - 0.5; yy += 2.6) { g.moveTo(a + 0.4, yy); g.lineTo(c - 0.4, yy); }
+    g.stroke();
+  }
+  windows(g, b);
+  const [dx, dy, dh] = L.door;
+  g.fillStyle = shade(qc, -0.45); rr(g, x + dx, y + dy, 4.6, dh, 1.2); g.fill();
+  // balconies: under the gable, and between the storeys of a big house
+  g.fillStyle = '#7a4e31';
+  g.fillRect(a - 1.5, top - 0.3, c - a + 3, 1.4);
+  if (b.lvl >= 2) g.fillRect(a - 1, y + 17.2, c - a + 2, 1.1);
+  // chimney, cream gable with the emblem, then the roof over it
+  g.fillStyle = shade(qc, -0.3); g.fillRect(c - 7, apex + 4, 3, 5);
+  g.fillStyle = CREAM;
+  g.beginPath(); g.moveTo(a - 1, top); g.lineTo(mid, apex + 1.5); g.lineTo(c + 1, top); g.closePath(); g.fill();
+  drawEmblem(g, shape, mid, top - (top - apex) * 0.36, 0.11 * T, qc);
+  const sl = (top - apex - 1.5) / (mid - a + 1), ey = apex + sl * (mid - a + 3.5);
+  g.lineJoin = 'miter'; g.lineCap = 'butt';
+  // a dark eave contour under the roof keeps every quarter colour crisp on every season's ground
+  g.strokeStyle = shade(qc, -0.5); g.lineWidth = 5.4;
+  g.beginPath(); g.moveTo(a - 3.5, ey); g.lineTo(mid, apex); g.lineTo(c + 3.5, ey); g.stroke();
+  g.strokeStyle = shade(qc, -0.15); g.lineWidth = 3.6;
+  g.stroke();
+  g.strokeStyle = se === 3 ? '#fbfdff' : 'rgba(255,255,255,.35)'; g.lineWidth = se === 3 ? 1.6 : 0.7;
+  g.beginPath(); g.moveTo(a - 3.2, ey - 1.3); g.lineTo(mid, apex - 1.3); g.lineTo(c + 3.2, ey - 1.3); g.stroke();
+  g.lineJoin = 'round';
+}
+
+/** An axis-aligned rectangle (tile-local or world units). */
+export interface Rect { x: number; y: number; w: number; h: number }
+/** Size of an order slip. */
+const SLIP_W = 0.19 * T, SLIP_H = 0.27 * T;
+
+/**
+ * Where the slip board of a destination sits, in tile-local units: the plank above the
+ * building, `slots` hooks on it, a slip on each of the first min(pins, slots) hooks (the first
+ * min(claims, pins) folded: someone is on the way), the overflow stacked to the right, and
+ * the Geduld bar under the plank. Slips and overflow give the top centre of each slip.
+ */
+export function slipLayout(b: Pick<Building, 'slots' | 'pins' | 'claims'>): {
+  plank: Rect; bar: Rect; hooks: { x: number; y: number }[]; slips: { x: number; y: number; folded: boolean }[]; over: { x: number; y: number }[];
+} {
+  const w = 0.9 * T, h = 0.32 * T, px = (T - w) / 2, py = -14.6, n = Math.max(0, b.slots), on = Math.min(b.pins, n), folded = Math.min(b.claims, b.pins);
+  const hooks = Array.from({ length: n }, (_, k) => ({ x: px + (w * (k + 0.5)) / n, y: py + 1.6 }));
+  return {
+    plank: { x: px, y: py, w, h },
+    bar: { x: px, y: py + h + 0.8, w, h: 0.1 * T },
+    hooks,
+    slips: hooks.slice(0, on).map((p, k) => ({ ...p, folded: k < folded })),
+    over: Array.from({ length: Math.max(0, b.pins - n) }, (_, k) => ({ x: px + w + 1.8 + k * 2.4, y: py + 1 + k * 1.5 })),
+  };
+}
+
+/** Geduld bar fill: 0.9 T at full impatience, in the quarter colour c that turns to Swiss red from 60 % on. */
+export function barFill(pat: number, c: string): { w: number; color: string } {
+  const p = Math.max(0, Math.min(1, pat)), u = (p - 0.6) / 0.4;
+  return { w: 0.9 * T * p, color: u <= 0 ? c : u >= 1 ? SWISS_RED : mix(c, SWISS_RED, u) };
+}
+
+/** Tiles under the Nebelmeer (1): those outside the year bounds; none outside the Dorfjahr. */
+export function fogTiles(S: Pick<GameState, 'cols' | 'rows' | 'yr'>): Uint8Array {
+  const out = new Uint8Array(S.cols * S.rows);
+  if (!S.yr) return out;
+  const [x0, y0, x1, y1] = S.yr.bounds;
+  for (let y = 0; y < S.rows; y++) for (let x = 0; x < S.cols; x++) if (x < x0 || x > x1 || y < y0 || y > y1) out[y * S.cols + x] = 1;
+  return out;
+}
+
+/** How far the fog puffs have drifted at time t (world units, repeating every 4 tiles); still with reduced motion. */
+export function fogDrift(t: number, reduced: boolean): number {
+  return reduced ? 0 : (t * 2) % (T * 4);
+}
+
+/** Baugespann poles on tile (x, y): front left, front right, back left, back right (world units, base point and height). */
+export function stakePoles(x: number, y: number): { x: number; y: number; h: number }[] {
+  return [[5, 27], [27, 27], [8, 18], [24, 18]].map(([px, py]) => ({ x: x * T + px, y: y * T + py, h: 14 }));
+}
+
+/**
+ * Marchsteine along the inner edge of the bounds (inclusive tiles x0, y0, x1, y1): every 3rd
+ * edge tile clockwise from the top left, with the side it marks (0 top, 1 right, 2 bottom, 3 left).
+ */
+export function marchStones([x0, y0, x1, y1]: YearState['bounds']): { x: number; y: number; d: number }[] {
+  const ring: { x: number; y: number; d: number }[] = [];
+  for (let x = x0; x < x1; x++) ring.push({ x, y: y0, d: 0 });
+  for (let y = y0; y < y1; y++) ring.push({ x: x1, y, d: 1 });
+  for (let x = x1; x > x0; x--) ring.push({ x, y: y1, d: 2 });
+  for (let y = y1; y > y0; y--) ring.push({ x: x0, y, d: 3 });
+  return ring.filter((_, k) => k % 3 === 0);
+}
+
+/** A boundary stone straddling the bounds line of edge tile (x, y) on side d. */
+export function drawMarchStone(g: Ctx, x: number, y: number, d: number): void {
+  const px = d === 1 ? (x + 1) * T : d === 3 ? x * T : x * T + T / 2;
+  const py = (d === 2 ? (y + 1) * T : d === 0 ? y * T : y * T + T / 2) + 4;
+  rr(g, px - 2, py - 6.5, 4, 6.5, 1.8);
+  g.fillStyle = MARCH; g.fill();
+  g.strokeStyle = rgba(MARCH_LINE, 0.55); g.lineWidth = 0.6; g.stroke();
+}
+
+/** Door of a destination (world units), for the shutters of a Ruhetag. */
+function doorOf(b: Building): Rect {
+  const x = b.x * T, y = b.y * T;
+  if (b.t === 'school') return { x: x + 9.2, y: y + 22, w: 4.4, h: 7 };
+  if (b.t === 'doctor') return { x: x + 19, y: y + 23.7, w: 6, h: 5.3 };
+  if (b.t === 'market') return { x: x + 13.5, y: y + 21, w: 5, h: 8 };
+  return { x: x + 19, y: y + 21, w: 6.5, h: 8 };
+}
+
+/** An order slip hanging from its top centre: cream paper with a band in the quarter colour and the emblem. */
+function slip(g: Ctx, x: number, y: number, h: number, qc: string, shape: QuarterShape, edge = ''): void {
+  rr(g, x - SLIP_W / 2, y, SLIP_W, h, 0.6);
+  g.fillStyle = CREAM; g.fill();
+  if (edge) { g.strokeStyle = edge; g.lineWidth = 0.7; g.stroke(); }
+  g.fillStyle = qc; g.fillRect(x - SLIP_W / 2 + 0.3, y + 0.3, SLIP_W - 0.6, 2);
+  if (h > SLIP_H * 0.6) drawEmblem(g, shape, x, y + h * 0.6, 2, qc);
+}
+
+/** The Geduld bar of a destination with its fill at the given opacity. */
+function gedBar(g: Ctx, r: Rect, fill: { w: number; color: string }, alpha: number): void {
+  g.fillStyle = BAR_BG; rr(g, r.x, r.y, r.w, r.h, r.h / 2); g.fill();
+  g.strokeStyle = 'rgba(60,40,20,.45)'; g.lineWidth = 0.6; g.stroke();
+  if (fill.w <= 0) return;
+  g.globalAlpha = alpha;
+  g.fillStyle = fill.color; rr(g, r.x, r.y, Math.max(r.h, fill.w), r.h, r.h / 2); g.fill();
+  g.globalAlpha = 1;
+}
+
+/**
+ * Per-frame board over a year destination: plank, hooks, slips, overflow, Geduld bar (pulsing
+ * from 75 % unless motion is reduced) and shutters during the Ruhetag. `k` (≥ 1) enlarges the
+ * board around the bottom of its bar, so it keeps a readable size on screen as the view zooms
+ * out; a calm, empty board fades to a faint signboard. With `far` > 0 (world units per screen
+ * pixel, zoomed far out) only a slip count (red when it overflows) and the Geduld bar show,
+ * and nothing at all at a calm place.
+ */
+export function drawBoard(g: Ctx, b: Building, now: number, t: number, rm: boolean, far: number, k = 1): void {
+  const x = b.x * T, y = b.y * T, { color: qc, shape } = quarterStyle(b.q), L = slipLayout(b), fill = barFill(b.pat, qc);
+  const pulse = b.pat >= 0.75 && !rm ? 0.85 + 0.15 * Math.sin(t * 1.5 * TAU) : 1;
+  const idle = b.pins === 0 && b.pat < 0.02 && now >= b.calm;
+  if (now < b.calm) {
+    const d = doorOf(b);
+    g.fillStyle = '#9b7b5a'; g.fillRect(d.x, d.y, d.w, d.h);
+    g.strokeStyle = 'rgba(60,40,20,.45)'; g.lineWidth = 0.5;
+    g.beginPath();
+    for (let yy = d.y + 1.3; yy < d.y + d.h; yy += 1.3) { g.moveTo(d.x, yy); g.lineTo(d.x + d.w, yy); }
+    g.stroke();
+  }
+  if (far) {
+    if (idle) return;
+    // sized in screen pixels (far = world units per pixel), so it stays readable
+    const w = Math.max(L.bar.w, 18 * far), bar = { x: x + T / 2 - w / 2, y: y - 4.5 * far, w, h: 3.5 * far };
+    if (b.pat > 0) gedBar(g, bar, { ...fill, w: (fill.w / L.bar.w) * w }, pulse);
+    const r = 6.5 * far, cx = x + T / 2, cy = bar.y - r - far, over = b.pins > b.slots;
+    g.fillStyle = over ? SWISS_RED : CREAM; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
+    if (!over) { g.strokeStyle = qc; g.lineWidth = 1.6 * far; g.stroke(); }
+    g.fillStyle = over ? CREAM : '#3d3226'; g.font = `700 ${8.5 * far}px Fredoka, Nunito, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(String(b.pins), cx, cy + 0.3 * far);
+    g.textAlign = 'start'; g.textBaseline = 'alphabetic';
+    return;
+  }
+  const p = L.plank, ax = x + T / 2, ay = y + L.bar.y + L.bar.h;
+  g.save();
+  g.translate(ax, ay); g.scale(k, k); g.translate(-ax, -ay);
+  g.globalAlpha = idle ? 0.45 : 1;
+  g.fillStyle = 'rgba(40,30,20,.22)'; rr(g, x + p.x + 0.8, y + p.y + 1, p.w, p.h, 1.6); g.fill();
+  g.fillStyle = PLANK; rr(g, x + p.x, y + p.y, p.w, p.h, 1.6); g.fill();
+  g.strokeStyle = 'rgba(255,230,190,.25)'; g.lineWidth = 0.5;
+  g.beginPath(); g.moveTo(x + p.x + 1.5, y + p.y + p.h * 0.62); g.lineTo(x + p.x + p.w - 1.5, y + p.y + p.h * 0.62); g.stroke();
+  g.fillStyle = HOOK;
+  for (const h of L.hooks) { g.beginPath(); g.arc(x + h.x, y + h.y, 0.8, 0, TAU); g.fill(); }
+  for (const s of L.slips) {
+    g.globalAlpha = s.folded ? 0.6 : 1;
+    slip(g, x + s.x, y + s.y, s.folded ? SLIP_H / 2 : SLIP_H, qc, shape);
+  }
+  g.globalAlpha = 1;
+  L.over.forEach((s, n) => {
+    g.save();
+    g.translate(x + s.x, y + s.y);
+    g.rotate(0.22 + n * 0.1);
+    slip(g, 0, 0, SLIP_H, qc, shape, SWISS_RED);
+    g.restore();
+  });
+  if (b.pat >= 0.02) gedBar(g, { ...L.bar, x: x + L.bar.x, y: y + L.bar.y }, fill, pulse);
+  g.restore();
+}
+
+/** Baugespann on the tile where the next destination opens: four poles, the cream string of its outline and a slip with the quarter emblem. */
+export function drawStake(g: Ctx, st: { x: number; y: number; q: number }, t: number, rm: boolean): void {
+  const P = stakePoles(st.x, st.y), sway = rm ? 0 : Math.sin(t * 1.3), { color: qc, shape } = quarterStyle(st.q);
+  const top = P.map((p, k) => ({ x: p.x + sway * (k < 2 ? 1 : 0.7), y: p.y - p.h }));
+  const ridge = (a: number, b: number) => ({ x: (top[a].x + top[b].x) / 2, y: top[a].y - 6 });
+  const rf = ridge(0, 1), rb = ridge(2, 3);
+  g.fillStyle = 'rgba(30,45,20,.2)';
+  for (const p of P) { g.beginPath(); g.ellipse(p.x + 0.6, p.y, 1.6, 0.7, 0, 0, TAU); g.fill(); }
+  g.strokeStyle = POLE; g.lineWidth = 1.5; g.lineCap = 'round';
+  g.beginPath();
+  P.forEach((p, k) => { g.moveTo(p.x, p.y); g.lineTo(top[k].x, top[k].y); });
+  g.stroke();
+  g.strokeStyle = CREAM; g.lineWidth = 0.6;
+  g.beginPath();
+  g.moveTo(top[0].x, top[0].y); g.lineTo(top[1].x, top[1].y); g.lineTo(top[3].x, top[3].y); g.lineTo(top[2].x, top[2].y); g.closePath();
+  g.moveTo(top[0].x, top[0].y); g.lineTo(rf.x, rf.y); g.lineTo(top[1].x, top[1].y);
+  g.moveTo(top[2].x, top[2].y); g.lineTo(rb.x, rb.y); g.lineTo(top[3].x, top[3].y);
+  g.moveTo(rf.x, rf.y); g.lineTo(rb.x, rb.y);
+  g.stroke();
+  slip(g, top[1].x * 0.5 + P[1].x * 0.5 + 2.6, (top[1].y + P[1].y) / 2, SLIP_H, qc, shape);
+}
+
+/** A village car in its quarter colour: the body style of drawCar with a cream outline, a light roof and a dark windscreen at the front. */
+export function drawYearCar(g: Ctx, x: number, y: number, a: number, col: string, alpha: number, style = 0, brake = false): void {
+  g.save();
+  g.translate(x, y);
+  g.rotate(a);
+  g.globalAlpha = alpha;
+  const L = style === 3 ? 8.6 : 10, hl = L / 2, hw = style === 3 ? 2.8 : 3, r = style === 3 ? 2.8 : 2.2;
+  g.fillStyle = 'rgba(0,0,0,.22)'; rr(g, -hl + 0.6, -hw + 0.8, L, hw * 2, r); g.fill();
+  rr(g, -hl, -hw, L, hw * 2, r);
+  g.fillStyle = col; g.fill();
+  g.strokeStyle = CREAM; g.lineWidth = 0.8; g.stroke();
+  g.fillStyle = 'rgba(255,255,255,.3)';
+  if (style === 3) { g.beginPath(); g.arc(-0.6, 0, 1.7, 0, TAU); }
+  else rr(g, style === 2 ? -3.9 : -2.8, -1.9, style === 2 ? 5.4 : style === 1 ? 4.6 : 4, 3.8, 0.9);
+  g.fill();
+  g.fillStyle = WINDSCREEN; rr(g, hl - 0.3 * L, -hw + 0.7, 0.15 * L, hw * 2 - 1.4, 0.5); g.fill();
+  brakeLights(g, -hl, hw, brake);
+  g.restore();
+}
+
+/** A village bus: cream body with side stripes in its line colour, a dark windscreen and the fullness bar. */
+export function drawYearBus(g: Ctx, x: number, y: number, a: number, col: string, alpha: number, brake = false, full = 0): void {
+  g.save();
+  g.translate(x, y);
+  g.rotate(a);
+  g.globalAlpha = alpha;
+  g.fillStyle = 'rgba(0,0,0,.24)'; rr(g, -8.6, -2.8, 19, 7.6, 2); g.fill();
+  rr(g, -9.4, -3.7, 19, 7.4, 2);
+  g.fillStyle = CREAM; g.fill();
+  g.strokeStyle = 'rgba(60,45,30,.35)'; g.lineWidth = 0.5; g.stroke();
+  g.fillStyle = col; g.fillRect(-8.6, -3.7, 15.6, 1.5); g.fillRect(-8.6, 2.2, 15.6, 1.5);
+  g.fillStyle = WINDSCREEN; rr(g, 7, -2.9, 1.9, 5.8, 0.6); g.fill();
+  g.fillStyle = 'rgba(0,0,0,.1)'; g.fillRect(-5.5, -1.4, 4, 2.8); g.fillRect(0.5, -1.4, 3, 2.8);
+  if (full > 0) { g.fillStyle = full > 0.85 ? '#e5484d' : '#3ddc6a'; g.fillRect(-8, -0.35, 14 * Math.min(1, full), 0.7); }
+  brakeLights(g, -9.4, 3.7, brake);
+  g.restore();
 }

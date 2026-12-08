@@ -205,6 +205,16 @@ test('badges stay with the player across villages', async ({ page }) => {
   await page.getByRole('button', { name: 'Abzeichen' }).click();
   await expect(page.locator('dialog[open]')).toContainText('Deine bisherigen bleiben dir: 1 von 24');
   await expect(page.locator('.badge:not(.off)', { hasText: 'Kreiselglück' })).toBeVisible();
+  // the badges of the Dorfjahr are only listed in a Dorfjahr
+  await expect(page.locator('.badge')).toHaveCount(24);
+  await page.getByRole('button', { name: 'Zurück' }).click();
+  await page.getByRole('button', { name: 'Neues Dorf', exact: true }).click();
+  await page.locator('label.card', { hasText: 'Dorfjahr' }).click();
+  await page.getByRole('button', { name: 'Dorf gründen', exact: true }).click();
+  await page.locator('#b-menu').click();
+  await page.getByRole('button', { name: 'Abzeichen' }).click();
+  await expect(page.locator('dialog[open]')).toContainText(/\d+ von 27 erreicht/);
+  await expect(page.locator('.badge')).toHaveCount(27);
 });
 
 test('when storage fills up, the player is told once and can still back up', async ({ page }) => {
@@ -363,7 +373,7 @@ test('embeds: the host keeps the settings; without a host the menu says nothing 
   await expect(f.locator('dialog[open] .warnbox')).toHaveCount(0);
   const frame = page.frames().find((x) => x.url().endsWith('/game.html'))!;
   const snap = await frame.evaluate(() => (window as any).__snap());
-  expect(snap.v).toBe(3);
+  expect(snap.v).toBe(4);
   expect(snap.settings).toMatchObject({ lang: 'en', muted: true });
 
   await page.unroute('http://embed.test/**');

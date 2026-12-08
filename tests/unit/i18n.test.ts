@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACHIEVEMENTS } from '../../src/core/achievements';
-import { LAST_DEF_LEVEL, SERVICE_TYPES, UNLOCK, type Tool } from '../../src/core/constants';
+import { INV_KEYS, LAST_DEF_LEVEL, SERVICE_TYPES, UNLOCK, VOTE_POOL, type Tool } from '../../src/core/constants';
 import { WORK_NAMES } from '../../src/core/buildings';
 import { MISSIONS } from '../../src/core/missions';
 import { KEYS_DE, KEYS_EN, cap, detectLang, list, num, pct, setLang, t, tt } from '../../src/ui/i18n';
 
 const TOOLS: Tool[] = ['road', 'main', 'kreisel', 'ampel', 'tree', 'erase', 'park', 'stop', 'line', 'rail', 'station'];
-const HELP = ['goal', 'build', 'junctions', 'driveways', 'goods', 'people', 'transit', 'rail', 'challenges', 'mood', 'camera', 'keys'];
+const HELP = ['year', 'goal', 'build', 'junctions', 'driveways', 'goods', 'people', 'transit', 'rail', 'challenges', 'mood', 'camera', 'keys'];
 const GOALS = ['trips', 'kreisel', 'bridges', 'commutes', 'mood', 'busRides', 'trainRides', 'stations', 'visitors', 'pop', 'share', 'level', 'under'];
 const QUESTS = ['transit', 'walk', 'avg', 'park', 'connect', 'trips', 'visitors', 'noGhost'];
 const EVENTS = ['roadwork', 'snow', 'festival'];
@@ -26,7 +26,7 @@ const DYNAMIC: Record<string, string[]> = {
   'toast.level.': [...range(2, LAST_DEF_LEVEL), 'n'],
   'hint.': range(1, 7),
   'grp.': ['roads', 'green', 'transit'],
-  'mode.': ['car', 'walk', 'bus', 'train'],
+  'mode.': ['car', 'walk', 'bus', 'train', 'year', 'cozy', 'sandbox'],
   'mission.': MISSIONS.map((m) => m.id),
   'goal.': GOALS,
   'quest.': QUESTS,
@@ -38,6 +38,11 @@ const DYNAMIC: Record<string, string[]> = {
   'size.': ['S', 'M', 'L'],
   'ach.': ACHIEVEMENTS.map((a) => a.id),
   'help.': HELP,
+  'toast.werkhof.': [...INV_KEYS],
+  'inv.': [...INV_KEYS],
+  'q.': range(0, 5),
+  'vote.d.': VOTE_POOL.map((p) => p.item),
+  'tuty.': range(0, 2),
 };
 
 /** All source files as text (Vite inlines them). */

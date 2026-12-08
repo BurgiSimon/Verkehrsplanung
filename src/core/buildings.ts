@@ -52,6 +52,7 @@ export function makeBuilding(id: number, x: number, y: number, t: BuildingType, 
     lvl: 0, pop: 0, cars: 0, hap: 70, jobs: [], grow: 0,
     want: null, wt: 2, waitUn: 0, tryT: 0, car: null, carsOut: 0, out: 0, leis: 0, commute: [],
     vis: 0, queue: [], trucks: 0, dispatchT: 6, vanT: 0, noPark: 0, staff: 0,
+    q: -1, pins: 0, acc: 0, pat: 0, slots: 0, born: 0, calm: 0, rests: 0, claims: 0,
   };
 }
 

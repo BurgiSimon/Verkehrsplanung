@@ -1,6 +1,6 @@
 /** Space kept free along each screen edge, in CSS px. */
 export interface Insets { l: number; t: number; r: number; b: number }
-/** A panel floating over the map, in stage CSS px. */
+/** A panel floating over the map (stage CSS px), or a part of the world (world units). */
 export interface Box { x0: number; y0: number; x1: number; y1: number }
 /**
  * Panels the fitted map must avoid (`need`) or should avoid when that is cheap (`nice`), and
@@ -54,6 +54,8 @@ function strips(b: Box, W: number, H: number): Insets[] {
 const size = (i: Insets) => i.l + i.t + i.r + i.b;
 const merge = (a: Insets, b: Insets): Insets => ({ l: Math.max(a.l, b.l), t: Math.max(a.t, b.t), r: Math.max(a.r, b.r), b: Math.max(a.b, b.b) });
 const real = (b: Box) => b.x1 - b.x0 > 0 && b.y1 - b.y0 > 0;
+/** A bigger map wins; at the same size, the one that keeps less of the screen free, so it is not pushed aside for nothing. */
+const bigger = (a: { s: number; ins: Insets }, b: { s: number; ins: Insets }) => a.s > b.s + 1e-9 || (a.s > b.s - 1e-9 && size(a.ins) < size(b.ins));
 
 /** Every way to pick one entry from each list. */
 function* combos<V>(opts: V[][]): Generator<V[]> {
@@ -92,17 +94,17 @@ export function panelInsets(W: number, H: number, ww: number, wh: number, p: Pan
   }
   // the best fit that avoids just the need panels...
   let best = all[0];
-  for (const c of all) if (c.n === 0 && c.s > best.s) best = c;
+  for (const c of all) if (c.n === 0 && bigger(c, best)) best = c;
   // ...or, if that hides a focus spot, the best one that does not, unless it is far smaller
   if (best.hides) {
     let safe = null;
-    for (const c of all) if (c.fits && !c.hides && c.s >= best.s * (1 - FOCUS_COST) && (!safe || c.s > safe.s)) safe = c;
+    for (const c of all) if (c.fits && !c.hides && c.s >= best.s * (1 - FOCUS_COST) && (!safe || bigger(c, safe))) safe = c;
     if (safe) best = safe;
   }
   // then keep as many nice panels free as stay cheap
   const floor = best.s * (1 - NICE_COST);
   for (const c of all) {
-    if (c.s >= floor && (!c.hides || best.hides) && (c.n > best.n || (c.n === best.n && c.s > best.s))) best = c;
+    if (c.s >= floor && (!c.hides || best.hides) && (c.n > best.n || (c.n === best.n && bigger(c, best)))) best = c;
   }
   // scrolling room: for each panel, the thinnest strip along an edge it sits on
   let reach = best.ins;
@@ -134,6 +136,12 @@ export class Camera {
   coverR = 0;
   coverB = 0;
   private panels: Panels = NO_PANELS;
+  /** The whole world. */
+  private fullW = 1;
+  private fullH = 1;
+  /** The part of the world that is fitted and kept in view: origin and size (the whole world unless setBounds narrows it). */
+  private bx = 0;
+  private by = 0;
   private ww = 1;
   private wh = 1;
   /** Start pose and progress of a smooth move to the fitted view. */
@@ -164,15 +172,42 @@ export class Camera {
     }
   }
 
+  /** Sets the world size and fits all of it (bounds set before are dropped). */
   setWorld(w: number, h: number): void {
-    this.ww = w;
-    this.wh = h;
+    this.fullW = this.ww = w;
+    this.fullH = this.wh = h;
+    this.bx = this.by = 0;
     this.computeFit();
     this.fit();
   }
 
+  /**
+   * Fits and clamps the view to a part of the world (world units) instead of all of it; null
+   * restores the whole world. A view at the fit zoom glides to the new fit (`smooth`) or jumps
+   * there; a zoomed-in view keeps its zoom and is only kept within the new area.
+   */
+  setBounds(box: Box | null, smooth: boolean): void {
+    const b = box ?? { x0: 0, y0: 0, x1: this.fullW, y1: this.fullH };
+    if (b.x0 === this.bx && b.y0 === this.by && b.x1 - b.x0 === this.ww && b.y1 - b.y0 === this.wh) return;
+    const zoomed = this.zoomed(), cx = (this.W / 2 - this.ox) / this.s, cy = (this.H / 2 - this.oy) / this.s;
+    this.bx = b.x0;
+    this.by = b.y0;
+    this.ww = Math.max(1, b.x1 - b.x0);
+    this.wh = Math.max(1, b.y1 - b.y0);
+    this.goal = null;
+    this.computeFit();
+    if (zoomed) {
+      this.s = Math.max(this.minS(), Math.min(this.maxS(), this.s));
+      this.ox = this.W / 2 - cx * this.s;
+      this.oy = this.H / 2 - cy * this.s;
+      this.clamp();
+    } else if (smooth) this.glide = { s: this.s, ox: this.ox, oy: this.oy, u: 0 };
+    else this.fit();
+  }
+
   private computeFit(): void {
-    const { fit, reach } = panelInsets(this.W, this.H, this.ww, this.wh, this.panels);
+    const p = this.panels, focus = p.focus?.map((f) => ({ x0: f.x0 - this.bx, y0: f.y0 - this.by, x1: f.x1 - this.bx, y1: f.y1 - this.by }));
+    const { fit, reach } = panelInsets(this.W, this.H, this.ww, this.wh, { ...p, focus });
     this.inset = fit;
     this.reach = reach;
     this.fitS = fitScale(this.W, this.H, this.ww, this.wh, fit);
@@ -185,7 +220,13 @@ export class Camera {
   fit(): void {
     this.glide = null;
     this.goal = null;
-    [this.s, this.ox, this.oy] = fitPose(this.W, this.H, this.ww, this.wh, this.inset);
+    [this.s, this.ox, this.oy] = this.fitted();
+  }
+
+  /** The fitted view [s, ox, oy]: the bounds centred in the free space. */
+  private fitted(): [number, number, number] {
+    const [s, ox, oy] = fitPose(this.W, this.H, this.ww, this.wh, this.inset);
+    return [s, ox - this.bx * s, oy - this.by * s];
   }
 
   /** Advances a running glide (to a new fit after setViewport, or a gentle pan); call once per frame. */
@@ -193,7 +234,7 @@ export class Camera {
     const gl = this.glide;
     if (gl) {
       gl.u = Math.min(1, gl.u + dt / GLIDE);
-      const e = gl.u * gl.u * (3 - 2 * gl.u), [s, ox, oy] = fitPose(this.W, this.H, this.ww, this.wh, this.inset);
+      const e = gl.u * gl.u * (3 - 2 * gl.u), [s, ox, oy] = this.fitted();
       this.s = gl.s + (s - gl.s) * e;
       this.ox = gl.ox + (ox - gl.ox) * e;
       this.oy = gl.oy + (oy - gl.oy) * e;
@@ -234,14 +275,17 @@ export class Camera {
   }
 
   /**
-   * A map that fits stays inside the free space; a bigger one may scroll until its edges
-   * are a little past the panels, so nothing stays hidden under them.
+   * A map (or the bounds) that fits stays inside the free space; a bigger one may scroll until
+   * its edges are a little past the panels, so nothing stays hidden under them.
    */
   clamp(): void {
     [this.ox, this.oy] = this.clamped(this.ox, this.oy);
   }
 
-  private clamped(ox: number, oy: number): [number, number] {
+  private clamped(wx: number, wy: number): [number, number] {
+    // work on the screen position of the bounds' top left corner
+    const dx = this.bx * this.s, dy = this.by * this.s;
+    let ox = wx + dx, oy = wy + dy;
     const mw = this.ww * this.s, mh = this.wh * this.s, m = 60, i = this.inset, r = merge(this.inset, this.reach);
     // a covering panel lets the map slide further, so its far edge can come out from under it
     const cr = this.coverR ? this.coverR + m : 0, cb = this.coverB ? this.coverB + m : 0;
@@ -249,7 +293,7 @@ export class Camera {
     else ox = Math.max(this.W - Math.max(r.r, this.coverR) - mw - m, Math.min(r.l + m, ox));
     if (mh <= this.H - i.t - i.b) oy = Math.max(cb ? Math.min(i.t, this.H - cb - mh) : i.t, Math.min(this.H - i.b - mh, oy));
     else oy = Math.max(this.H - Math.max(r.b, this.coverB) - mh - m, Math.min(r.t + m, oy));
-    return [ox, oy];
+    return [ox - dx, oy - dy];
   }
 
   /** Sets the area covered by a panel. When it shrinks, the map glides back into its normal bounds. */
@@ -262,7 +306,10 @@ export class Camera {
     if (Math.abs(x - x0) <= 0.5 && Math.abs(y - y0) <= 0.5) return;
     // out of bounds now: glide back; a map seen whole goes back to its place in the free space
     const i = this.inset;
-    this.goal = this.zoomed() ? [x, y] : this.clamped(i.l + (this.W - i.l - i.r - this.ww * this.s) / 2, i.t + (this.H - i.t - i.b - this.wh * this.s) / 2);
+    this.goal = this.zoomed() ? [x, y] : this.clamped(
+      i.l + (this.W - i.l - i.r - this.ww * this.s) / 2 - this.bx * this.s,
+      i.t + (this.H - i.t - i.b - this.wh * this.s) / 2 - this.by * this.s,
+    );
   }
 
   /** Starts a smooth pan by (dx, dy) screen pixels, within the allowed bounds. */
